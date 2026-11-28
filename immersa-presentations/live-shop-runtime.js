@@ -8,7 +8,7 @@ const purchaseIdPattern = /^[a-f0-9-]{36}$/i;
 const shopRoom = (roomKey, role) => roomKey + "::live-shop:" + role;
 const couponRoom = (roomKey, audienceId) => shopRoom(roomKey, "coupon:" + audienceId);
 const couponWaveGap = 5000;
-const couponDuration = 15000;
+const couponDuration = 10000;
 
 function couponSchedule(audienceIds, now) {
   const shuffled = [...audienceIds];
@@ -30,9 +30,12 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
       instance: randomUUID(),
       active: false,
       revision: -1,
+      catalog: null,
       products: [],
       couponProducts: [],
       coupon: null,
+      couponUnlocks: new Map(),
+      couponTokens: new Map(),
       count: 0,
       celebrations: true,
       sound: false,
@@ -64,8 +67,16 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
   function applyCatalog(state, deckId, catalog) {
     if (catalog.revision < state.revision) return;
     state.revision = catalog.revision;
+    state.catalog = catalog;
     state.products = productsForClient(deckId, catalog);
     state.couponProducts = catalog.products.filter(product => product.couponOnly).map(({ id, name }) => ({ id, name }));
+    const secretIds = new Set(state.couponProducts.map(product => product.id));
+    for (const [id, token] of state.couponTokens) {
+      if (secretIds.has(id)) continue;
+      couponGrants.delete(token);
+      state.couponTokens.delete(id);
+      for (const ids of state.couponUnlocks.values()) ids.delete(id);
+    }
   }
 
   function changeCatalog(roomKey, session, catalog) {
@@ -73,7 +84,28 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
     if (!state) return;
     applyCatalog(state, session.deckId, catalog);
     if (state.coupon && !state.couponProducts.some(product => product.id === state.coupon.productId)) clearCoupon(roomKey, state);
-    if (state.active) publish(roomKey, state, ["audience", "presenter"]);
+    if (state.active) {
+      publish(roomKey, state, ["audience", "presenter"]);
+      publishUnlocked(roomKey, state, session.deckId);
+    }
+  }
+
+  function secretProduct(state, deckId, id, token) {
+    return productsForClient(deckId, state.catalog, { couponProductId: id, couponToken: token })
+      .find(product => product.id === id && product.couponOnly);
+  }
+
+  function unlockedProducts(state, deckId, audienceId) {
+    if (!state.active) return [];
+    return [...(state.couponUnlocks.get(audienceId) || [])].map(id =>
+      secretProduct(state, deckId, id, state.couponTokens.get(id))
+    ).filter(Boolean);
+  }
+
+  function publishUnlocked(roomKey, state, deckId) {
+    for (const audienceId of state.couponUnlocks.keys()) {
+      io.to(couponRoom(roomKey, audienceId)).emit("live-shop:unlocked", unlockedProducts(state, deckId, audienceId));
+    }
   }
 
   function activeOffer(state, audienceId, allowOpened = false) {
@@ -87,21 +119,19 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
   function clearCoupon(roomKey, state) {
     if (!state.coupon) return;
     state.coupon.timers.forEach(timer => clearTimeout(timer));
-    couponGrants.delete(state.coupon.grant);
     state.coupon = null;
     io.to(shopRoom(roomKey, "audience")).emit("live-shop:coupon", null);
   }
 
-  function launchCoupon(roomKey, session, state, deckId, productId) {
+  function launchCoupon(roomKey, session, state, productId) {
     if (!state.active || !state.couponProducts.some(product => product.id === productId)
       || (state.coupon && Date.now() < state.coupon.endsAt) || !session.audience.size) return false;
     clearCoupon(roomKey, state);
     const now = Date.now();
     const offers = couponSchedule(session.audience.keys(), now);
     const endsAt = now + (Math.min(offers.size, 3) - 1) * couponWaveGap + couponDuration;
-    const coupon = { id: randomUUID(), grant: randomUUID(), productId, offers, endsAt, timers: [] };
+    const coupon = { id: randomUUID(), productId, offers, endsAt, timers: [] };
     state.coupon = coupon;
-    couponGrants.set(coupon.grant, { deckId, productId });
     const schedule = (at, callback) => {
       const timer = setTimeout(callback, at - now);
       timer.unref?.();
@@ -115,8 +145,10 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
         }
       });
     }
-    schedule(endsAt, () => publish(roomKey, state, ["presenter"]));
-    schedule(endsAt + 300000, () => clearCoupon(roomKey, state));
+    schedule(endsAt, () => {
+      clearCoupon(roomKey, state);
+      publish(roomKey, state, ["presenter"]);
+    });
     publish(roomKey, state, ["presenter"]);
     return true;
   }
@@ -156,6 +188,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
   function resetSession({ roomKey }) {
     const session = getSession(roomKey);
     if (!session?.liveShop) return;
+    for (const token of session.liveShop.couponTokens.values()) couponGrants.delete(token);
     clearCoupon(roomKey, session.liveShop);
     clearCelebrations(roomKey, session.liveShop);
     session.liveShop = null;
@@ -167,7 +200,9 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
     let pending = 0;
 
     function sendSnapshot(state, role) {
-      socket.emit("live-shop:state", snapshot(state, role));
+      const current = snapshot(state, role);
+      if (role === "audience") current.unlocked = unlockedProducts(state, binding.deckId, binding.audienceId);
+      socket.emit("live-shop:state", current);
       if (role === "presenter") socket.emit("live-shop:authorized");
       if (role === "audience") socket.emit("live-shop:coupon", activeOffer(state, binding.audienceId));
     }
@@ -175,7 +210,8 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
     async function join(context, token) {
       if (!enabled()) return;
       const attempt = ++pending;
-      if (binding && (binding.roomKey !== context.roomKey || binding.role !== context.role || binding.token !== token)) {
+      if (binding && (binding.roomKey !== context.roomKey || binding.role !== context.role || binding.token !== token
+        || binding.audienceId !== context.audienceId)) {
         socket.leave(shopRoom(binding.roomKey, binding.role));
         if (binding.role === "audience") socket.leave(couponRoom(binding.roomKey, binding.audienceId));
         binding = null;
@@ -187,7 +223,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
       const session = getSession(context.roomKey);
       if (!session) return;
       binding = {
-        roomKey: context.roomKey, role: context.role, token,
+        roomKey: context.roomKey, deckId: context.deckId, role: context.role, token,
         audienceId: context.audienceId, audienceName: context.audienceName || ""
       };
       await socket.join(shopRoom(context.roomKey, context.role));
@@ -208,7 +244,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
       if (context) sendSnapshot(context.state, context.role);
     });
 
-    socket.on("live-shop:coupon-open", async (id, ack) => {
+    socket.on("live-shop:coupon-open", (id, ack) => {
       if (typeof ack !== "function") return;
       const context = contextFor("audience");
       const expired = { ok: false, message: "Este cupón ya no está disponible." };
@@ -216,18 +252,15 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
       const { audienceId, deckId, state } = context;
       const coupon = state.coupon;
       if (!coupon || coupon.id !== id || !activeOffer(state, audienceId, true)) return ack(expired);
-      try {
-        const catalog = await store.read(deckId);
-        if (state.coupon !== coupon || !activeOffer(state, audienceId, true)) return ack(expired);
-        const product = productsForClient(deckId, catalog, { couponProductId: coupon.productId, couponToken: coupon.grant })
-          .find(product => product.id === coupon.productId && product.couponOnly);
-        if (!product) return ack(expired);
-        coupon.offers.get(audienceId).opened = true;
-        return ack({ ok: true, product });
-      } catch (error) {
-        console.error("Unable to open Shop coupon", error);
-        return ack({ ok: false, message: "No pudimos abrir el cupón. Intenta otra vez." });
-      }
+      const token = state.couponTokens.get(coupon.productId) || randomUUID();
+      const product = secretProduct(state, deckId, coupon.productId, token);
+      if (!product) return ack(expired);
+      coupon.offers.get(audienceId).opened = true;
+      if (!state.couponUnlocks.has(audienceId)) state.couponUnlocks.set(audienceId, new Set());
+      state.couponUnlocks.get(audienceId).add(product.id);
+      state.couponTokens.set(product.id, token);
+      couponGrants.set(token, { deckId, productId: product.id, state });
+      return ack({ ok: true, product });
     });
 
     socket.on("live-shop:control", async (payload, ack) => {
@@ -249,8 +282,9 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
           state.active = value;
           if (!value) clearCoupon(roomKey, state);
           publish(roomKey, state, ["audience", "presenter", "screen"]);
+          if (value) publishUnlocked(roomKey, state, deckId);
         } else if (action === "coupon") {
-          if (!launchCoupon(roomKey, session, state, deckId, value)) {
+          if (!launchCoupon(roomKey, session, state, value)) {
             return ack({ ok: false, message: "Activa Shop, elige un producto secreto y espera a que haya público conectado." });
           }
         } else if (["celebrations", "sound"].includes(action) && typeof value === "boolean") {
@@ -292,6 +326,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
       if (state.purchases.has(receiptKey)) return ack({ ok: true });
       if (!state.active) return ack({ ok: false, message: "Shop está desactivado." });
       const visible = new Set(state.products.map(product => product.id));
+      for (const productId of state.couponUnlocks.get(audienceId) || []) visible.add(productId);
       if (!Array.isArray(lines) || !lines.length || lines.length > visible.size
         || new Set(lines.map(line => line?.id)).size !== lines.length
         || lines.some(line => !visible.has(line?.id) || !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > maxQuantity)) {
@@ -308,7 +343,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
 
   function couponImageProduct(deckId, grant) {
     const access = typeof grant === "string" && couponGrants.get(grant);
-    return access?.deckId === deckId ? access.productId : undefined;
+    return access?.deckId === deckId && access.state.active ? access.productId : undefined;
   }
 
   return { attach, changeCatalog, resetSession, couponImageProduct };

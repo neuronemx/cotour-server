@@ -27,7 +27,7 @@ class CatalogError extends Error {
 function productFields(input) {
   const name = String(input.name || "").trim();
   const description = String(input.description || "").trim();
-  const price = String(input.price || "").trim();
+  const price = String(input.price ?? "").trim();
   const visibility = input.visibility ?? ({ true: "public", false: "hidden" })[input.visible];
   if (!name || name.length > 80 || !description || description.length > 240) {
     throw new CatalogError("Escribe un nombre de hasta 80 caracteres y una descripción de hasta 240.");
@@ -37,7 +37,7 @@ function productFields(input) {
   }
   const [pesos, decimals = ""] = price.split(".");
   const priceCents = Number(pesos) * 100 + Number(decimals.padEnd(2, "0"));
-  if (priceCents < 1 || priceCents > MAX_CENTS) throw new CatalogError("Escribe un precio mayor a cero.");
+  if (priceCents > MAX_CENTS) throw new CatalogError("El precio máximo es de $999,999.99 MXN.");
   return { name, description, priceCents, visible: visibility === "public", couponOnly: visibility === "coupon" };
 }
 

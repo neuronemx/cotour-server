@@ -35,7 +35,7 @@ window.ImmersaLiveShopSpeaker = function (socket) {
     }
     couponLaunch.hidden = get("coupon-picker").hidden = !state.active || !products.length;
     couponLaunch.disabled ||= state.couponRunning;
-    couponLaunch.textContent = state.couponRunning ? "Cupón en curso" : "Lanzar Cupón Mágico";
+    couponLaunch.textContent = state.couponRunning ? "Cupón en curso" : "Lanzar Cupón Sorpresa";
   }
 
   function setOpen(open, focus = false) {

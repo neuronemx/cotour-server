@@ -105,7 +105,7 @@
       const name = document.createElement("strong");
       name.textContent = product.name;
       const info = document.createElement("small");
-      info.textContent = money.format(product.priceCents / 100) + " · " + (product.couponOnly ? "Solo con Cupón Mágico" : product.visible ? "Visible" : "Oculto");
+      info.textContent = money.format(product.priceCents / 100) + " · " + (product.couponOnly ? "Solo con Cupón Sorpresa" : product.visible ? "Visible" : "Oculto");
       details.append(name, info);
       const controls = document.createElement("div");
       controls.className = "live-shop-editor-actions";

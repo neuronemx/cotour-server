@@ -6,7 +6,9 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
   const tabQuantity = tab.querySelector("[data-shop-quantity]");
   const drawer = document.getElementById("liveShopDrawer");
   const coupon = get("coupon");
+  const countdown = get("coupon-countdown");
   const confetti = get("confetti");
+  const secretAdd = get("secret-add");
   const views = [...root.querySelectorAll("[data-shop-view]")];
   const scroller = root.querySelector(".live-shop-scroll");
   const track = get("track");
@@ -22,6 +24,8 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
   const maxQuantity = 99;
   let state = null;
   let products = [];
+  const unlocked = new Map();
+  let secretId = null;
   let cart = new Map();
   let catalogScroll = 0;
   let currentView = "catalog";
@@ -29,7 +33,7 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
   let retry = null;
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   const soundPreference = "immersa:live-shop:muted";
-  const soundNotes = { open: [660], add: [784, 1047], success: [740, 932, 1175], coupon: [784, 1175, 1568] };
+  const soundNotes = { open: [660], add: [784, 1047], success: [740, 932, 1175] };
   let audio = null;
   let output = null;
   let muted = false;
@@ -72,7 +76,8 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
       const element = cue === "coupon" ? coupon : drawer;
       const buffer = cue === "coupon" && await couponBuffer;
       if (muted || audio.state !== "running" || element.hidden) return;
-      if (buffer) {
+      if (cue === "coupon") {
+        if (!buffer) return;
         const effect = audio.createBufferSource();
         effect.buffer = buffer;
         effect.connect(output);
@@ -149,7 +154,15 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     coupon.hidden = !offer;
     if (!offer) return;
     coupon.showPopover?.();
-    offerTimer = setTimeout(() => showOffer(null), offer.remainingMs);
+    const deadline = performance.now() + offer.remainingMs;
+    function tick() {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return showOffer(null);
+      const seconds = Math.ceil(remaining / 1000);
+      countdown.textContent = seconds + " s";
+      offerTimer = setTimeout(tick, remaining - (seconds - 1) * 1000);
+    }
+    tick();
     if (playedOffer !== offer.id) {
       playedOffer = offer.id;
       void playSound("coupon");
@@ -184,10 +197,9 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
       }
       showOffer(null);
       const { product } = result;
-      get("secret-name").textContent = product.name;
-      get("secret-description").textContent = product.description;
-      get("secret-price").textContent = money(product.priceCents);
-      get("secret-image").src = product.imageUrl;
+      unlocked.set(product.id, product);
+      secretId = product.id;
+      renderSecret(product);
       setOpen(true);
       showView("secret", true);
       celebrateCoupon();
@@ -196,6 +208,14 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     } finally {
       coupon.disabled = false;
     }
+  }
+
+  function renderSecret(product) {
+    get("secret-name").textContent = product.name;
+    get("secret-description").textContent = product.description;
+    get("secret-price").textContent = money(product.priceCents);
+    const image = get("secret-image");
+    if (image.getAttribute("src") !== product.imageUrl) image.src = product.imageUrl;
   }
 
   function showView(view, focus = false) {
@@ -211,7 +231,7 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
   function cartEntries() {
     const byId = new Map(products.map(product => [product.id, product]));
     return [...cart].flatMap(([id, quantity]) => {
-      const product = byId.get(id);
+      const product = byId.get(id) || unlocked.get(id);
       return product ? [{ product, quantity }] : [];
     });
   }
@@ -343,6 +363,7 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     for (const [id, button] of productButtons) {
       button.disabled = pending || (cart.get(id) || 0) >= maxQuantity;
     }
+    secretAdd.disabled = pending || !unlocked.has(secretId) || (cart.get(secretId) || 0) >= maxQuantity;
     if (currentView === "cart") renderCart(entries);
     get("cart-summary").hidden = !entries.length;
     get("cart-empty").hidden = Boolean(entries.length);
@@ -362,6 +383,27 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     track.scrollTo({ left: target, behavior: reduceMotion ? "instant" : "smooth" });
   }
 
+  function updateUnlocked(products) {
+    unlocked.clear();
+    for (const product of products) unlocked.set(product.id, product);
+    if (currentView === "secret") {
+      const product = unlocked.get(secretId);
+      if (product) renderSecret(product);
+      else showView("catalog");
+    }
+  }
+
+  function pruneCart() {
+    const available = new Set([...products.map(product => product.id), ...unlocked.keys()]);
+    const unavailable = [...cart.keys()].filter(id => !available.has(id));
+    if (!unavailable.length) return;
+    unavailable.forEach(id => cart.delete(id));
+    retry = null;
+    persist();
+    if (currentView === "confirm") showView("cart");
+    notice.textContent = "El catálogo cambió. Quitamos los productos que ya no están disponibles.";
+  }
+
   function update(next) {
     if (!state || state.instance !== next.instance) {
       cart = restore(next.instance);
@@ -369,6 +411,8 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
       pending = false;
       retry = null;
       currentView = "catalog";
+      unlocked.clear();
+      secretId = null;
       setOpen(false);
     }
     state = next;
@@ -379,19 +423,12 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
       setOpen(false);
       return;
     }
+    if (next.unlocked) updateUnlocked(next.unlocked);
     if (JSON.stringify(products) !== JSON.stringify(next.products) || !track.children.length) {
       products = next.products;
       renderCatalog();
     }
-    const visible = new Set(products.map(product => product.id));
-    const unavailable = [...cart.keys()].filter(id => !visible.has(id));
-    if (unavailable.length) {
-      unavailable.forEach(id => cart.delete(id));
-      retry = null;
-      persist();
-      if (currentView === "confirm") showView("cart");
-      notice.textContent = "El catálogo cambió. Quitamos los productos que ya no están disponibles.";
-    }
+    pruneCart();
     views.forEach(item => { item.hidden = item.dataset.shopView !== currentView; });
     render();
   }
@@ -435,6 +472,12 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
   });
   get("close").addEventListener("click", () => setOpen(false, true));
   coupon.addEventListener("click", openCoupon);
+  secretAdd.addEventListener("click", () => {
+    if (!unlocked.has(secretId) || secretAdd.disabled) return;
+    changeQuantity(secretId, (cart.get(secretId) || 0) + 1);
+    showView("cart", true);
+    void playSound("add");
+  });
   get("cart").addEventListener("click", () => showView("cart", true));
   get("prev").addEventListener("click", () => move(-1));
   get("next").addEventListener("click", () => move(1));
@@ -452,6 +495,11 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
   window.addEventListener("resize", syncNavigation);
   socket.on("live-shop:state", update);
   socket.on("live-shop:coupon", showOffer);
+  socket.on("live-shop:unlocked", products => {
+    updateUnlocked(products);
+    pruneCart();
+    render();
+  });
   function syncShop() {
     if (socket.connected && !document.hidden) socket.emit("live-shop:sync");
   }

@@ -65,6 +65,11 @@ test("the editable catalog persists changes per Deck, protects hidden images and
   assert.equal((await store.read("deck-a")).products.length, 3);
   assert.deepEqual(await store.read("deck-b"), before);
   assert.deepEqual(changes, [["deck-a", 1], ["deck-a", 2], ["deck-a", 3]]);
+  const free = await store.save("deck-a", "curso", {
+    name: "Curso", description: "Acceso gratuito", price: "0", visibility: "coupon", revision: 3
+  });
+  assert.equal(free.products.find(product => product.id === "curso").priceCents, 0);
+  assert.equal(productsForClient("deck-a", free).some(product => product.id === "curso"), false);
 });
 
 function harness() {
@@ -77,7 +82,7 @@ function harness() {
       revision: 0,
       products: [
         { id: "book", name: "Libro", priceCents: 1000, visible: true, image: "libro" },
-        { id: "secret", name: "Edición especial", priceCents: 500, couponOnly: true, image: "secret.png" }
+        { id: "secret", name: "Edición especial", priceCents: 0, couponOnly: true, image: "secret.png" }
       ]
     }) },
     getSession: key => sessions.get(key),
@@ -149,20 +154,33 @@ test("magic coupons reveal their secret product only within the assigned wave", 
   t.mock.timers.tick(1);
   assert.equal(messages().length, 1);
   const [{ room, payload }] = messages();
+  assert.ok(payload.remainingMs >= 9999 && payload.remainingMs <= 10000);
   const first = clients.find(client => room.endsWith(client.audienceId));
   const later = clients.find(client => client !== first);
+  const orderFor = client => ({
+    requestId: randomUUID(), instance: client.session.liveShop.instance, lines: [{ id: "secret", quantity: 1 }]
+  });
+  assert.equal((await first.buy(orderFor(first))).ok, false);
   assert.equal((await later.openCoupon(payload.id)).ok, false);
   assert.equal((await visitor.openCoupon(payload.id)).ok, false);
   const revealed = await first.openCoupon(payload.id);
   assert.equal(revealed.product.name, "Edición especial");
+  assert.equal(revealed.product.priceCents, 0);
   const token = new URL(revealed.product.imageUrl, "https://beta.immersalive.com").searchParams.get("grant");
   assert.equal(h.runtime.couponImageProduct("room-a", token), "secret");
   assert.equal(h.runtime.couponImageProduct("room-b", token), undefined);
   assert.equal((await first.openCoupon(payload.id)).ok, true);
+  first.sync();
+  assert.equal(h.sent.findLast(event => event.event === "live-shop:state").payload.unlocked[0].id, "secret");
+  later.sync();
+  assert.deepEqual(h.sent.findLast(event => event.event === "live-shop:state").payload.unlocked, []);
+  assert.equal((await later.buy(orderFor(later))).ok, false);
   t.mock.timers.tick(5000);
   assert.equal(messages().length, 2);
   t.mock.timers.tick(5000);
   assert.equal(messages().length, 3);
+  assert.equal((await first.openCoupon(payload.id)).ok, false);
+  assert.equal((await first.buy(orderFor(first))).ok, true);
   await speaker.control("toggle", false);
   assert.equal(h.runtime.couponImageProduct("room-a", token), undefined);
 });

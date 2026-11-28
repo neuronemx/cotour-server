@@ -124,6 +124,16 @@
 .live-shop-magic-coupon img { transform: rotate(-6deg); }
 .live-shop-magic-coupon strong { font-size: 18px; }
 .live-shop-magic-coupon > span { font-size: 13px; }
+.live-shop-magic-coupon .live-shop-coupon-countdown {
+  margin-top: 4px;
+  min-width: 40px;
+  padding: 3px 7px;
+  border-radius: 99px;
+  background: #ebbf66;
+  color: #2f1e38;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
 .live-shop-coupon-confetti {
   position: absolute;
   inset: 0;
