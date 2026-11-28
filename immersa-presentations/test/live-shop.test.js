@@ -73,7 +73,13 @@ function harness() {
   const runtime = createLiveShopRuntime({
     io: { to: room => ({ emit: (event, payload) => sent.push({ room, event, payload }) }) },
     enabled: () => true,
-    store: { read: async () => ({ revision: 0, products: [{ id: "book", name: "Libro", priceCents: 1000, visible: true, image: "libro" }] }) },
+    store: { read: async () => ({
+      revision: 0,
+      products: [
+        { id: "book", name: "Libro", priceCents: 1000, visible: true, image: "libro" },
+        { id: "secret", name: "Edición especial", priceCents: 500, couponOnly: true, image: "secret.png" }
+      ]
+    }) },
     getSession: key => sessions.get(key),
     authorize: async (_socket, _context, token) => token === "allowed",
     touch() {},
@@ -96,8 +102,10 @@ function harness() {
     await runtime.attach(socket, () => context).join(context, token);
     return {
       session,
+      audienceId,
       sync: () => listeners.get("live-shop:sync")(),
       control: (action, value) => new Promise(ack => listeners.get("live-shop:control")({ action, value }, ack)),
+      openCoupon: id => new Promise(ack => listeners.get("live-shop:coupon-open")(id, ack)),
       buy: payload => new Promise(ack => listeners.get("live-shop:purchase")(payload, ack))
     };
   }
@@ -120,11 +128,43 @@ test("resuming returns the current Shop state only to roles already authorized i
   assert.deepEqual(h.sent.map(message => message.event), ["live-shop:state", "live-shop:authorized"]);
   assert.equal(h.sent[0].payload.active, true);
   audience.sync();
-  assert.equal(h.sent.at(-1).payload.instance, instance);
-  assert.equal(h.sent.at(-1).payload.products[0].id, "book");
+  assert.equal(h.sent.findLast(event => event.event === "live-shop:state").payload.instance, instance);
+  assert.equal(h.sent.findLast(event => event.event === "live-shop:state").payload.products[0].id, "book");
   otherAudience.sync();
-  assert.equal(h.sent.at(-1).payload.active, false);
-  assert.deepEqual(h.sent.at(-1).payload.products, []);
+  assert.equal(h.sent.findLast(event => event.event === "live-shop:state").payload.active, false);
+  assert.deepEqual(h.sent.findLast(event => event.event === "live-shop:state").payload.products, []);
+});
+
+test("magic coupons reveal their secret product only within the assigned wave", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const h = harness();
+  const speaker = await h.client("presenter");
+  const clients = await Promise.all(Array.from({ length: 3 }, () => h.client("audience")));
+  const visitor = await h.client("audience", "room-b");
+  const messages = () => h.sent.filter(message => message.event === "live-shop:coupon" && message.payload && message.room.includes("::"));
+  assert.equal((await speaker.control("toggle", true)).ok, true);
+  assert.deepEqual(speaker.session.liveShop.products.map(product => product.id), ["book"]);
+  assert.equal((await speaker.control("coupon", "book")).ok, false);
+  assert.equal((await speaker.control("coupon", "secret")).ok, true);
+  t.mock.timers.tick(1);
+  assert.equal(messages().length, 1);
+  const [{ room, payload }] = messages();
+  const first = clients.find(client => room.endsWith(client.audienceId));
+  const later = clients.find(client => client !== first);
+  assert.equal((await later.openCoupon(payload.id)).ok, false);
+  assert.equal((await visitor.openCoupon(payload.id)).ok, false);
+  const revealed = await first.openCoupon(payload.id);
+  assert.equal(revealed.product.name, "Edición especial");
+  const token = new URL(revealed.product.imageUrl, "https://beta.immersalive.com").searchParams.get("grant");
+  assert.equal(h.runtime.couponImageProduct("room-a", token), "secret");
+  assert.equal(h.runtime.couponImageProduct("room-b", token), undefined);
+  assert.equal((await first.openCoupon(payload.id)).ok, true);
+  t.mock.timers.tick(5000);
+  assert.equal(messages().length, 2);
+  t.mock.timers.tick(5000);
+  assert.equal(messages().length, 3);
+  await speaker.control("toggle", false);
+  assert.equal(h.runtime.couponImageProduct("room-a", token), undefined);
 });
 
 test("simulations validate the active session and products and count a retried purchase once", async () => {

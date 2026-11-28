@@ -64,7 +64,7 @@
     form.elements.name.value = product?.name || "";
     form.elements.description.value = product?.description || "";
     form.elements.price.value = product ? (product.priceCents / 100).toFixed(2) : "";
-    form.elements.visible.checked = product?.visible ?? true;
+    form.elements.visibility.value = product?.couponOnly ? "coupon" : product?.visible === false ? "hidden" : "public";
     imageInput.required = !product;
     updatePreview();
     form.hidden = false;
@@ -105,7 +105,7 @@
       const name = document.createElement("strong");
       name.textContent = product.name;
       const info = document.createElement("small");
-      info.textContent = money.format(product.priceCents / 100) + " · " + (product.visible ? "Visible" : "Oculto");
+      info.textContent = money.format(product.priceCents / 100) + " · " + (product.couponOnly ? "Solo con Cupón Mágico" : product.visible ? "Visible" : "Oculto");
       details.append(name, info);
       const controls = document.createElement("div");
       controls.className = "live-shop-editor-actions";
@@ -183,7 +183,6 @@
     event.preventDefault();
     if (!config) return;
     const data = new FormData(form);
-    data.set("visible", String(form.elements.visible.checked));
     data.set("revision", String(config.revision));
     if (!imageInput.files.length) data.delete("image");
     void mutate(selectedId ? "/" + encodeURIComponent(selectedId) : "", {

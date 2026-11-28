@@ -5,6 +5,8 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
   const tab = root.querySelector(".live-shop-tab");
   const tabQuantity = tab.querySelector("[data-shop-quantity]");
   const drawer = document.getElementById("liveShopDrawer");
+  const coupon = get("coupon");
+  const confetti = get("confetti");
   const views = [...root.querySelectorAll("[data-shop-view]")];
   const scroller = root.querySelector(".live-shop-scroll");
   const track = get("track");
@@ -27,10 +29,15 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
   let retry = null;
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   const soundPreference = "immersa:live-shop:muted";
-  const soundNotes = { open: [660], add: [784, 1047], success: [740, 932, 1175] };
+  const soundNotes = { open: [660], add: [784, 1047], success: [740, 932, 1175], coupon: [784, 1175, 1568] };
   let audio = null;
   let output = null;
   let muted = false;
+  let couponBuffer;
+  let offer = null;
+  let offerTimer;
+  let playedOffer;
+  let confettiTimer;
   try { muted = localStorage.getItem(soundPreference) === "true"; } catch (_error) {}
   sound.hidden = !AudioContext;
 
@@ -41,16 +48,38 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     if (output) output.gain.value = muted ? 0 : 1;
   }
 
+  async function enableAudio() {
+    if (!AudioContext || muted) return;
+    if (!audio) {
+      audio = new AudioContext();
+      output = audio.createGain();
+      output.connect(audio.destination);
+    }
+    if (audio.state !== "running") await audio.resume();
+    const source = coupon.dataset.sound;
+    if (source && !couponBuffer) {
+      couponBuffer = fetch(source).then(response => {
+        if (!response.ok) throw new Error("Coupon sound unavailable");
+        return response.arrayBuffer();
+      }).then(data => audio.decodeAudioData(data)).catch(() => null);
+    }
+  }
+
   async function playSound(cue) {
     if (!AudioContext || muted) return;
     try {
-      if (!audio) {
-        audio = new AudioContext();
-        output = audio.createGain();
-        output.connect(audio.destination);
+      await enableAudio();
+      const element = cue === "coupon" ? coupon : drawer;
+      const buffer = cue === "coupon" && await couponBuffer;
+      if (muted || audio.state !== "running" || element.hidden) return;
+      if (buffer) {
+        const effect = audio.createBufferSource();
+        effect.buffer = buffer;
+        effect.connect(output);
+        effect.start();
+        effect.onended = () => effect.disconnect();
+        return;
       }
-      if (audio.state !== "running") await audio.resume();
-      if (muted || audio.state !== "running" || drawer.hidden) return;
       soundNotes[cue].forEach((frequency, index) => {
         const start = audio.currentTime + index * .06;
         const oscillator = audio.createOscillator();
@@ -69,6 +98,8 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
       // The storefront stays usable if the browser blocks audio.
     }
   }
+
+  document.addEventListener("click", () => { void enableAudio().catch(() => {}); }, { capture: true, once: true });
 
   sound.addEventListener("click", () => {
     muted = !muted;
@@ -108,6 +139,62 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     if (open) {
       restoreCatalogScroll();
       render();
+    }
+  }
+
+  function showOffer(next) {
+    clearTimeout(offerTimer);
+    offer = !document.hidden && next?.remainingMs > 0 ? next : null;
+    if (!offer) coupon.hidePopover?.();
+    coupon.hidden = !offer;
+    if (!offer) return;
+    coupon.showPopover?.();
+    offerTimer = setTimeout(() => showOffer(null), offer.remainingMs);
+    if (playedOffer !== offer.id) {
+      playedOffer = offer.id;
+      void playSound("coupon");
+    }
+  }
+
+  function celebrateCoupon() {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    clearTimeout(confettiTimer);
+    const colors = ["#ffbc48", "#ffe38a", "#9667f5", "#1ccce1", "#fc7aad"];
+    const pieces = Array.from({ length: 40 }, (_, index) => {
+      const piece = document.createElement("i");
+      piece.style.left = (4 + Math.random() * 92) + "%";
+      piece.style.backgroundColor = colors[index % colors.length];
+      piece.style.setProperty("--coupon-drift", (Math.random() * 100 - 50) + "px");
+      piece.style.setProperty("--coupon-delay", Math.random() * .45 + "s");
+      return piece;
+    });
+    confetti.replaceChildren(...pieces);
+    confettiTimer = setTimeout(() => confetti.replaceChildren(), 2550);
+  }
+
+  async function openCoupon() {
+    if (!offer || coupon.disabled || !socket.connected) return;
+    const instance = state?.instance;
+    coupon.disabled = true;
+    try {
+      const result = await socket.timeout(3500).emitWithAck("live-shop:coupon-open", offer.id);
+      if (!result?.ok || !state?.active || state.instance !== instance) {
+        showOffer(null);
+        return;
+      }
+      showOffer(null);
+      const { product } = result;
+      get("secret-name").textContent = product.name;
+      get("secret-description").textContent = product.description;
+      get("secret-price").textContent = money(product.priceCents);
+      get("secret-image").src = product.imageUrl;
+      setOpen(true);
+      showView("secret", true);
+      celebrateCoupon();
+    } catch (_error) {
+      // The envelope can be tapped again while it is still visible.
+    } finally {
+      coupon.disabled = false;
     }
   }
 
@@ -287,6 +374,8 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     state = next;
     root.hidden = !next.active;
     if (!next.active) {
+      showOffer(null);
+      if (currentView === "secret") showView("catalog");
       setOpen(false);
       return;
     }
@@ -345,6 +434,7 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     void playSound("open");
   });
   get("close").addEventListener("click", () => setOpen(false, true));
+  coupon.addEventListener("click", openCoupon);
   get("cart").addEventListener("click", () => showView("cart", true));
   get("prev").addEventListener("click", () => move(-1));
   get("next").addEventListener("click", () => move(1));
@@ -361,6 +451,7 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
   track.addEventListener("scroll", syncNavigation, { passive: true });
   window.addEventListener("resize", syncNavigation);
   socket.on("live-shop:state", update);
+  socket.on("live-shop:coupon", showOffer);
   function syncShop() {
     if (socket.connected && !document.hidden) socket.emit("live-shop:sync");
   }

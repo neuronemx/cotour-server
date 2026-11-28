@@ -4,9 +4,12 @@ window.ImmersaLiveShopSpeaker = function (socket) {
   if (!toggle || !panel) return;
   const get = name => panel.querySelector("[data-shop-" + name + "]");
   const milestones = [...panel.querySelectorAll("[data-shop-milestone]")];
-  const commands = [...panel.querySelectorAll("button, input")].filter(button => button !== get("close"));
+  const commands = [...panel.querySelectorAll("button, input, select")].filter(button => button !== get("close"));
+  const couponProduct = get("coupon-product");
+  const couponLaunch = get("coupon-launch");
   let state = null;
   let busy = false;
+  let couponChoices;
 
   function render() {
     if (!state) return;
@@ -22,6 +25,17 @@ window.ImmersaLiveShopSpeaker = function (socket) {
     get("count").textContent = String(state.count);
     commands.forEach(button => { button.disabled = busy || !socket.connected; });
     milestones.forEach(button => { button.disabled ||= Number(button.dataset.shopMilestone) <= state.count; });
+    const products = state.couponProducts || [];
+    const choices = JSON.stringify(products);
+    if (choices !== couponChoices) {
+      couponChoices = choices;
+      const selected = couponProduct.value;
+      couponProduct.replaceChildren(...products.map(product => new Option(product.name, product.id)));
+      if (products.some(product => product.id === selected)) couponProduct.value = selected;
+    }
+    couponLaunch.hidden = get("coupon-picker").hidden = !state.active || !products.length;
+    couponLaunch.disabled ||= state.couponRunning;
+    couponLaunch.textContent = state.couponRunning ? "Cupón en curso" : "Lanzar Cupón Mágico";
   }
 
   function setOpen(open, focus = false) {
@@ -53,6 +67,7 @@ window.ImmersaLiveShopSpeaker = function (socket) {
   get("sound").addEventListener("change", event => send("sound", event.target.checked));
   get("test").addEventListener("click", () => send("test"));
   get("reset").addEventListener("click", () => send("reset"));
+  couponLaunch.addEventListener("click", () => send("coupon", couponProduct.value));
   milestones.forEach(button => button.addEventListener("click", () => send("milestone", Number(button.dataset.shopMilestone))));
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape" || panel.hidden) return;

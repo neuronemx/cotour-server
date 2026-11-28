@@ -2093,7 +2093,10 @@ app.get("/api/account/profile", requireAccount, profileHandlers.getProfile);
 app.put("/api/account/profile", requireAccount, profileHandlers.saveProfile);
 app.post("/api/account/profile/photo", requireAccount, profileHandlers.uploadPhoto);
 app.delete("/api/account/profile/photo", requireAccount, profileHandlers.deletePhoto);
-app.use(createCatalogRouter({ store: liveShopCatalog, requireAccount, requireOwnedDeck, requireAccountAdjustmentCleared }));
+app.use(createCatalogRouter({
+  store: liveShopCatalog, requireAccount, requireOwnedDeck, requireAccountAdjustmentCleared,
+  couponImageProduct: liveShopRuntime.couponImageProduct
+}));
 app.use(createDeckSpeakersHttp({store:deckSpeakersStore,enabled:deckSpeakersEnabled,
   owner:[...requireDeckAccount,requireAccountAdjustmentCleared],account:requireAccount,
   legacyProfile:profileHandlers.getDeckSpeakerProfile}));

@@ -28,24 +28,27 @@ function productFields(input) {
   const name = String(input.name || "").trim();
   const description = String(input.description || "").trim();
   const price = String(input.price || "").trim();
+  const visibility = input.visibility ?? ({ true: "public", false: "hidden" })[input.visible];
   if (!name || name.length > 80 || !description || description.length > 240) {
     throw new CatalogError("Escribe un nombre de hasta 80 caracteres y una descripción de hasta 240.");
   }
-  if (!/^\d{1,6}(?:\.\d{1,2})?$/.test(price) || !["true", "false"].includes(input.visible)) {
+  if (!/^\d{1,6}(?:\.\d{1,2})?$/.test(price) || !["public", "hidden", "coupon"].includes(visibility)) {
     throw new CatalogError("Revisa el precio en MXN y la visibilidad.");
   }
   const [pesos, decimals = ""] = price.split(".");
   const priceCents = Number(pesos) * 100 + Number(decimals.padEnd(2, "0"));
   if (priceCents < 1 || priceCents > MAX_CENTS) throw new CatalogError("Escribe un precio mayor a cero.");
-  return { name, description, priceCents, visible: input.visible === "true" };
+  return { name, description, priceCents, visible: visibility === "public", couponOnly: visibility === "coupon" };
 }
 
-function productsForClient(deckId, catalog, { owner = false } = {}) {
-  return catalog.products.filter(product => owner || product.visible).map(product => {
+function productsForClient(deckId, catalog, { owner = false, couponProductId, couponToken } = {}) {
+  return catalog.products.filter(product => owner || product.visible || (couponToken && product.couponOnly && product.id === couponProductId)).map(product => {
     const { image, ...fields } = product;
+    const imageRoute = owner ? "editor-image/" : product.couponOnly ? "coupon-image/" : "image/";
+    const query = product.couponOnly && !owner ? "?grant=" + encodeURIComponent(couponToken) : "";
     const imageUrl = exampleImages.has(image)
       ? "/live-shop/images/" + image + ".webp"
-      : "/api/decks/" + encodeURIComponent(deckId) + "/live-shop/" + (owner ? "editor-image/" : "image/") + image;
+      : "/api/decks/" + encodeURIComponent(deckId) + "/live-shop/" + imageRoute + image + query;
     return { ...fields, imageUrl };
   });
 }
@@ -142,10 +145,10 @@ function createCatalogStore({ root, onChange }) {
     });
   }
 
-  async function imagePath(deckId, key, { owner = false } = {}) {
+  async function imagePath(deckId, key, { owner = false, couponProductId } = {}) {
     if (!IMAGE_KEY.test(key)) throw new CatalogError("Imagen no encontrada.", 404);
     const config = await read(deckId);
-    if (!config.products.some(product => product.image === key && (owner || product.visible))) {
+    if (!config.products.some(product => product.image === key && (owner || product.visible || (product.couponOnly && product.id === couponProductId)))) {
       throw new CatalogError("Imagen no encontrada.", 404);
     }
     return path.join(directory(deckId), key);
@@ -154,7 +157,7 @@ function createCatalogStore({ root, onChange }) {
   return { read, save, reorder, remove, imagePath, removeDeck: deckId => serialize(deckId, () => fs.rm(directory(deckId), { recursive: true, force: true })) };
 }
 
-function createCatalogRouter({ store, requireAccount, requireOwnedDeck, requireAccountAdjustmentCleared }) {
+function createCatalogRouter({ store, requireAccount, requireOwnedDeck, requireAccountAdjustmentCleared, couponImageProduct }) {
   const router = express.Router();
   const base = "/api/decks/:deckId/live-shop";
   const owner = [requireAccount, requireTester, requireOwnedDeck];
@@ -202,8 +205,10 @@ function createCatalogRouter({ store, requireAccount, requireOwnedDeck, requireA
     res.json({ revision: catalog.revision, products: productsForClient(deckId, catalog, { owner: true }) });
   }
 
-  const sendImage = (owner = false) => handle(async (req, res, deckId) => {
-    const image = await store.imagePath(deckId, req.params.key, { owner });
+  const sendImage = ({ owner = false, coupon = false } = {}) => handle(async (req, res, deckId) => {
+    const couponProductId = coupon ? couponImageProduct(deckId, req.query.grant) : undefined;
+    if (coupon && !couponProductId) throw new CatalogError("Imagen no encontrada.", 404);
+    const image = await store.imagePath(deckId, req.params.key, { owner, couponProductId });
     res.set("X-Content-Type-Options", "nosniff");
     res.sendFile(image, { cacheControl: false }, error => {
       if (error && !res.headersSent) res.sendStatus(404);
@@ -215,8 +220,9 @@ function createCatalogRouter({ store, requireAccount, requireOwnedDeck, requireA
   });
   router.use(base, (_req, res, next) => liveShopEnabled() ? next() : res.sendStatus(404));
   router.get(base, ...owner, handle(async (_req, res, deckId) => editorResponse(res, deckId, await store.read(deckId))));
-  router.get(base + "/editor-image/:key", ...owner, sendImage(true));
+  router.get(base + "/editor-image/:key", ...owner, sendImage({ owner: true }));
   router.get(base + "/image/:key", sendImage());
+  router.get(base + "/coupon-image/:key", sendImage({ coupon: true }));
   router.post(base, ...mutation, multipart, handle(async (req, res, deckId) => {
     editorResponse(res, deckId, await store.save(deckId, null, req.body, req.file));
   }));

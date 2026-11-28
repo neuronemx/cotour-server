@@ -6,6 +6,7 @@
 .live-camera-speaker-header .live-camera-toggle[hidden],
 .live-camera-monitor-open .live-shop-speaker-toggle,
 .live-shop-speaker-panel[hidden],
+.live-shop-coupon-picker[hidden],
 .live-shop-screen[hidden],
 .live-shop-screen [hidden] {
   display: none !important;
@@ -103,6 +104,56 @@
 }
 .live-shop-audience button.live-shop-tab:hover { background: #8a15b8; }
 .live-shop-audience .live-shop-tab:focus-visible { outline: 2px solid #8deafa; outline-offset: -3px; }
+.live-shop-audience .live-shop-magic-coupon {
+  position: fixed;
+  inset: 42% 0 auto 0;
+  transform: translateY(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  width: min(200px, 80vw);
+  padding: 12px 18px 16px;
+  margin: 0 auto;
+  border: 1px solid #e7b85e;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at top, #634082, #251636 80%);
+  color: #fff4d9;
+  box-shadow: 0 12px 42px #160c2d88;
+  animation: live-shop-coupon-in .38s ease-out both;
+}
+.live-shop-magic-coupon img { transform: rotate(-6deg); }
+.live-shop-magic-coupon strong { font-size: 18px; }
+.live-shop-magic-coupon > span { font-size: 13px; }
+.live-shop-coupon-confetti {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+.live-shop-coupon-confetti > i {
+  position: absolute;
+  top: -14px;
+  width: 7px;
+  height: 11px;
+  border-radius: 1px;
+  animation: live-shop-coupon-fall 1.95s ease-in var(--coupon-delay) both;
+}
+.live-shop-coupon-confetti > i:nth-child(3n) { height: 7px; border-radius: 50%; }
+.live-shop-secret { text-align: center; }
+.live-shop-secret p:first-child { color: #6543be; font-weight: 750; margin: 0 0 5px; }
+.live-shop-secret img { display: block; max-width: 100%; width: auto; height: min(215px, 32dvh); margin: 12px auto; object-fit: contain; }
+.live-shop-secret > strong { display: block; margin-bottom: 8px; font-size: 20px; }
+@keyframes live-shop-coupon-in {
+  from { opacity: 0; transform: translateY(-65%) scale(.88); }
+  to { opacity: 1; transform: translateY(-50%) scale(1); }
+}
+@keyframes live-shop-coupon-fall {
+  to { transform: translate(var(--coupon-drift), 75dvh) rotate(490deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-shop-audience .live-shop-magic-coupon { animation: none; }
+}
 .live-shop-audience .live-shop-tab-quantity {
   position: absolute;
   top: 5px;
@@ -379,6 +430,8 @@
 .live-shop-speaker-panel.is-active [data-shop-state] { color: #075e50; }
 .live-shop-speaker-panel label { display: flex; gap: 6px; align-items: center; min-height: 23px; }
 .live-shop-speaker-panel input { accent-color: #087566; }
+.live-shop-speaker-panel .live-shop-coupon-picker { display: grid; }
+.live-shop-coupon-picker select { width: 100%; min-height: 32px; color: inherit; }
 .live-shop-speaker-panel .live-shop-speaker-count {
   display: flex;
   align-items: baseline;
