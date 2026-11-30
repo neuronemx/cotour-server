@@ -9,7 +9,7 @@ const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), "u
 test("Deck detail exposes the approved management sections", () => {
   const html = read("public/home/index.html");
 
-  assert.match(html, /deck-management-shell\.css\?v=35/);
+  assert.match(html, /deck-management-shell\.css\?v=36/);
   assert.match(html, /deck-management-shell\.js\?v=20/);
   const primaryTabs = html.match(/<nav class="deck-detail-tabs"[\s\S]*?<\/nav>/)?.[0];
   assert.deepEqual([...primaryTabs.matchAll(/data-deck-tab="([^"]+)"/g)].map((match) => match[1]), ["links", "experience", "av", "data"]);
@@ -128,8 +128,10 @@ test("Deck detail provides visual slide navigation and direct prompter editing w
   const css = read("public/home/deck-management-shell.css");
 
   assert.match(html, /id="detailSlideStrip"[^>]+aria-label="Miniaturas del deck"[^>]+hidden/);
-  assert.match(html, /id="detailPreviousSlide"[^>]+aria-label="Ver slide anterior"/);
-  assert.match(html, /id="detailNextSlide"[^>]+aria-label="Ver slide siguiente"/);
+  const preview = html.match(/<div class="deck-detail-hero">[\s\S]*?<div id="detailSlideStrip"/)?.[0];
+  assert.match(preview, /id="detailPreviousSlide"[^>]+aria-label="Ver slide anterior"/);
+  assert.match(preview, /id="detailNextSlide"[^>]+aria-label="Ver slide siguiente"/);
+  assert.match(css, /\.deck-detail-slide-arrow \{[^}]+position: absolute[^}]+inset-block-start: 50%[^}]+translate: 0 -50%/);
   assert.match(html, /id="detailVideoAction"[^>]+hidden/);
   assert.match(html, /home\.js\?v=\d+/);
   assert.match(source, /fetch\("\/decks\/" \+ encodeURIComponent\(deck\.deckId\) \+ "\/manifest\.json"/);
@@ -155,7 +157,7 @@ test("Deck detail provides visual slide navigation and direct prompter editing w
   assert.match(css, /\.deck-detail-slide-arrow/);
   assert.match(css, /\.deck-detail-video-action/);
   assert.match(css, /\.deck-detail-slide-video-mark/);
-  assert.match(html, /deck-management-shell\.css\?v=35/);
+  assert.match(html, /deck-management-shell\.css\?v=36/);
 });
 
 test("Deck Home starts in Enlaces and keeps the preview controls together", () => {
