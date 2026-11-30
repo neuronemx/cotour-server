@@ -189,22 +189,26 @@
 .slide-organizer-add:hover { background: #ece0fc; }
 .slide-organizer-more {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: 3px;
+  right: 3px;
   display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  padding: 0 0 4px;
-  border-radius: 50%;
-  border: 1px solid #e8e0f2;
-  background: #fff;
-  color: #35264b;
-  box-shadow: 0 2px 6px #23133533;
-  font: 700 19px/1 system-ui;
+  place-items: start end;
+  width: 30px;
+  height: 30px;
+  padding: 3px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
   touch-action: manipulation;
 }
-.slide-organizer-more:hover, .slide-organizer-more[aria-expanded="true"] { background: #f6f1ff; }
+.slide-organizer-more svg {
+  width: 22px;
+  height: 22px;
+  filter: drop-shadow(0 1px 2px #1c274c66);
+  pointer-events: none;
+}
+.slide-organizer-more:hover, .slide-organizer-more[aria-expanded="true"] { color: #ede3ff; }
 .slide-organizer-more:focus-visible { outline: 2px solid var(--purple, #8b2fe0); outline-offset: 2px; }
 .slide-organizer-card.has-open-actions { z-index: 2; }
 .slide-organizer-card-actions {
