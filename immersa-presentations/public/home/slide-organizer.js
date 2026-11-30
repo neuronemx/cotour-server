@@ -7,12 +7,15 @@
   const status = document.getElementById("slideOrganizerStatus");
   const closeButton = document.getElementById("slideOrganizerClose");
   const saveButton = document.getElementById("slideOrganizerSave");
+  const addButton = document.getElementById("slideOrganizerAdd");
+  const fileInput = document.getElementById("slideOrganizerFiles");
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const videoChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("immersa:deck-videos") : null;
   let draft = null;
   let drag = null;
   let frame = 0;
   let videoRequest = 0;
+  let replacement = null;
 
   function endpoint(deckId, resource) {
     return "/api/decks/" + encodeURIComponent(deckId) + "/" + resource;
@@ -31,22 +34,27 @@
   }
 
   function dirty() {
-    return draft?.cards.some((card, index) => card.id !== draft.originalIds[index]);
+    return draft && (draft.cards.length !== draft.originalIds.length
+      || draft.cards.some((card, index) => card.file || card.id !== draft.originalIds[index]));
   }
 
   function numberCards() {
     draft.cards.forEach((card, index) => {
       const position = index + 1;
       card.number.textContent = position;
-      card.handle.setAttribute("aria-label", "Slide " + position + (card.marker.hidden ? "" : " · contiene video"));
+      card.handle.setAttribute("aria-label", "Slide " + position + (card.marker.hidden ? "" : " · contiene video") + (card.isNew ? " · nuevo" : ""));
+      card.replaceButton.setAttribute("aria-label", "Reemplazar imagen del slide " + position);
+      card.deleteButton.setAttribute("aria-label", "Eliminar slide " + position);
+      card.deleteButton.disabled = draft.saving || draft.cards.length <= 1;
     });
     saveButton.disabled = draft.saving || !dirty();
+    addButton.disabled = draft.saving || !draft.loaded;
   }
 
   function syncVideos(videos) {
     if (videos) draft.videoIds = new Set(videos.map(video => String(video.slide_id || "")));
     draft.cards.forEach(card => {
-      card.marker.hidden = !draft.videoIds.has(card.id);
+      card.marker.hidden = !card.embeddedVideo && !draft.videoIds.has(card.id);
     });
     numberCards();
   }
@@ -83,31 +91,112 @@
     grip.setAttribute("aria-hidden", "true");
     grip.innerHTML = '<svg viewBox="0 0 16 16"><path d="M5 3h1m4 0h1M5 8h1m4 0h1m-6 5h1m4 0h1"/></svg>';
 
-    const candidates = slideImageCandidates(deck, slide, true);
-    if (candidates.length) {
-      const image = document.createElement("img");
-      image.alt = "";
-      image.loading = "lazy";
-      image.decoding = "async";
-      image.draggable = false;
-      handle.append(image);
-      attachImageWithFallback(image, handle, candidates);
-    } else {
+    const tag = document.createElement("span");
+    tag.className = "slide-organizer-new";
+    tag.textContent = "Nuevo";
+    tag.hidden = true;
+    handle.append(fallback, number, marker, grip, tag);
+    const actions = document.createElement("div");
+    actions.className = "slide-organizer-card-actions";
+    const replaceButton = document.createElement("button");
+    replaceButton.type = "button";
+    replaceButton.dataset.slideAction = "replace";
+    replaceButton.textContent = "Reemplazar";
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.dataset.slideAction = "delete";
+    deleteButton.textContent = "Eliminar";
+    actions.append(replaceButton, deleteButton);
+    node.append(handle, actions);
+    const embeddedVideo = slide.type === "video" || /\.(?:mp4|mov|m4v|webm)(?:$|[?#])/i.test(slide.src || "");
+    setCardImage(handle, slideImageCandidates(deck, slide, true));
+    return { id: slide.id, node, handle, number, marker, tag, replaceButton, deleteButton, embeddedVideo };
+  }
+
+  function setCardImage(handle, candidates) {
+    handle.querySelector("img")?.remove();
+    if (!candidates.length) {
       handle.classList.add("has-fallback");
+      return;
     }
-    handle.append(fallback, number, marker, grip);
-    node.append(handle);
-    return { id: slide.id, node, handle, number, marker };
+    const image = document.createElement("img");
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.draggable = false;
+    handle.prepend(image);
+    attachImageWithFallback(image, handle, candidates);
+  }
+
+  function revokePreview(card) {
+    if (card.previewUrl) URL.revokeObjectURL(card.previewUrl);
+  }
+
+  function setCardFile(card, file) {
+    revokePreview(card);
+    card.file = file;
+    card.previewUrl = URL.createObjectURL(file);
+    setCardImage(card.handle, [card.previewUrl]);
+  }
+
+  function chooseImages(card = null) {
+    if (!draft?.loaded || draft.saving || drag) return;
+    replacement = card;
+    fileInput.multiple = !card;
+    fileInput.value = "";
+    fileInput.click();
+  }
+
+  function addOrReplace(files, card) {
+    if (files.some(file => !/\.(?:jpe?g|png|webp)$/i.test(file.name) || file.size > 10 * 1024 * 1024 || file.size === 0)) {
+      return setStatus("Selecciona imágenes JPG, PNG o WebP de máximo 10 MB cada una.", true);
+    }
+    const stagedCount = draft.cards.filter(item => item.file && item !== card).length;
+    if (stagedCount + files.length > 40) return setStatus("Puedes guardar hasta 40 imágenes por vez.", true);
+    if (card) {
+      setCardFile(card, files[0]);
+      setStatus("Imagen de reemplazo lista para guardar.");
+    } else {
+      const added = files.map(file => {
+        const id = "slide-" + crypto.randomUUID();
+        const card = makeCard(draft.deck, { id });
+        card.isNew = true;
+        card.tag.hidden = false;
+        setCardFile(card, file);
+        return card;
+      });
+      draft.cards.push(...added);
+      grid.append(...added.map(item => item.node));
+      scroll.scrollTop = scroll.scrollHeight;
+      setStatus(files.length === 1 ? "Imagen agregada al borrador." : files.length + " imágenes agregadas al borrador.");
+    }
+    numberCards();
+  }
+
+  function deleteSlide(card) {
+    if (draft.cards.length <= 1) return;
+    const index = draft.cards.indexOf(card);
+    if (!card.marker.hidden) {
+      if (!window.confirm("El slide " + (index + 1) + " tiene un video vinculado. Si eliminas el slide, se quitará su vínculo y el archivo seguirá disponible. ¿Eliminar slide?")) return;
+      draft.confirmedVideoDeletes.add(card.id);
+    }
+    draft.cards.splice(index, 1);
+    revokePreview(card);
+    card.node.remove();
+    numberCards();
+    draft.cards[Math.min(index, draft.cards.length - 1)].handle.focus();
+    setStatus("Slide eliminado del borrador.");
   }
 
   async function open(deck) {
     if (dialog.open) return;
-    const current = { deck, cards: [], originalIds: [], videoIds: new Set(), loaded: false, saving: false };
+    const current = { deck, cards: [], originalIds: [], videoIds: new Set(), confirmedVideoDeletes: new Set(), loaded: false, saving: false };
     draft = current;
     deckLabel.textContent = niceTitle(deck.title || deck.deckId);
     grid.replaceChildren();
     scroll.scrollTop = 0;
     saveButton.disabled = true;
+    addButton.disabled = true;
     setStatus("Cargando slides…");
     dialog.showModal();
     const request = ++videoRequest;
@@ -134,7 +223,9 @@
   }
 
   function close() {
+    draft?.cards.forEach(revokePreview);
     draft = null;
+    replacement = null;
     dialog.close();
     grid.replaceChildren();
   }
@@ -151,29 +242,57 @@
     if (!current?.loaded || current.saving || drag || !dirty()) return;
     current.saving = true;
     saveButton.disabled = true;
+    addButton.disabled = true;
     closeButton.disabled = true;
-    current.cards.forEach(card => { card.handle.disabled = true; });
+    current.cards.forEach(card => { card.handle.disabled = card.replaceButton.disabled = card.deleteButton.disabled = true; });
     setStatus("Guardando cambios…");
     try {
-      const result = await fetchJson(endpoint(current.deck.deckId, "slide-order"), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ revision: current.revision, slideIds: current.cards.map(card => card.id) })
-      });
+      const payload = {
+        revision: current.revision,
+        slideIds: current.cards.map(card => card.id),
+        editImages: true,
+        confirmedVideoDeletes: [...current.confirmedVideoDeletes]
+      };
+      const options = { method: "PUT" };
+      const uploads = current.cards.filter(card => card.file);
+      if (uploads.length) {
+        const form = new FormData();
+        form.set("draft", JSON.stringify(payload));
+        uploads.forEach(card => form.set(card.id, card.file));
+        options.body = form;
+      } else {
+        options.headers = { "Content-Type": "application/json" };
+        options.body = JSON.stringify(payload);
+      }
+      const result = await fetchJson(endpoint(current.deck.deckId, "slide-order"), options);
       current.revision = result.revision;
       current.originalIds = result.slides.map(slide => slide.id);
+      current.confirmedVideoDeletes.clear();
       document.dispatchEvent(new CustomEvent("immersa:slide-order-saved", {
-        detail: { deckId: current.deck.deckId, slides: result.slides }
+        detail: { deckId: current.deck.deckId, slides: result.slides, locales: result.locales }
       }));
       if (closeAfter) close();
-      else setStatus("Cambios guardados.");
+      else {
+        const byId = new Map(result.slides.map(slide => [slide.id, slide]));
+        for (const card of uploads) {
+          const slide = byId.get(card.id);
+          setCardImage(card.handle, slideImageCandidates(current.deck, slide, true));
+          revokePreview(card);
+          delete card.previewUrl;
+          delete card.file;
+          card.isNew = false;
+          card.tag.hidden = true;
+        }
+        const correction = result.locales?.en?.requiresCorrection;
+        setStatus(correction ? "Cambios guardados. La versión en inglés requiere actualizar sus slides." : "Cambios guardados.");
+      }
     } catch (error) {
       setStatus(error.message, true);
     } finally {
       closeButton.disabled = false;
       if (draft === current) {
         current.saving = false;
-        current.cards.forEach(card => { card.handle.disabled = false; });
+        current.cards.forEach(card => { card.handle.disabled = card.replaceButton.disabled = false; });
         numberCards();
         if (closeAfter) saveButton.focus();
       }
@@ -223,6 +342,7 @@
 
   function startPointer(event) {
     if (!draft?.loaded || draft.saving || drag || draft.cards.length < 2 || !event.isPrimary || event.button !== 0) return;
+    if (!event.target.closest(".slide-organizer-slide")) return;
     if (event.pointerType === "touch" && !event.target.closest(".slide-organizer-grip")) return;
     const index = cardIndex(event.target);
     if (index < 0) return;
@@ -286,6 +406,24 @@
     card.handle.focus({ preventScroll: true });
   }
 
+  addButton.addEventListener("click", () => chooseImages());
+  fileInput.addEventListener("change", () => {
+    const files = [...fileInput.files];
+    if (draft?.loaded && !draft.saving && files.length && (!replacement || draft.cards.includes(replacement))) {
+      addOrReplace(files, replacement);
+    }
+    replacement = null;
+    fileInput.value = "";
+  });
+  grid.addEventListener("click", event => {
+    if (!draft?.loaded || draft.saving || drag) return;
+    const action = event.target.closest("[data-slide-action]")?.dataset.slideAction;
+    if (!action) return;
+    const card = draft.cards[cardIndex(event.target)];
+    if (!card) return;
+    if (action === "replace") chooseImages(card);
+    else if (action === "delete") deleteSlide(card);
+  });
   grid.addEventListener("pointerdown", startPointer);
   grid.addEventListener("pointermove", event => {
     if (drag?.pointer !== event.pointerId) return;
@@ -310,7 +448,7 @@
     if (drag?.pointer === event.pointerId) endDrag(true);
   });
   grid.addEventListener("keydown", event => {
-    if (drag || !draft?.loaded || draft.saving || draft.cards.length < 2) return;
+    if (drag || !draft?.loaded || draft.saving || draft.cards.length < 2 || !event.target.closest(".slide-organizer-slide")) return;
     const directions = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns(), ArrowDown: columns() };
     const offset = directions[event.key];
     if (!Number.isInteger(offset)) return;

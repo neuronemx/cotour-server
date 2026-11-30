@@ -173,3 +173,58 @@
   .slide-organizer-header, .slide-organizer-footer { padding: 12px; }
   .slide-organizer-footer { align-items: flex-end; }
 }
+
+.slide-organizer-add {
+  flex: none;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid #e0d7ec;
+  border-radius: 10px;
+  color: #41277b;
+  background: #f6f1ff;
+  font: 700 13px var(--font-display, system-ui);
+  cursor: pointer;
+}
+.slide-organizer-header > div:first-child { margin-right: auto; }
+.slide-organizer-add:hover { background: #ece0fc; }
+.slide-organizer-card-actions {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 1px 0;
+}
+.slide-organizer-card-actions button {
+  padding: 6px 5px;
+  color: #514265;
+  background: transparent;
+  border-radius: 5px;
+  font: 700 11px var(--font-display, system-ui);
+  cursor: pointer;
+}
+.slide-organizer-card-actions button:hover { background: #ece4f5; }
+.slide-organizer-card-actions [data-slide-action="delete"] { color: #98425a; }
+.slide-organizer-card-actions button:disabled { opacity: .5; cursor: default; }
+.slide-organizer-new {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  color: white;
+  background: #6533ae;
+  font: 700 10px/1.1 var(--font-display, system-ui);
+}
+.slide-organizer-new[hidden] { display: none; }
+
+@media (max-width: 420px) {
+  .slide-organizer-header { gap: 7px; }
+  .slide-organizer-header h2 { font-size: 17px; }
+  .slide-organizer-add { padding-inline: 8px; font-size: 12px; }
+}
+
+.create-deck-images {
+  justify-self: start;
+  min-height: 38px;
+  height: auto;
+  padding: 7px 13px;
+  font-size: 13px;
+}

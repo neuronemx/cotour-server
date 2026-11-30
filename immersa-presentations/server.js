@@ -15,7 +15,7 @@ const express = require("express");
 const http = require("http");
 const { execFile } = require("child_process");
 const { Server } = require("socket.io");
-const { createUploadHandler, createDeckReplacementHandler, createLocaleVariantUploadHandler, createLocaleVariantMutationHandler } = require("./pdf-upload-support");
+const { createUploadHandler, createImageDeck, createDeckReplacementHandler, createLocaleVariantUploadHandler, createLocaleVariantMutationHandler } = require("./pdf-upload-support");
 const { createAccessLinkHandlers } = require("./access-links");
 const { readLiveCameraPilot, readLiveCameraDemo, readLiveCameraWorkDecks, liveCameraPageAssets, attachLiveCamera } = require("./live-camera");
 const { createLiveGuests } = require("./live-guests");
@@ -42,6 +42,7 @@ const {
   readDeckSlideOrder, readEnglishSlideOrder, slideIds, saveDeckSlideOrder,
   acquireDeckReplacementLock, createDeckSlideOrderGate
 } = require("./deck-slide-order");
+const { receiveSlideImages } = require("./deck-slide-images");
 const { resolveOperationalLocale, validateOperationalLocale } = require("./deck-locale-runtime");
 const { listAudiovisualResources } = require("./audiovisual-library");
 const { normalizeCue: normalizeFxCue, isFx: isAudiovisualFx } = require("./public/shared/audiovisual-fx");
@@ -192,7 +193,8 @@ const raffleSockets = createRaffleSocketHandlers({
 });
 const deckInteractionHandlers = createDeckInteractionHandlers({
   dataDecksDir: DATA_DECKS_DIR,
-  staticDecksDir: STATIC_DECKS_DIR
+  staticDecksDir: STATIC_DECKS_DIR,
+  tmpDir: DATA_TMP_DIR
 });
 const qnaRuntime = createQnaRuntime({
   io,
@@ -741,9 +743,14 @@ async function deleteDataDeck(deckId) {
     throw error;
   }
 
-  await fs.promises.rm(resolved.deckDir, { recursive: true, force: true });
-  delete deckSlideCounts[resolved.deckId];
-  return resolved.deckId;
+  const release = await acquireDeckReplacementLock(DATA_TMP_DIR, resolved.deckId);
+  try {
+    await fs.promises.rm(resolved.deckDir, { recursive: true, force: true });
+    delete deckSlideCounts[resolved.deckId];
+    return resolved.deckId;
+  } finally {
+    await release().catch(console.error);
+  }
 }
 
 function deckHasActiveConnections(deckId) {
@@ -900,9 +907,16 @@ async function meteredStorageForDeck(deckId) {
 async function synchronizeWorkspaceStorageSizes(req) {
   const deckIds = await betterAuthCompatibilityBridge.listDeckIdsForStorageSync(req);
   await Promise.all(deckIds.map(async (deckId) => {
-    const sourceSizeBytes = await meteredStorageForDeck(deckId);
-    if (sourceSizeBytes === null) return;
-    await betterAuthCompatibilityBridge.setDeckSourceSize(req, deckId, sourceSizeBytes);
+    let release;
+    try {
+      release = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
+      const sourceSizeBytes = await meteredStorageForDeck(deckId);
+      if (sourceSizeBytes !== null) await betterAuthCompatibilityBridge.setDeckSourceSize(req, deckId, sourceSizeBytes);
+    } catch (error) {
+      if (error.code !== "REPLACEMENT_IN_PROGRESS") throw error;
+    } finally {
+      if (release) await release().catch(console.error);
+    }
   }));
 }
 
@@ -1365,6 +1379,17 @@ app.get("/decks/:deckId/manifest.json", async (req, res, next) => {
     const { deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
     const { manifest } = await readDeckSlideOrder(deckDir);
     return res.set("Cache-Control", "no-store").json(manifest);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.statusCode === 400) return next();
+    return next(error);
+  }
+});
+app.get("/decks/:deckId/interactions.json", async (req, res, next) => {
+  try {
+    const { deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+    const { retiredIds } = await readDeckSlideOrder(deckDir);
+    if (retiredIds.length) return deckInteractionHandlers.getInteractions(req, res.set("Cache-Control", "no-store"));
+    return next();
   } catch (error) {
     if (error.code === "ENOENT" || error.statusCode === 400) return next();
     return next(error);
@@ -2167,15 +2192,15 @@ function requireOrganizerDeck(req, res, next) {
 function sendSlideOrderError(res, error) {
   const status = error.statusCode || (error.code === "ENOENT" ? 404 : 500);
   if (status >= 500) console.error("Unable to manage slide order", error);
-  const message = status >= 500 ? "No se pudo guardar o leer el orden de los slides."
-    : status === 404 ? "Deck no encontrado." : error.message;
+  const message = status >= 500 ? "No se pudieron guardar o leer los slides."
+    : status === 404 ? "Deck no encontrado." : error.publicMessage || error.message;
   return res.status(status).json({ error: message, code: status < 500 ? error.code : undefined });
 }
 
 function organizerSlideList(manifest, revision) {
   const slides = Array.isArray(manifest.slides) ? manifest.slides : [];
   const ids = slideIds(slides);
-  return { revision, slides: slides.map((slide, index) => ({ ...slide, id: ids[index] })) };
+  return { revision, locales: manifest.locales, slides: slides.map((slide, index) => ({ ...slide, id: ids[index] })) };
 }
 
 async function assertSlideOrderEditable(deckId, joining) {
@@ -2199,26 +2224,45 @@ app.get("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireOrganize
   }
 });
 
-app.put("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireAccountAdjustmentCleared, requireOrganizerDeck, async (req, res) => {
-  try {
-    const { deckId, deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
-    const saved = await deckSlideOrderGate.publish(deckId, async joining => {
-      const releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
-      try {
-        return await saveDeckSlideOrder(deckDir, {
-          expectedRevision: req.body?.revision,
-          ids: req.body?.slideIds,
-          beforePublish: () => assertSlideOrderEditable(deckId, joining)
-        });
-      } finally {
-        await releaseLock().catch(error => console.error("Unable to release Deck change lock", error));
+app.put("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireAccountAdjustmentCleared, requireOrganizerDeck,
+  receiveSlideImages(DATA_TMP_DIR, async (req, res) => {
+    try {
+      const { deckId, deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+      let draft = req.body;
+      if (req.slideUploadDir) {
+        try { draft = JSON.parse(req.body.draft); }
+        catch {
+          return res.status(400).json({ code: "INVALID_SLIDE_ORDER", error: "El borrador de slides no es válido." });
+        }
       }
-    });
-    return res.json(organizerSlideList(saved.manifest, saved.revision));
-  } catch (error) {
-    return sendSlideOrderError(res, error);
-  }
-});
+      const saved = await deckSlideOrderGate.publish(deckId, async joining => {
+        const releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
+        try {
+          const guard = () => assertSlideOrderEditable(deckId, joining);
+          await guard();
+          return await saveDeckSlideOrder(deckDir, {
+            expectedRevision: draft?.revision,
+            ids: draft?.slideIds,
+            editImages: Boolean(req.slideUploadDir || draft?.editImages === true),
+            confirmedVideoDeletes: draft?.confirmedVideoDeletes,
+            files: req.files || [],
+            stageDir: req.slideUploadDir,
+            measureStorage: directorySizeBytes,
+            accountForStorage: sourceSizeBytes => betterAuthCompatibilityBridge.replaceDeckSource(req, { deckId, sourceSizeBytes }),
+            rollbackStorage: sourceSizeBytes => betterAuthCompatibilityBridge.setDeckSourceSize(req, deckId, sourceSizeBytes),
+            beforePublish: guard
+          });
+        } finally {
+          await releaseLock().catch(error => console.error("Unable to release Deck change lock", error));
+        }
+      });
+      delete deckSlideCounts[deckId];
+      return res.json(organizerSlideList(saved.manifest, saved.revision));
+    } catch (error) {
+      return sendSlideOrderError(res, error);
+    }
+  }, sendSlideOrderError)
+);
 
 app.post(
   "/api/decks/:deckId/replace",
@@ -2246,7 +2290,7 @@ app.post("/api/decks/:deckId/locales/en", ...requireDeckAccount, requireAccountA
 app.get("/api/decks/:deckId/locales", ...requireDeckAccount,
   requireDeckFeature(CAPABILITIES.MULTILANGUAGE_MANAGE), async (req, res) => {
     try {
-      const manifest = JSON.parse(await fs.promises.readFile(path.join(await findDeckDir(req.params.deckId), "manifest.json"), "utf8"));
+      const manifest = await readManifest(req.params.deckId);
       res.json({ baseLocale: "es", en: manifest.locales?.en || null });
     } catch (_error) { res.status(404).json({ error: "Deck no encontrado" }); }
   });
@@ -2296,7 +2340,7 @@ app.delete("/api/decks/:deckId", ...requireDeckAccount, async (req, res) => {
   } catch (error) {
     const statusCode = error.statusCode || 500;
     if (statusCode >= 500) console.error("Unable to delete deck", error);
-    res.status(statusCode).json({ error: statusCode === 404 ? "Deck not found" : statusCode === 400 ? "Invalid deck id" : "Unable to delete deck" });
+    res.status(statusCode).json({ error: statusCode === 404 ? "Deck not found" : statusCode === 400 ? "Invalid deck id" : statusCode === 409 ? error.publicMessage : "Unable to delete deck" });
   }
 });
 app.post("/api/admin/demo/master", requireAccount, requireImmersaAdmin, createUploadHandler({
@@ -2355,11 +2399,18 @@ app.get("/api/conversion-health", async (_req, res) => {
     res.status(500).json({ error: "Unable to check conversion health" });
   }
 });
-app.post("/api/upload-pptx", requireAccount, requireAccountAdjustmentCleared, createUploadHandler({
+const newDeckHooks = {
   onDeckCreateStart: ({ req, deck }) => reserveUploadedDeck(req, deck),
   onDeckCreateFinalized: ({ req, deck }) => betterAuthCompatibilityBridge.replaceDeckSource(req, deck),
   onDeckCreateFailed: ({ req, deck }) => betterAuthCompatibilityBridge.unregisterDeck(req, deck.deckId)
-}));
+};
+app.post("/api/upload-pptx", requireAccount, requireAccountAdjustmentCleared, createUploadHandler(newDeckHooks));
+app.post("/api/upload-slide-images", requireAccount, requireAccountAdjustmentCleared,
+  receiveSlideImages(DATA_TMP_DIR, async (req, res) => {
+    const summary = await createImageDeck({ req, stageDir: req.slideUploadDir, files: req.files || [], ...newDeckHooks });
+    return res.status(201).json(summary);
+  }, sendSlideOrderError)
+);
 app.get("/presenter", accessLinkHandlers.guardLegacyRoute("speaker", "presenter"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "presenter", "index.html")));
 app.get("/screen", accessLinkHandlers.guardLegacyRoute("screen", "screen"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "screen", "index.html")));
 app.get("/viewer", accessLinkHandlers.guardLegacyRoute("viewer", "viewer"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "screen", "index.html")));

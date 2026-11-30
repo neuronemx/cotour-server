@@ -44,6 +44,9 @@ const uploadButton = document.getElementById("uploadButton"); // Puede no existi
 const uploadStatus = document.getElementById("uploadStatus");
 const fileDrop = document.getElementById("fileDrop");
 const fileInput = document.getElementById("pptxFile");
+const createDeckImages = document.getElementById("createDeckImages");
+const createDeckFromImages = document.getElementById("createDeckFromImages");
+let pendingImages = [];
 const selectedFileName = document.getElementById("selectedFileName");
 const accountPlanBadge = document.getElementById("accountPlanBadge");
 const planBadge = document.getElementById("planBadge");
@@ -290,6 +293,7 @@ function renderPlanUsage() {
   fileDrop.setAttribute("aria-disabled", blockedMessage ? "true" : "false");
   fileDrop.tabIndex = blockedMessage ? -1 : 0;
   fileInput.disabled = Boolean(blockedMessage);
+  if (createDeckFromImages) createDeckFromImages.disabled = Boolean(blockedMessage);
   syncPlanTabs();
   if (adminAccountsLink) adminAccountsLink.hidden = planUsage.admin !== true;
   if (detailDeck) renderDetailActions(detailDeck);
@@ -317,11 +321,12 @@ async function loadPlanUsage() {
   }
 }
 
-function openNameModal(file) {
+function openNameModal(file, images = []) {
   const issue = uploadIssue(file);
   if (issue) return setUploadStatus(issue, "error");
   if (!nameModal || !presentationName) return;
   pendingFile = file || fileInput.files[0] || null;
+  pendingImages = images;
   renameDeckTarget = null;
   document.getElementById("nameModalTitle").textContent = "Nombra tu presentación";
   nameModal.querySelector("p").textContent = "¿Cómo quieres identificar esta presentación en Immersa?";
@@ -344,6 +349,7 @@ function closeNameModal(clearFile = false) {
   if (!deckDetailModal || deckDetailModal.hidden) document.body.classList.remove("modal-open");
   if (clearFile) {
     pendingFile = null;
+    pendingImages = [];
     uploadForm.reset();
     updateSelectedFileName(false);
   }
@@ -1366,6 +1372,17 @@ fileDrop.addEventListener("keydown", (event) => {
   }
 });
 
+createDeckFromImages?.addEventListener("click", () => createDeckImages.click());
+createDeckImages?.addEventListener("change", () => {
+  const files = [...createDeckImages.files];
+  createDeckImages.value = "";
+  if (!files.length) return;
+  if (files.length > 40 || files.some(file => !/\.(?:jpe?g|png|webp)$/i.test(file.name) || !file.size || file.size > 10 * 1024 * 1024)) {
+    return setUploadStatus("Selecciona hasta 40 imágenes JPG, PNG o WebP de máximo 10 MB cada una.", "error");
+  }
+  openNameModal(files[0], files);
+});
+
 uploadForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const file = fileInput.files[0];
@@ -1455,12 +1472,23 @@ detailOrganizeSlides?.addEventListener("click", () => {
 });
 
 document.addEventListener("immersa:slide-order-saved", (event) => {
-  const { deckId, slides } = event.detail;
-  const summary = { thumbnail: slides[0]?.thumb || slides[0]?.src || "" };
+  const { deckId, slides, locales } = event.detail;
+  const summary = {
+    thumbnail: slides[0]?.thumb || slides[0]?.poster || slides[0]?.src || "",
+    slideCount: slides.length,
+    locales: locales || null
+  };
   decks = decks.map(deck => deck.deckId === deckId ? { ...deck, ...summary } : deck);
   renderDecks();
   if (detailDeck?.deckId === deckId) {
+    const hadEnglish = Boolean(detailDeck.locales?.en);
     detailDeck = { ...detailDeck, ...summary };
+    if (detailSlides) detailSlides.textContent = deckSlideLabel(detailDeck);
+    if (hadEnglish || locales?.en) {
+      document.dispatchEvent(new CustomEvent("immersa:deck-locale-updated", {
+        detail: { deckId, variant: locales?.en || null }
+      }));
+    }
     void loadDetailSlideNavigation(detailDeck);
   }
 });
@@ -1560,18 +1588,22 @@ if (nameForm) {
       return setUploadStatus(issue, "error");
     }
 
+    const images = pendingImages;
     const lowerName = file.name.toLowerCase();
     const isPdf = lowerName.endsWith(".pdf");
     const isPptx = lowerName.endsWith(".pptx");
-    if (!isPdf && !isPptx) return setUploadStatus("Error: solo se aceptan archivos PPTX o PDF.", "error");
+    if (!images.length && !isPdf && !isPptx) return setUploadStatus("Error: solo se aceptan archivos PPTX o PDF.", "error");
 
     const title = presentationName.value.trim() || titleFromFile(file) || "Nueva presentación";
     const newSessionId = sessionId();
     const sourceLabel = isPdf ? "PDF" : "PPTX";
     const formData = new FormData();
-    formData.append("pptx", file);
+    if (images.length) images.forEach(image => formData.append("images", image));
+    else {
+      formData.append("pptx", file);
+      formData.append("sessionId", newSessionId);
+    }
     formData.append("title", title);
-    formData.append("sessionId", newSessionId);
     formData.append("deckId", newSessionId); // Compatibilidad temporal con el backend actual.
 
     if (uploadButton) uploadButton.disabled = true;
@@ -1580,13 +1612,14 @@ if (nameForm) {
     setConversionOverlay(true, {
       state: "loading",
       title: "Convirtiendo tu presentación",
-      message: "Subiendo archivo y preparando slides para Immersa.",
+      message: images.length ? "Preparando las imágenes de tus slides." : "Subiendo archivo y preparando slides para Immersa.",
       percent: 0
     });
     setUploadStatus("", "");
 
     try {
-      const res = await fetch("/api/upload-pptx", { method: "POST", body: formData });
+      const uploadEndpoint = images.length ? "/api/upload-slide-images" : "/api/upload-pptx";
+      const res = await fetch(uploadEndpoint, { method: "POST", body: formData });
       const data = await res.json();
       if (data.plan) {
         planUsage = data.plan;
@@ -1596,11 +1629,12 @@ if (nameForm) {
 
       uploadForm.reset();
       pendingFile = null;
+      pendingImages = [];
       updateSelectedFileName(false);
       await Promise.all([loadDecks(data.deckId || newSessionId), loadPlanUsage()]);
 
       if (data.conversionStatus === "completed") {
-        finishConversionOverlay("success", "Presentación lista", sourceLabel + " convertido correctamente.");
+        finishConversionOverlay("success", "Presentación lista", images.length ? "Imágenes agregadas al Deck." : sourceLabel + " convertido correctamente.");
       } else if (data.conversionStatus === "failed") {
         finishConversionOverlay("error", "La conversión falló", data.conversionMessage || "Verás una pantalla provisional.", 2400);
       } else {

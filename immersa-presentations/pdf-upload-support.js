@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { generateUniqueSessionId, manifestSessionId } = require('./session-id');
 const { acquireDeckReplacementLock, readDeckSlideOrder, slideIds } = require('./deck-slide-order');
+const { organizerId, stageSlideImage } = require('./deck-slide-images');
 
 const APP_DIR = __dirname;
 const PUBLIC_DECKS_DIR = path.join(APP_DIR, 'public', 'decks');
@@ -450,6 +451,40 @@ function createUploadHandler(options = {}) {
   };
 }
 
+async function createImageDeck({ req, stageDir, files, onDeckCreateStart, onDeckCreateFinalized, onDeckCreateFailed }) {
+  if (!stageDir || !files.length || files.some(file => file.fieldname !== 'images')) {
+    throw replacementError(400, 'Selecciona imágenes JPG, PNG o WebP para crear el Deck.', 'IMAGES_REQUIRED');
+  }
+  const sourceTitle = String(req.body.title || path.parse(files[0].originalname).name).trim().slice(0, 120);
+  await ensureDataDirs();
+  const deckId = await uniqueDeckId(req.body.deckId || sourceTitle);
+  const deckDir = path.join(DATA_DECKS_DIR, deckId);
+  const prepared = path.join(stageDir, 'prepared');
+  const slides = [];
+  for (const file of files) {
+    const { bytes, ...image } = await stageSlideImage(file, prepared);
+    slides.push({ ...image, id: 'slide-' + crypto.randomUUID() });
+  }
+  const session_id = generateUniqueSessionId(await collectUsedSessionIds());
+  const manifest = {
+    deckId, title: sourceTitle || deckId, session_id,
+    ratio: 'mixed', status: 'converted', createdAt: new Date().toISOString(),
+    source: { type: 'images', filename: null, sizeBytes: files.reduce((sum, file) => sum + file.size, 0) },
+    slides, conversion: { status: 'completed', format: 'webp', sourceType: 'images' }
+  };
+  await writeManifest(prepared, manifest, session_id);
+  const deck = { deckId, session_id, sourceSizeBytes: await directorySizeBytes(prepared) };
+  await onDeckCreateStart({ req, deck });
+  try {
+    await onDeckCreateFinalized({ req, deck });
+    await fs.promises.rename(prepared, deckDir);
+    return manifestSummary(manifest);
+  } catch (error) {
+    await onDeckCreateFailed({ req, deck }).catch(console.error);
+    throw error;
+  }
+}
+
 function replacementError(statusCode, message, code) {
   const error = new Error(message);
   error.statusCode = statusCode;
@@ -485,6 +520,23 @@ async function restoreReplacement({ deckDir, backupDir, failedDir }) {
   await fs.promises.rm(failedDir, { recursive: true, force: true }).catch(() => {});
 }
 
+async function removeRetiredSlideBindings(deckDir, ids, originalIds) {
+  if (!ids.size) return;
+  const file = path.join(deckDir, 'interactions.json');
+  const config = await fs.promises.readFile(file, 'utf8').then(JSON.parse).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (!config || Array.isArray(config)) return;
+  if (Array.isArray(config.videos)) config.videos = config.videos.filter(video => !ids.has(video.slide_id));
+  if (config.prompter) for (const id of ids) delete config.prompter[id];
+  if (Array.isArray(config.hidden_slide_ids)) config.hidden_slide_ids = config.hidden_slide_ids.filter(id => !ids.has(id));
+  if (Array.isArray(config.hidden_slide_indexes)) {
+    config.hidden_slide_indexes = config.hidden_slide_indexes.filter(index => !ids.has(originalIds[index]));
+  }
+  await fs.promises.writeFile(file, JSON.stringify(config, null, 2) + '\n');
+}
+
 async function buildReplacementDirectory({ deckDir, stageDir, nextDir, manifest }) {
   await fs.promises.cp(deckDir, nextDir, { recursive: true, errorOnExist: true });
   for (const name of ['slides', 'thumbs', 'original.pdf', 'original.pptx', 'manifest.json', '.slide-order.json']) {
@@ -518,7 +570,7 @@ function createDeckReplacementHandler(options = {}) {
         await ensureDataDirs();
         const { deckId, deckDir } = replacementDeckDir(req.params.deckId);
         releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
-        const { manifest: currentManifest } = await readDeckSlideOrder(deckDir);
+        const { manifest: currentManifest, retiredIds, originalIds } = await readDeckSlideOrder(deckDir);
         const replacementId = crypto.randomUUID();
 
         const stageDir = path.join(DATA_TMP_DIR, deckId + '-replacement-' + replacementId);
@@ -565,7 +617,8 @@ function createDeckReplacementHandler(options = {}) {
         nextManifest = reviseSlideAssets(nextManifest, replacementId);
         const nextSlideCount = Array.isArray(nextManifest.slides) ? nextManifest.slides.length : 0;
         const associationsReviewRequired = Boolean(currentManifest.slideRevision) || previousSlideCount !== nextSlideCount;
-        if (nextManifest.locales?.en && Number(nextManifest.locales.en.slides) !== nextSlideCount) {
+        const replacedOrganizedSlides = currentManifest.slides?.some(slide => organizerId.test(slide.id || "")) || retiredIds.length > 0;
+        if (nextManifest.locales?.en && (replacedOrganizedSlides || Number(nextManifest.locales.en.slides) !== nextSlideCount)) {
           nextManifest.locales = {
             ...nextManifest.locales,
             en: { ...nextManifest.locales.en, active: false, requiresCorrection: true }
@@ -580,6 +633,8 @@ function createDeckReplacementHandler(options = {}) {
         };
 
         await buildReplacementDirectory({ deckDir, stageDir, nextDir, manifest: nextManifest });
+        const retired = new Set([...retiredIds, ...slideIds(currentManifest.slides || []).filter(id => organizerId.test(id))]);
+        await removeRetiredSlideBindings(nextDir, retired, originalIds);
         const meteredStorageBytes = await directorySizeBytes(nextDir);
         if (options.beforeDeckSwap) await options.beforeDeckSwap({ req, deck: { deckId, sourceSizeBytes: meteredStorageBytes }, manifest: nextManifest });
         await moveReplacementIntoPlace({ deckDir, nextDir, backupDir });
@@ -734,8 +789,11 @@ function createLocaleVariantMutationHandler(action, options = {}) {
       const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
       const en = manifest.locales?.en;
       if (!en) throw replacementError(404, 'English no está agregado', 'LOCALE_NOT_FOUND');
-      if (action === 'toggle' && active && Number(en.slides) !== manifest.slides?.length) {
-        throw replacementError(422, 'English requiere el mismo número de slides que Español', 'LOCALE_SLIDE_COUNT_MISMATCH');
+      if (action === 'toggle' && active) {
+        const { manifest: ordered } = await readDeckSlideOrder(deckDir, manifest);
+        if (ordered.locales.en.requiresCorrection || Number(ordered.locales.en.slides) !== ordered.slides?.length) {
+          throw replacementError(422, 'English necesita una versión con los mismos slides que Español', 'LOCALE_SLIDE_COUNT_MISMATCH');
+        }
       }
       if (action === 'delete') {
         await fs.promises.rm(path.join(nextDir, 'locales', 'en'), { recursive: true, force: true });
@@ -768,6 +826,7 @@ function createLocaleVariantMutationHandler(action, options = {}) {
 
 module.exports = {
   createUploadHandler,
+  createImageDeck,
   createDeckReplacementHandler,
   createLocaleVariantUploadHandler,
   createLocaleVariantMutationHandler,

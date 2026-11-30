@@ -138,3 +138,102 @@ test("a competing deck replacement cannot release a lock it did not acquire", as
   const next = await acquireDeckReplacementLock(directory, "deck");
   await next();
 });
+
+test("a mixed image revision preserves replacements, detaches deleted videos, and publishes both image sizes", async t => {
+  const sharp = require("sharp");
+  const { createDeckInteractionHandlers } = require("../deck-interactions-api");
+  const root = await fixture(t, []);
+  const deckId = "mixed";
+  const directory = path.join(root, deckId);
+  const staging = path.join(root, "staged");
+  await fs.mkdir(directory);
+  await fs.mkdir(staging);
+  const original = { slides: [{ id: "cover", src: "slides/old-cover.jpg" }, { id: "remove", src: "slides/old-second.jpg" }] };
+  const links = [{ id: "keep", slide_id: "cover" }, { id: "detach", slide_id: "remove" }];
+  await fs.writeFile(path.join(directory, "manifest.json"), JSON.stringify(original));
+  await fs.writeFile(path.join(directory, "interactions.json"), JSON.stringify({ videos: links, audiovisual: [] }));
+  await fs.writeFile(path.join(directory, "library-video.mp4"), "media must remain");
+  const addedId = "slide-aaaaaaaa-bbbb-4ccc-addd-eeeeeeeeeeee";
+  const png = path.join(staging, "cover.png");
+  const jpeg = path.join(staging, "added.jpg");
+  await sharp({ create: { width: 480, height: 720, channels: 4, background: "#8822ff80" } }).png().toFile(png);
+  await sharp({ create: { width: 524, height: 438, channels: 3, background: "#21449a" } }).jpeg().toFile(jpeg);
+  const { revision } = await readDeckSlideOrder(directory);
+  const draft = {
+    expectedRevision: revision,
+    ids: [addedId, "cover"],
+    editImages: true,
+    files: [
+      { fieldname: "cover", path: png, originalname: "cover.png" },
+      { fieldname: addedId, path: jpeg, originalname: "added.jpg" }
+    ],
+    stageDir: staging,
+    beforePublish: async () => {}
+  };
+  await assert.rejects(saveDeckSlideOrder(directory, draft), { code: "SLIDE_VIDEO_DELETE_CONFIRMATION" });
+  const saved = await saveDeckSlideOrder(directory, { ...draft, confirmedVideoDeletes: ["remove"] });
+  const reopened = await readDeckSlideOrder(directory);
+  assert.equal(reopened.revision, saved.revision);
+  const [added, cover] = reopened.manifest.slides;
+  assert.equal(added.id, addedId);
+  assert.equal(cover.id, "cover");
+  assert.equal(cover.orientation, "portrait");
+  assert.equal((await sharp(path.join(directory, cover.src)).metadata()).hasAlpha, true);
+  assert.equal((await sharp(path.join(directory, cover.thumb)).metadata()).height, 320);
+  assert.notEqual(cover.src, original.slides[0].src);
+  assert.deepEqual(reopened.retiredIds, ["remove"]);
+  const handlers = createDeckInteractionHandlers({ dataDecksDir: root, staticDecksDir: root });
+  assert.deepEqual((await handlers.readDeckConfig(deckId)).videos, links.slice(0, 1));
+  assert.equal(await fs.readFile(path.join(directory, "library-video.mp4"), "utf8"), "media must remain");
+});
+
+test("a failed image publication rolls back metered storage and keeps the previous assets and revision", async t => {
+  const sharp = require("sharp");
+  const directory = await fixture(t, [{ id: "a", src: "original.jpg" }]);
+  const staging = await fixture(t, []);
+  const file = path.join(staging, "image.webp");
+  await sharp({ create: { width: 420, height: 100, channels: 3, background: "purple" } }).webp().toFile(file);
+  const before = await readDeckSlideOrder(directory);
+  let metered = 500;
+  await assert.rejects(saveDeckSlideOrder(directory, {
+    expectedRevision: before.revision, ids: ["a"], editImages: true, stageDir: staging,
+    files: [{ fieldname: "a", path: file, originalname: "image.webp" }],
+    measureStorage: async () => metered,
+    accountForStorage: async size => { assert.ok(size > 500); metered = size; },
+    rollbackStorage: async size => { metered = size; },
+    beforePublish: async () => { throw new Error("publication interrupted"); }
+  }), /publication interrupted/);
+  assert.equal(metered, 500);
+  assert.equal((await readDeckSlideOrder(directory)).revision, before.revision);
+  assert.deepEqual(await fs.readdir(path.join(directory, "slides")), []);
+  assert.deepEqual(await fs.readdir(path.join(directory, "thumbs")), []);
+});
+
+test("unpaired new slides pause English and deleting them recovers the paired variant", async t => {
+  const sharp = require("sharp");
+  const directory = await fixture(t, [{ id: "a" }, { id: "b" }], { locales: { en: { active: true, slides: 2 } } });
+  const english = path.join(directory, "locales", "en");
+  await fs.mkdir(english, { recursive: true });
+  await fs.writeFile(path.join(english, "manifest.json"), JSON.stringify({ slides: [{ id: "a" }, { id: "b" }] }));
+  const staging = await fixture(t, []);
+  const file = path.join(staging, "image.webp");
+  await sharp({ create: { width: 860, height: 720, channels: 3, background: "purple" } }).webp().toFile(file);
+  const before = await readDeckSlideOrder(directory);
+  const addedId = "slide-aaaaaaaa-bbbb-4ccc-addd-eeeeeeeeeeee";
+  await saveDeckSlideOrder(directory, {
+    expectedRevision: before.revision, ids: ["b", addedId], editImages: true, stageDir: staging,
+    files: [{ fieldname: addedId, path: file, originalname: "image.webp" }],
+    beforePublish: async () => {}
+  });
+  const edited = await readDeckSlideOrder(directory);
+  assert.equal(edited.manifest.locales.en.active, false);
+  assert.equal(edited.manifest.locales.en.requiresCorrection, true);
+  await saveDeckSlideOrder(directory, {
+    expectedRevision: edited.revision, ids: ["b"], editImages: true, beforePublish: async () => {}
+  });
+  const after = await readDeckSlideOrder(directory);
+  assert.equal(after.manifest.locales.en.active, true);
+  assert.equal(after.manifest.locales.en.slides, 1);
+  assert.deepEqual((await readEnglishSlideOrder(directory, after)).slides.map(slide => slide.id), ["b"]);
+  assert.deepEqual(await fs.readdir(path.join(directory, "slides")), []);
+});
