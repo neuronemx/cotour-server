@@ -9,6 +9,9 @@
   const saveButton = document.getElementById("slideOrganizerSave");
   const addButton = document.getElementById("slideOrganizerAdd");
   const fileInput = document.getElementById("slideOrganizerFiles");
+  const cardActions = document.getElementById("slideOrganizerCardActions");
+  const replaceButton = cardActions.querySelector('[data-slide-action="replace"]');
+  const deleteButton = cardActions.querySelector('[data-slide-action="delete"]');
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const videoChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("immersa:deck-videos") : null;
   let draft = null;
@@ -16,6 +19,7 @@
   let frame = 0;
   let videoRequest = 0;
   let replacement = null;
+  let activeCard = null;
 
   function endpoint(deckId, resource) {
     return "/api/decks/" + encodeURIComponent(deckId) + "/" + resource;
@@ -43,9 +47,7 @@
       const position = index + 1;
       card.number.textContent = position;
       card.handle.setAttribute("aria-label", "Slide " + position + (card.marker.hidden ? "" : " · contiene video") + (card.isNew ? " · nuevo" : ""));
-      card.replaceButton.setAttribute("aria-label", "Reemplazar imagen del slide " + position);
-      card.deleteButton.setAttribute("aria-label", "Eliminar slide " + position);
-      card.deleteButton.disabled = draft.saving || draft.cards.length <= 1;
+      card.menuButton.setAttribute("aria-label", "Opciones del slide " + position);
     });
     saveButton.disabled = draft.saving || !dirty();
     addButton.disabled = draft.saving || !draft.loaded;
@@ -96,21 +98,58 @@
     tag.textContent = "Nuevo";
     tag.hidden = true;
     handle.append(fallback, number, marker, grip, tag);
-    const actions = document.createElement("div");
-    actions.className = "slide-organizer-card-actions";
-    const replaceButton = document.createElement("button");
-    replaceButton.type = "button";
-    replaceButton.dataset.slideAction = "replace";
-    replaceButton.textContent = "Reemplazar";
-    const deleteButton = document.createElement("button");
-    deleteButton.type = "button";
-    deleteButton.dataset.slideAction = "delete";
-    deleteButton.textContent = "Eliminar";
-    actions.append(replaceButton, deleteButton);
-    node.append(handle, actions);
+    const menuButton = document.createElement("button");
+    menuButton.type = "button";
+    menuButton.className = "slide-organizer-more";
+    menuButton.textContent = "…";
+    menuButton.setAttribute("aria-expanded", "false");
+    menuButton.setAttribute("aria-controls", cardActions.id);
+    node.append(handle, menuButton);
     const embeddedVideo = slide.type === "video" || /\.(?:mp4|mov|m4v|webm)(?:$|[?#])/i.test(slide.src || "");
     setCardImage(handle, slideImageCandidates(deck, slide, true));
-    return { id: slide.id, node, handle, number, marker, tag, replaceButton, deleteButton, embeddedVideo };
+    return { id: slide.id, node, handle, number, marker, tag, menuButton, embeddedVideo };
+  }
+
+  function closeCardActions(restoreFocus = false) {
+    if (!activeCard) return;
+    const { node, menuButton } = activeCard;
+    activeCard = null;
+    node.classList.remove("has-open-actions");
+    menuButton.setAttribute("aria-expanded", "false");
+    cardActions.hidden = true;
+    dialog.append(cardActions);
+    if (restoreFocus) menuButton.focus({ preventScroll: true });
+  }
+
+  function toggleCardActions(card) {
+    if (activeCard === card) return closeCardActions(true);
+    closeCardActions();
+    activeCard = card;
+    card.menuButton.setAttribute("aria-expanded", "true");
+    card.node.classList.add("has-open-actions");
+    const position = draft.cards.indexOf(card) + 1;
+    cardActions.setAttribute("aria-label", "Opciones del slide " + position);
+    deleteButton.disabled = draft.cards.length <= 1;
+    card.node.append(cardActions);
+    cardActions.hidden = false;
+
+    positionCardActions();
+    if (activeCard) replaceButton.focus({ preventScroll: true });
+  }
+
+  function positionCardActions() {
+    if (!activeCard) return;
+    const bounds = scroll.getBoundingClientRect();
+    const button = activeCard.menuButton.getBoundingClientRect();
+    if (button.bottom <= bounds.top || button.top >= bounds.bottom) {
+      closeCardActions(cardActions.contains(document.activeElement));
+      return;
+    }
+    const height = cardActions.offsetHeight;
+    const below = button.bottom + 4;
+    const above = button.top - height - 4;
+    const target = below + height <= bounds.bottom ? below : Math.max(bounds.top, above);
+    cardActions.style.top = (target - activeCard.node.getBoundingClientRect().top) + "px";
   }
 
   function setCardImage(handle, candidates) {
@@ -223,6 +262,7 @@
   }
 
   function close() {
+    closeCardActions();
     draft?.cards.forEach(revokePreview);
     draft = null;
     replacement = null;
@@ -232,6 +272,7 @@
 
   function tryClose() {
     if (draft?.saving || confirmDialog.open) return;
+    closeCardActions();
     if (drag) endDrag(true);
     if (dirty()) confirmDialog.showModal();
     else close();
@@ -240,11 +281,12 @@
   async function save(closeAfter = false) {
     const current = draft;
     if (!current?.loaded || current.saving || drag || !dirty()) return;
+    closeCardActions();
     current.saving = true;
     saveButton.disabled = true;
     addButton.disabled = true;
     closeButton.disabled = true;
-    current.cards.forEach(card => { card.handle.disabled = card.replaceButton.disabled = card.deleteButton.disabled = true; });
+    current.cards.forEach(card => { card.handle.disabled = card.menuButton.disabled = true; });
     setStatus("Guardando cambios…");
     try {
       const payload = {
@@ -292,7 +334,7 @@
       closeButton.disabled = false;
       if (draft === current) {
         current.saving = false;
-        current.cards.forEach(card => { card.handle.disabled = card.replaceButton.disabled = false; });
+        current.cards.forEach(card => { card.handle.disabled = card.menuButton.disabled = false; });
         numberCards();
         if (closeAfter) saveButton.focus();
       }
@@ -416,14 +458,25 @@
     fileInput.value = "";
   });
   grid.addEventListener("click", event => {
-    if (!draft?.loaded || draft.saving || drag) return;
-    const action = event.target.closest("[data-slide-action]")?.dataset.slideAction;
-    if (!action) return;
+    if (!draft?.loaded || draft.saving || drag || !event.target.closest(".slide-organizer-more")) return;
     const card = draft.cards[cardIndex(event.target)];
-    if (!card) return;
+    if (card) toggleCardActions(card);
+  });
+  cardActions.addEventListener("click", event => {
+    const action = event.target.closest("[data-slide-action]")?.dataset.slideAction;
+    if (!activeCard || !action) return;
+    const card = activeCard;
+    closeCardActions(true);
     if (action === "replace") chooseImages(card);
     else if (action === "delete") deleteSlide(card);
   });
+  function closeActionsOutside(event) {
+    if (activeCard && event.target !== activeCard.menuButton && !cardActions.contains(event.target)) closeCardActions();
+  }
+  dialog.addEventListener("pointerdown", closeActionsOutside);
+  dialog.addEventListener("focusin", closeActionsOutside);
+  scroll.addEventListener("scroll", positionCardActions);
+  window.addEventListener("resize", positionCardActions);
   grid.addEventListener("pointerdown", startPointer);
   grid.addEventListener("pointermove", event => {
     if (drag?.pointer !== event.pointerId) return;
@@ -466,7 +519,8 @@
 
   dialog.addEventListener("cancel", event => {
     event.preventDefault();
-    if (drag) endDrag(true);
+    if (activeCard) closeCardActions(true);
+    else if (drag) endDrag(true);
     else tryClose();
   });
   closeButton.addEventListener("click", tryClose);

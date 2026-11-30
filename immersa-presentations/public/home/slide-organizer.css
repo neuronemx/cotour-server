@@ -78,7 +78,7 @@
   list-style: none;
 }
 
-.slide-organizer-card { min-width: 0; }
+.slide-organizer-card { position: relative; min-width: 0; }
 
 .slide-organizer-slide {
   position: relative;
@@ -187,26 +187,61 @@
 }
 .slide-organizer-header > div:first-child { margin-right: auto; }
 .slide-organizer-add:hover { background: #ece0fc; }
+.slide-organizer-more {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0 0 4px;
+  border-radius: 50%;
+  border: 1px solid #e8e0f2;
+  background: #fff;
+  color: #35264b;
+  box-shadow: 0 2px 6px #23133533;
+  font: 700 19px/1 system-ui;
+  touch-action: manipulation;
+}
+.slide-organizer-more:hover, .slide-organizer-more[aria-expanded="true"] { background: #f6f1ff; }
+.slide-organizer-more:focus-visible { outline: 2px solid var(--purple, #8b2fe0); outline-offset: 2px; }
+.slide-organizer-card.has-open-actions { z-index: 2; }
 .slide-organizer-card-actions {
-  display: flex;
-  justify-content: space-between;
-  padding: 3px 1px 0;
+  position: absolute;
+  right: 5px;
+  width: min(132px, calc(100% - 10px));
+  padding: 4px;
+  border: 1px solid #e8e0f2;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 6px 20px #16072f35;
 }
 .slide-organizer-card-actions button {
-  padding: 6px 5px;
-  color: #514265;
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 8px;
+  color: #35264b;
   background: transparent;
   border-radius: 5px;
-  font: 700 11px var(--font-display, system-ui);
-  cursor: pointer;
+  font: 700 12px var(--font-display, system-ui);
+  text-align: left;
 }
-.slide-organizer-card-actions button:hover { background: #ece4f5; }
+.slide-organizer-card-actions button:hover:not(:disabled),
+.slide-organizer-card-actions button:focus-visible { background: #f0e9fa; }
 .slide-organizer-card-actions [data-slide-action="delete"] { color: #98425a; }
 .slide-organizer-card-actions button:disabled { opacity: .5; cursor: default; }
+
+@media (any-pointer: coarse) {
+  .slide-organizer-more { width: 42px; height: 42px; }
+  .slide-organizer-card-actions button { min-height: 44px; }
+}
+
 .slide-organizer-new {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  bottom: 6px;
+  left: 6px;
   padding: 4px 6px;
   border-radius: 5px;
   color: white;
