@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { generateUniqueSessionId, manifestSessionId } = require('./session-id');
+const { acquireDeckReplacementLock, readDeckSlideOrder, slideIds } = require('./deck-slide-order');
 
 const APP_DIR = __dirname;
 const PUBLIC_DECKS_DIR = path.join(APP_DIR, 'public', 'decks');
@@ -486,7 +487,7 @@ async function restoreReplacement({ deckDir, backupDir, failedDir }) {
 
 async function buildReplacementDirectory({ deckDir, stageDir, nextDir, manifest }) {
   await fs.promises.cp(deckDir, nextDir, { recursive: true, errorOnExist: true });
-  for (const name of ['slides', 'thumbs', 'original.pdf', 'original.pptx', 'manifest.json']) {
+  for (const name of ['slides', 'thumbs', 'original.pdf', 'original.pptx', 'manifest.json', '.slide-order.json']) {
     await fs.promises.rm(path.join(nextDir, name), { recursive: true, force: true });
   }
   await fs.promises.cp(path.join(stageDir, 'slides'), path.join(nextDir, 'slides'), { recursive: true });
@@ -512,19 +513,13 @@ function createDeckReplacementHandler(options = {}) {
 
       let paths = null;
       let swapped = false;
-      let lockDir = null;
+      let releaseLock;
       try {
         await ensureDataDirs();
         const { deckId, deckDir } = replacementDeckDir(req.params.deckId);
-        const currentManifest = JSON.parse(await fs.promises.readFile(path.join(deckDir, 'manifest.json'), 'utf8'));
+        releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
+        const { manifest: currentManifest } = await readDeckSlideOrder(deckDir);
         const replacementId = crypto.randomUUID();
-        lockDir = path.join(DATA_TMP_DIR, deckId + '-replacement.lock');
-        try {
-          await fs.promises.mkdir(lockDir);
-        } catch (error) {
-          if (error.code === 'EEXIST') throw replacementError(409, 'Ya hay una sustitución en curso para esta presentación.', 'REPLACEMENT_IN_PROGRESS');
-          throw error;
-        }
 
         const stageDir = path.join(DATA_TMP_DIR, deckId + '-replacement-' + replacementId);
         const nextDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-next-' + replacementId);
@@ -544,6 +539,7 @@ function createDeckReplacementHandler(options = {}) {
         const previousSlideCount = Array.isArray(currentManifest.slides) ? currentManifest.slides.length : 0;
         let nextManifest = {
           ...currentManifest,
+          slideRevision: undefined,
           deckId,
           session_id: sessionId,
           status: 'uploaded',
@@ -568,7 +564,7 @@ function createDeckReplacementHandler(options = {}) {
 
         nextManifest = reviseSlideAssets(nextManifest, replacementId);
         const nextSlideCount = Array.isArray(nextManifest.slides) ? nextManifest.slides.length : 0;
-        const associationsReviewRequired = previousSlideCount !== nextSlideCount;
+        const associationsReviewRequired = Boolean(currentManifest.slideRevision) || previousSlideCount !== nextSlideCount;
         if (nextManifest.locales?.en && Number(nextManifest.locales.en.slides) !== nextSlideCount) {
           nextManifest.locales = {
             ...nextManifest.locales,
@@ -626,7 +622,7 @@ function createDeckReplacementHandler(options = {}) {
             fs.promises.rm(paths.failedDir, { recursive: true, force: true })
           ]).catch(() => {});
         }
-        if (lockDir) await fs.promises.rm(lockDir, { recursive: true, force: true }).catch(() => {});
+        if (releaseLock) await releaseLock().catch(() => {});
       }
     });
   };
@@ -646,20 +642,16 @@ function createLocaleVariantUploadHandler(options = {}) {
     if (!sourceType) return res.status(400).json({ error: 'Solo se aceptan archivos .pptx o .pdf' });
     let paths;
     let swapped = false;
-    let lockDir;
+    let releaseLock;
     try {
       await ensureDataDirs();
       const { deckId, deckDir } = replacementDeckDir(req.params.deckId);
+      releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
       const original = JSON.parse(await fs.promises.readFile(path.join(deckDir, 'manifest.json'), 'utf8'));
-      const count = Array.isArray(original.slides) ? original.slides.length : 0;
+      const { manifest: ordered } = await readDeckSlideOrder(deckDir, original);
+      const count = Array.isArray(ordered.slides) ? ordered.slides.length : 0;
       if (!count) throw replacementError(409, 'El Deck base aún no tiene slides listos', 'BASE_DECK_NOT_READY');
       const id = crypto.randomUUID();
-      lockDir = path.join(DATA_TMP_DIR, deckId + '-replacement.lock');
-      try { await fs.promises.mkdir(lockDir); }
-      catch (error) {
-        if (error.code === 'EEXIST') throw replacementError(409, 'Ya hay una sustitución en curso para esta presentación.', 'REPLACEMENT_IN_PROGRESS');
-        throw error;
-      }
       const stageDir = path.join(DATA_TMP_DIR, deckId + '-en-' + id);
       const nextDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-next-' + id);
       const backupDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-backup-' + id);
@@ -694,7 +686,8 @@ function createLocaleVariantUploadHandler(options = {}) {
         locales: { ...(original.locales || {}), en: { active: true, slides: enCount, updatedAt: new Date().toISOString() } }
       };
       variant.deckId = deckId;
-      variant.slides = variant.slides.map((slide, index) => ({ ...slide, id: String(original.slides[index].id) }));
+      const orderedIds = slideIds(ordered.slides);
+      variant.slides = variant.slides.map((slide, index) => ({ ...slide, id: orderedIds[index] }));
       variant.source = { type: sourceType, filename: null, sizeBytes: Number(req.file.size || req.file.buffer.length) };
       await fs.promises.writeFile(path.join(localeDir, 'manifest.json'), JSON.stringify(variant, null, 2) + '\n');
       await fs.promises.writeFile(path.join(nextDir, 'manifest.json'), JSON.stringify(nextManifest, null, 2) + '\n');
@@ -704,8 +697,8 @@ function createLocaleVariantUploadHandler(options = {}) {
       const plan = await options.onDeckChanged?.({ req, deck: { deckId, sourceSizeBytes } });
       await fs.promises.rm(backupDir, { recursive: true, force: true });
       swapped = false;
-      await fs.promises.rm(lockDir, { recursive: true, force: true });
-      lockDir = null;
+      await releaseLock();
+      releaseLock = null;
       return res.json({ locale: 'en', active: true, slides: enCount, sourceSizeBytes, plan: plan || null });
     } catch (error) {
       if (swapped && paths) await restoreReplacement(paths).catch((restoreError) => console.error('Unable to restore English variant', restoreError));
@@ -714,7 +707,7 @@ function createLocaleVariantUploadHandler(options = {}) {
       return res.status(status).json({ error: error.publicMessage || (status === 404 ? 'Deck no encontrado' : 'No se pudo guardar English'), code: status < 500 ? error.code : undefined, counts: error.counts });
     } finally {
       if (paths) await Promise.all([paths.stageDir, paths.nextDir, paths.failedDir].map((dir) => fs.promises.rm(dir, { recursive: true, force: true }))).catch(() => {});
-      if (lockDir) await fs.promises.rm(lockDir, { recursive: true, force: true }).catch(() => {});
+      if (releaseLock) await releaseLock().catch(() => {});
     }
   });
 }
@@ -723,7 +716,7 @@ function createLocaleVariantMutationHandler(action, options = {}) {
   if (!['toggle', 'delete'].includes(action)) throw new Error('Unsupported locale operation');
   return async (req, res) => {
     let paths;
-    let lockDir;
+    let releaseLock;
     let swapped = false;
     try {
       await ensureDataDirs();
@@ -731,12 +724,7 @@ function createLocaleVariantMutationHandler(action, options = {}) {
       const active = action === 'toggle' ? req.body?.active : null;
       if (action === 'toggle' && typeof active !== 'boolean') throw replacementError(400, 'Indica si English debe estar activo', 'INVALID_LOCALE_STATE');
       const id = crypto.randomUUID();
-      lockDir = path.join(DATA_TMP_DIR, deckId + '-replacement.lock');
-      try { await fs.promises.mkdir(lockDir); }
-      catch (error) {
-        if (error.code === 'EEXIST') throw replacementError(409, 'Ya hay una sustitución en curso para esta presentación.', 'REPLACEMENT_IN_PROGRESS');
-        throw error;
-      }
+      releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
       const nextDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-next-' + id);
       const backupDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-backup-' + id);
       const failedDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-failed-' + id);
@@ -763,8 +751,8 @@ function createLocaleVariantMutationHandler(action, options = {}) {
       await options.onDeckChanged?.({ req, deck: { deckId, sourceSizeBytes } });
       await fs.promises.rm(backupDir, { recursive: true, force: true });
       swapped = false;
-      await fs.promises.rm(lockDir, { recursive: true, force: true });
-      lockDir = null;
+      await releaseLock();
+      releaseLock = null;
       return res.json({ locale: 'en', active: action === 'toggle' ? active : false, removed: action === 'delete', sourceSizeBytes });
     } catch (error) {
       if (swapped && paths) await restoreReplacement(paths).catch((restoreError) => console.error('Unable to restore English variant', restoreError));
@@ -773,7 +761,7 @@ function createLocaleVariantMutationHandler(action, options = {}) {
       return res.status(status).json({ error: error.publicMessage || 'No se pudo actualizar English', code: status < 500 ? error.code : undefined });
     } finally {
       if (paths) await Promise.all([paths.nextDir, paths.failedDir].map((dir) => fs.promises.rm(dir, { recursive: true, force: true }))).catch(() => {});
-      if (lockDir) await fs.promises.rm(lockDir, { recursive: true, force: true }).catch(() => {});
+      if (releaseLock) await releaseLock().catch(() => {});
     }
   };
 }

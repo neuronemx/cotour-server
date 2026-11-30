@@ -462,9 +462,10 @@ function submitQna(event) {
     allowNameOnScreen: Boolean(name && qnaAllowName?.checked)
   });
 }
+socket.on("deck:slide_order_changed", () => window.location.reload());
 function getPresentationJoinPayload() {
   if (!manifest || !audienceReady) return {};
-  return { session: sessionId, deck: deckId, role: "audience", audienceId, liveShopToken: publicOpenContext.welcome?.path?.slice(1) || location.pathname.split("/").pop(), audienceName: window.ImmersaAudienceWelcome?.name || "", registrationToken: window.ImmersaAudienceWelcome?.token || "", locale: currentLocale };
+  return { session: sessionId, deck: deckId, role: "audience", audienceId, liveShopToken: publicOpenContext.welcome?.path?.slice(1) || location.pathname.split("/").pop(), audienceName: window.ImmersaAudienceWelcome?.name || "", registrationToken: window.ImmersaAudienceWelcome?.token || "", locale: currentLocale, slideRevision: baseManifest?.slideRevision };
 }
 function joinAudience() {
   const payload = getPresentationJoinPayload();

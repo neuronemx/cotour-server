@@ -38,6 +38,10 @@ const {
   isSessionInactive
 } = require("./session-inactivity");
 const { createDeckInteractionHandlers } = require("./deck-interactions-api");
+const {
+  readDeckSlideOrder, readEnglishSlideOrder, slideIds, saveDeckSlideOrder,
+  acquireDeckReplacementLock, createDeckSlideOrderGate
+} = require("./deck-slide-order");
 const { resolveOperationalLocale, validateOperationalLocale } = require("./deck-locale-runtime");
 const { listAudiovisualResources } = require("./audiovisual-library");
 const { normalizeCue: normalizeFxCue, isFx: isAudiovisualFx } = require("./public/shared/audiovisual-fx");
@@ -106,6 +110,7 @@ const DATA_TMP_DIR = path.join(DATA_DIR, "tmp");
 const DATA_PROFILES_DIR = path.join(DATA_DIR, "profiles");
 const DATA_EVENT_HUBS_DIR = path.join(DATA_DIR, "event-hubs");
 const sessions = new Map();
+const deckSlideOrderGate = createDeckSlideOrderGate();
 let liveGuests = null;
 const liveProjection = createLiveProjection();
 const sessionShutdowns = new Map();
@@ -462,7 +467,10 @@ liveGuests = createLiveGuests({
   getPresentationSlide: createGuestSlideReader({
     getSession: (sessionId, deckId) => getSessionByRoomKey(getRoomKey(sessionId, deckId)),
     readManifest,
-    readEnglishManifest: async deckId => JSON.parse(await fs.promises.readFile(path.join(await findDeckDir(deckId), "locales", "en", "manifest.json"), "utf8"))
+    readEnglishManifest: async deckId => {
+      const deckDir = await findDeckDir(deckId);
+      return readEnglishSlideOrder(deckDir, await readDeckSlideOrder(deckDir));
+    }
   }),
   projection: liveProjection,
   authorizeRole: async (role, token) => {
@@ -694,8 +702,8 @@ function normalizeSlideTransition(value) {
 }
 
 async function readManifest(deckId) {
-  const deckDir = await findDeckDir(deckId);
-  return JSON.parse(await fs.promises.readFile(path.join(deckDir, "manifest.json"), "utf8"));
+  const { manifest } = await readDeckSlideOrder(await findDeckDir(deckId));
+  return manifest;
 }
 
 function resolveDataDeckDirForDelete(deckId) {
@@ -759,14 +767,14 @@ async function markDeckAssociationsReviewed(deckId) {
   const { deckDir } = resolveDataDeckDirForDelete(deckId);
   const manifestPath = path.join(deckDir, "manifest.json");
   const manifest = JSON.parse(await fs.promises.readFile(manifestPath, "utf8"));
-  if (!manifest.replacement) return manifestSummary(manifest);
+  if (!manifest.replacement) return manifestSummary((await readDeckSlideOrder(deckDir, manifest)).manifest);
   manifest.replacement = {
     ...manifest.replacement,
     associationsReviewRequired: false,
     reviewedAt: new Date().toISOString()
   };
   await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-  return manifestSummary(manifest);
+  return manifestSummary((await readDeckSlideOrder(deckDir, manifest)).manifest);
 }
 
 async function renameDeck(deckId, requestedTitle) {
@@ -782,7 +790,7 @@ async function renameDeck(deckId, requestedTitle) {
   manifest.title = title;
   manifest.updatedAt = new Date().toISOString();
   await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-  return manifestSummary(manifest);
+  return manifestSummary((await readDeckSlideOrder(deckDir, manifest)).manifest);
 }
 
 async function updateDeckSlideTransition(deckId, requestedTransition) {
@@ -799,7 +807,7 @@ async function updateDeckSlideTransition(deckId, requestedTransition) {
   manifest.slideTransition = transition;
   manifest.updatedAt = new Date().toISOString();
   await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-  return manifestSummary(manifest);
+  return manifestSummary((await readDeckSlideOrder(deckDir, manifest)).manifest);
 }
 
 async function ensureManifestSessionId(manifestPath, manifest, usedSessionIds, canPersist) {
@@ -832,7 +840,8 @@ async function readDecksFrom(rootDir, seen, usedSessionIds, canPersistSessionId 
     try {
       const manifestStats = await fs.promises.stat(manifestPath);
       const manifest = JSON.parse(await fs.promises.readFile(manifestPath, "utf8"));
-      const manifestWithSessionId = await ensureManifestSessionId(manifestPath, manifest, usedSessionIds, canPersistSessionId);
+      const withSessionId = await ensureManifestSessionId(manifestPath, manifest, usedSessionIds, canPersistSessionId);
+      const { manifest: manifestWithSessionId } = await readDeckSlideOrder(path.dirname(manifestPath), withSessionId);
       seen.add(entry.name);
       decks.push(manifestSummary({ ...manifestWithSessionId, deckId: manifestWithSessionId.deckId || entry.name, title: manifestWithSessionId.title || entry.name }, manifestStats));
     } catch (error) {
@@ -1339,14 +1348,28 @@ app.use("/decks/:deckId/locales/en", async (req, res, next) => {
   try {
     const access = await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
     if (!canUseFeature(access, CAPABILITIES.MULTILANGUAGE_MANAGE)) return res.sendStatus(404);
-    const manifest = JSON.parse(await fs.promises.readFile(path.join(DATA_DECKS_DIR, deckId, "manifest.json"), "utf8"));
-    if (manifest.locales?.en?.active !== true) return res.sendStatus(404);
+    const deckDir = path.join(DATA_DECKS_DIR, deckId);
+    const state = await readDeckSlideOrder(deckDir);
+    if (state.manifest.locales?.en?.active !== true) return res.sendStatus(404);
+    if (req.path === "/manifest.json" && (req.method === "GET" || req.method === "HEAD")) {
+      return res.set("Cache-Control", "no-store").json(await readEnglishSlideOrder(deckDir, state));
+    }
     return next();
   } catch (_error) {
     return res.sendStatus(404);
   }
 });
 app.use("/selfie/ping/assets", express.static(path.join(pingCollectionDir, "selfie-assets"), { immutable: true, maxAge: "1y" }));
+app.get("/decks/:deckId/manifest.json", async (req, res, next) => {
+  try {
+    const { deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+    const { manifest } = await readDeckSlideOrder(deckDir);
+    return res.set("Cache-Control", "no-store").json(manifest);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.statusCode === 400) return next();
+    return next(error);
+  }
+});
 app.use("/decks", express.static(DATA_DECKS_DIR));
 app.use("/profile-images", express.static(DATA_PROFILES_DIR, { immutable: true, maxAge: "1y" }));
 app.get("/auth", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "auth", "index.html")));
@@ -2134,6 +2157,69 @@ if (presentationMetricsHandlers) {
     requireDeckFeature(CAPABILITIES.METRICS_BASIC), createEngagementHandler(audienceEngagementRepository));
   app.get("/api/decks/:deckId/metrics/basic", ...requireDeckAccount, requireDeckFeature(CAPABILITIES.METRICS_BASIC), presentationMetricsHandlers.listDeckSessions);
 }
+function requireOrganizerDeck(req, res, next) {
+  if (isSystemDemoDeckId(req.params.deckId)) {
+    return res.status(403).json({ code: "SYSTEM_DEMO_IMMUTABLE", error: "El organizador está disponible para Decks de tu cuenta." });
+  }
+  return next();
+}
+
+function sendSlideOrderError(res, error) {
+  const status = error.statusCode || (error.code === "ENOENT" ? 404 : 500);
+  if (status >= 500) console.error("Unable to manage slide order", error);
+  const message = status >= 500 ? "No se pudo guardar o leer el orden de los slides."
+    : status === 404 ? "Deck no encontrado." : error.message;
+  return res.status(status).json({ error: message, code: status < 500 ? error.code : undefined });
+}
+
+function organizerSlideList(manifest, revision) {
+  const slides = Array.isArray(manifest.slides) ? manifest.slides : [];
+  const ids = slideIds(slides);
+  return { revision, slides: slides.map((slide, index) => ({ ...slide, id: ids[index] })) };
+}
+
+async function assertSlideOrderEditable(deckId, joining) {
+  const rooms = io.of("/").adapter.rooms;
+  const inUse = [...sessions].some(([roomKey, session]) => session.deckId === deckId
+    && (rooms.get(roomKey)?.size || session.recordingPresentationId || session.nonRecordingLifecycle?.mode === "live"));
+  if (joining() || inUse || await presentationMetricsRepository?.hasLiveDeckSession(deckId)) {
+    throw Object.assign(new Error("Cierra Speaker, Stage, Pantalla y Público y finaliza la sesión antes de guardar el orden."), {
+      statusCode: 409, code: "DECK_IN_USE"
+    });
+  }
+}
+
+app.get("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireOrganizerDeck, async (req, res) => {
+  try {
+    const { deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+    const { manifest, revision } = await readDeckSlideOrder(deckDir);
+    return res.set("Cache-Control", "no-store").json(organizerSlideList(manifest, revision));
+  } catch (error) {
+    return sendSlideOrderError(res, error);
+  }
+});
+
+app.put("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireAccountAdjustmentCleared, requireOrganizerDeck, async (req, res) => {
+  try {
+    const { deckId, deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+    const saved = await deckSlideOrderGate.publish(deckId, async joining => {
+      const releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
+      try {
+        return await saveDeckSlideOrder(deckDir, {
+          expectedRevision: req.body?.revision,
+          ids: req.body?.slideIds,
+          beforePublish: () => assertSlideOrderEditable(deckId, joining)
+        });
+      } finally {
+        await releaseLock().catch(error => console.error("Unable to release Deck change lock", error));
+      }
+    });
+    return res.json(organizerSlideList(saved.manifest, saved.revision));
+  } catch (error) {
+    return sendSlideOrderError(res, error);
+  }
+});
+
 app.post(
   "/api/decks/:deckId/replace",
   ...requireDeckAccount,
@@ -2384,7 +2470,32 @@ io.on("connection", (socket) => {
   nonRecordingLifecycleRuntime.attach(socket, () => !canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC) && canUseFeature(currentFeatureAccess, CAPABILITIES.PRESENTATION_LIFECYCLE) ? lifecycleContext() : null);
 
   const liveShop = liveShopEnabled() ? liveShopRuntime.attach(socket, lifecycleContext) : null;
-  socket.on("join_presentation", async ({ session: sessionId, deck: deckId, role, audienceId, audienceName, registrationToken, label, locale, liveShopToken }) => {
+  socket.on("join_presentation", async (payload = {}) => {
+    if (!payload?.role) return;
+    const deckId = normalizeDeckId(payload.deck);
+    if (!/^[a-z0-9][a-z0-9-]*$/i.test(deckId)) return;
+    const releaseJoin = await deckSlideOrderGate.beginJoin(deckId);
+    try {
+      if (!socket.connected) return;
+      // Older links without a manifest keep their existing join behavior.
+      const manifest = await readManifest(deckId).catch(error => {
+        if (error.message === "Deck manifest not found: " + deckId) return null;
+        throw error;
+      });
+      const slideRevision = manifest?.slideRevision;
+      if (slideRevision !== (payload.slideRevision || undefined)) {
+        socket.emit("deck:slide_order_changed", { slideRevision });
+        return;
+      }
+      await joinPresentation({ ...payload, slideRevision });
+    } catch (error) {
+      console.error("Unable to join presentation", error);
+    } finally {
+      releaseJoin();
+    }
+  });
+
+  async function joinPresentation({ session: sessionId, deck: deckId, role, audienceId, audienceName, registrationToken, label, locale, liveShopToken, slideRevision }) {
     if (!role) return;
     const joinedSessionId = normalizeSessionId(sessionId);
     const joinedDeckId = normalizeDeckId(deckId);
@@ -2414,6 +2525,12 @@ io.on("connection", (socket) => {
       console.error("Unable to verify session inactivity during join", error);
     }
     session = getSession(joinedSessionId, joinedDeckId);
+    if (session.slideRevision !== slideRevision) {
+      session.slideRevision = slideRevision;
+      session.presenterSlideIndex = 0;
+      session.slideIndex = 0;
+      session.liveSlideIndex = 0;
+    }
     touchSession(currentRoomKey);
     if (role === "presenter" && ["es", "en"].includes(locale)) {
       try {
@@ -2566,7 +2683,7 @@ io.on("connection", (socket) => {
         .then(() => brandMentionRuntime.sendCurrentState(socket, joinedContext))
         .catch((error) => console.error("[join] Unable to start brand mentions", error));
     }
-  });
+  }
 
   socket.on("local-library:publish", (payload = {}) => {
     if (!currentRoomKey || currentRole !== "screen") return;

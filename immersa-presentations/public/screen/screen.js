@@ -633,7 +633,12 @@ async function loadDeck() {
   return manifest;
 }
 function loadDeckWithRetry(attempt = 0) {
-  loadDeck().catch((error) => {
+  loadDeck().then((currentManifest) => {
+    if (currentManifest.slideRevision && socket.connected) {
+      socket.emit("join_presentation", getPresentationJoinPayload());
+      if (localLibrary.resources.length) socket.emit("local-library:publish", { resources: localLibrary.resources });
+    }
+  }).catch((error) => {
     if (attempt >= 3) {
       console.error("Unable to load Screen deck", error);
       return;
@@ -764,12 +769,16 @@ socket.on("interaction:hide_results", hideInteractionResults);
 socket.on("interaction:closed", hideInteractionResults);
 socket.on("qna:screen", renderQnaScreen);
 makeQrPattern(activeAudienceUrl);
+socket.on("deck:slide_order_changed", ({ slideRevision } = {}) => {
+  if (baseManifest && baseManifest.slideRevision !== slideRevision) window.location.reload();
+});
+function getPresentationJoinPayload() {
+  return { session: sessionId, deck: deckId, role: "screen", liveShopToken: roleOpenContext.access_token, slideRevision: baseManifest?.slideRevision };
+}
 socket.on("connect", () => {
-  socket.emit("join_presentation", { session: sessionId, deck: deckId, role: "screen", liveShopToken: roleOpenContext.access_token });
+  socket.emit("join_presentation", getPresentationJoinPayload());
   if (localLibrary.resources.length) socket.emit("local-library:publish", { resources: localLibrary.resources });
 });
-if (socket.connected) {
-  socket.emit("join_presentation", { session: sessionId, deck: deckId, role: "screen", liveShopToken: roleOpenContext.access_token });
-}
+if (socket.connected) socket.emit("join_presentation", getPresentationJoinPayload());
 loadDeckWithRetry();
 initDrawingOverlay();

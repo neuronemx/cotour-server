@@ -5,6 +5,7 @@ const multer = require("multer");
 const { normalizeDefinition, KnowledgeActivityError } = require("./knowledge-activity-engine");
 const { detectLogo } = require("./brand-mentions-api");
 const { listAudiovisualResources } = require("./audiovisual-library");
+const { readDeckSlideOrder, slideIds: getSlideIds } = require("./deck-slide-order");
 
 const MAX_VIDEO_PREVIEW_BYTES = 96 * 1024;
 const VIDEO_PREVIEW_WIDTH = 320;
@@ -309,16 +310,6 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir }) {
     };
   }
 
-  async function readManifest(deckDir) {
-    return JSON.parse(await fs.promises.readFile(path.join(deckDir, "manifest.json"), "utf8"));
-  }
-
-  function manifestSlideIds(manifest) {
-    return (Array.isArray(manifest?.slides) ? manifest.slides : []).map((slide, index) =>
-      String(slide?.id || "slide-" + String(index + 1).padStart(3, "0"))
-    );
-  }
-
   function migrateHiddenIds(parsed, slideIds) {
     const explicit = normalizeIds(parsed.hidden_slide_ids);
     if (explicit.length) return explicit.filter((id) => slideIds.includes(id));
@@ -350,14 +341,16 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir }) {
       .filter((id) => available.has(id))));
   }
 
-  function payloadFromParsed(parsed, deckId, slideIds) {
+  function payloadFromParsed(parsed, deckId, slideIds, originalIds) {
+    const hiddenIds = migrateHiddenIds(parsed || {}, originalIds);
+    const hiddenSet = new Set(hiddenIds);
     return {
       deck_id: deckId,
       interactions: Array.isArray(parsed) ? parsed : Array.isArray(parsed.interactions) ? parsed.interactions : [],
       contests: Array.isArray(parsed?.contests) ? parsed.contests : [],
       assessments: Array.isArray(parsed?.assessments) ? parsed.assessments : [],
-      hidden_slide_ids: migrateHiddenIds(parsed || {}, slideIds),
-      hidden_slide_indexes: normalizeIndexes(parsed?.hidden_slide_indexes),
+      hidden_slide_ids: hiddenIds,
+      hidden_slide_indexes: slideIds.flatMap((slideId, index) => hiddenSet.has(slideId) ? [index] : []),
       videos: Array.isArray(parsed?.videos) ? parsed.videos : [],
       audiovisual: validAudiovisualIds(parsed?.audiovisual),
       prompter: normalizePrompter(parsed?.prompter, slideIds)
@@ -366,12 +359,12 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir }) {
 
   async function readDeckConfig(id) {
     const { deckId, deckDir } = await findDeckDir(id);
-    const manifest = await readManifest(deckDir);
-    const slideIds = manifestSlideIds(manifest);
+    const { manifest, originalIds } = await readDeckSlideOrder(deckDir);
+    const slideIds = getSlideIds(manifest.slides || []);
     const configPath = path.join(deckDir, "interactions.json");
     try {
       const parsed = JSON.parse(await fs.promises.readFile(configPath, "utf8"));
-      return { ...payloadFromParsed(parsed, deckId, slideIds), slides: manifest.slides || [] };
+      return { ...payloadFromParsed(parsed, deckId, slideIds, originalIds), slides: manifest.slides || [] };
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       return { deck_id: deckId, interactions: [], contests: [], assessments: [], hidden_slide_ids: [], hidden_slide_indexes: [], videos: [], audiovisual: [], prompter: {}, slides: manifest.slides || [] };
@@ -380,8 +373,8 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir }) {
 
   async function normalizePayload(id, body) {
     const { deckId, deckDir } = await findDeckDir(id);
-    const manifest = await readManifest(deckDir);
-    const slideIds = manifestSlideIds(manifest);
+    const { manifest } = await readDeckSlideOrder(deckDir);
+    const slideIds = getSlideIds(manifest.slides || []);
     const current = await readDeckConfig(deckId);
     if (!body || !Array.isArray(body.interactions)) {
       const error = new Error("interactions array is required");
