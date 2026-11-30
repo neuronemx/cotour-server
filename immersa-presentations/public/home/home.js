@@ -69,6 +69,7 @@ const deckDetailModal = document.getElementById("deckDetailModal");
 const closeDeckDetail = document.getElementById("closeDeckDetail");
 const detailThumb = document.getElementById("detailThumb");
 const detailSlideStrip = document.getElementById("detailSlideStrip");
+const detailOrganizeSlides = document.getElementById("detailOrganizeSlides");
 const detailPreviousSlide = document.getElementById("detailPreviousSlide");
 const detailNextSlide = document.getElementById("detailNextSlide");
 const detailVideoAction = document.getElementById("detailVideoAction");
@@ -1194,6 +1195,10 @@ function openDeckModal(deck) {
     detailLanguage.disabled = !languageEnabled;
     detailLanguage.title = languageEnabled ? "Gestionar versión en inglés" : "Disponible en planes SPEAKER";
   }
+  if (detailOrganizeSlides) {
+    detailOrganizeSlides.hidden = Boolean(deck.systemDemo || deck.demoRole || deck.immutable || deck.missing
+      || adjustmentRequired || !isConvertedDeck(deck));
+  }
   if (detailDemoAdmin) detailDemoAdmin.hidden = !isMaster || Boolean(deck.missing);
   loadDetailSlideNavigation(deck);
 
@@ -1445,6 +1450,21 @@ detailDemoPublish?.addEventListener("click", async () => {
   }
 });
 
+detailOrganizeSlides?.addEventListener("click", () => {
+  if (detailDeck) window.ImmersaSlideOrganizer?.open(detailDeck);
+});
+
+document.addEventListener("immersa:slide-order-saved", (event) => {
+  const { deckId, slides } = event.detail;
+  const summary = { thumbnail: slides[0]?.thumb || slides[0]?.src || "" };
+  decks = decks.map(deck => deck.deckId === deckId ? { ...deck, ...summary } : deck);
+  renderDecks();
+  if (detailDeck?.deckId === deckId) {
+    detailDeck = { ...detailDeck, ...summary };
+    void loadDetailSlideNavigation(detailDeck);
+  }
+});
+
 document.addEventListener("immersa:deck-videos-changed", (event) => {
   if (!detailSlideNavigation || event.detail?.deckId !== detailSlideNavigation.deck.deckId) return;
   detailSlideNavigation.videoSlideIds = new Set((Array.isArray(event.detail?.videos) ? event.detail.videos : []).map((video) => String(video?.slide_id || "")).filter(Boolean));
@@ -1488,7 +1508,7 @@ if (replacementReviewed) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || window.ImmersaSlideOrganizer?.isOpen()) return;
   if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && deckDetailModal && !deckDetailModal.hidden && deckDetailModal.dataset.activeDeckTab === "links") {
     if (event.target.closest?.("input, textarea, select, [contenteditable='true']")) return;
     if (!detailSlideNavigation?.slides.length || !detailThumb?.getClientRects().length) return;
