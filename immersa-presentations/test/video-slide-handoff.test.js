@@ -100,3 +100,21 @@ test('Screen supplies the localized target before the asynchronous image swap', 
   assert.ok(code.indexOf('slide.dataset.presentationSlideSource = src;') < code.indexOf('window.ImmersaSlideTransitions.swap(slide, src'));
   assert.match(code, /operationalLocale === 'en' \? 'locales\/en\/'/);
 });
+
+test('Speaker video controls retain the published slide revision when joining', async () => {
+  const calls = [];
+  const document = {
+    head: node(), getElementById: () => null, querySelector: () => null,
+    querySelectorAll: () => [], createElement: tag => node(tag)
+  };
+  const runtime = createRuntime({
+    document, role: 'presenter', location: { search: '?session=own&deck=own' },
+    socket: { on() {}, emit: (...args) => calls.push(args) },
+    fetch: async () => ({ ok: true, json: async () => ({ slideRevision: 'ordered', slides: [] }) })
+  });
+  await tick();
+  runtime.emitMedia({ playing: true });
+  assert.equal(calls[0][0], 'join_presentation');
+  assert.equal(calls[0][1].slideRevision, 'ordered');
+  assert.equal(calls[1][0], 'overlay_update');
+});

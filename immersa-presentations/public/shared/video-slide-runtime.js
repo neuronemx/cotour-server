@@ -256,7 +256,7 @@
     function ensurePresenterControlJoin() {
       if (role !== 'presenter' || presenterControlJoined || !controlSocket) return;
       controlSocket.emit('join_presentation', {
-        session: sessionId, deck: deckId, role: 'presenter', liveShopToken: roleContext.access_token
+        session: sessionId, deck: deckId, role: 'presenter', liveShopToken: roleContext.access_token, slideRevision: manifest?.slideRevision
       });
       presenterControlJoined = true;
     }
