@@ -36,6 +36,16 @@ class PresentationMetricsRepository {
     return rows?.[0]?.id ? String(rows[0].id) : null;
   }
 
+  async hasLiveDeckSession(deckId) {
+    const [rows] = await this.pool.execute(
+      `SELECT id FROM presentation_sessions
+       WHERE deck_id = ? AND recording_started_at IS NOT NULL AND ended_at IS NULL
+       LIMIT 1`,
+      [text(deckId)]
+    );
+    return Boolean(rows?.length);
+  }
+
   async recordAudienceSnapshot({ presentationSessionId, audience = [], connectedCount = 0 }) {
     const sessionId = text(presentationSessionId);
     if (!sessionId) return;

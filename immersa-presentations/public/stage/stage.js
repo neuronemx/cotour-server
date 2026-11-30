@@ -757,11 +757,17 @@ socket.on("interaction:show_results", () => { interactionResultsVisible = true; 
 socket.on("interaction:hide_results", () => { interactionResultsVisible = false; renderStageActionsPanel(); });
 socket.on("interaction:closed", () => { activeInteraction = null; interactionResults = null; interactionResultsVisible = false; clearSelectedInteraction(); renderStageActionsPanel(); returnInteractionsHome(); });
 
+socket.on("deck:slide_order_changed", () => window.location.reload());
+function getPresentationJoinPayload() {
+  if (!baseManifest) return {};
+  return { session: sessionId, deck: deckId, role: "stage", slideRevision: baseManifest.slideRevision };
+}
+
 syncStageThumbsMode();
 loadDeck().then(async () => {
   const managedByEventHub = await loadEventStageControl();
   if (!managedByEventHub) syncPresentationLifecycleFeature(planAllows("metrics.basic"));
   initDrawingOverlay();
   updateDrawingMode();
-  socket.emit("join_presentation", { session: sessionId, deck: deckId, role: "stage" });
+  socket.emit("join_presentation", getPresentationJoinPayload());
 });

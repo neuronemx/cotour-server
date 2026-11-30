@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { readDeckSlideOrder } = require('./deck-slide-order');
 
 const ACCESS_TOKEN_PATTERN = /^a_[a-z0-9]{10}$/;
 const PUBLIC_ID_PATTERN = /^p_[a-z0-9]+$/;
@@ -85,7 +86,8 @@ async function findDeckManifestBySessionId(sessionId, deckDirs) {
       try {
         const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
         if (manifest.session_id !== sessionId) continue;
-        return { manifest, deck: publicDeckFromManifest(manifest, entry.name) };
+        const { manifest: ordered } = await readDeckSlideOrder(path.dirname(manifestPath), manifest);
+        return { manifest: ordered, deck: publicDeckFromManifest(ordered, entry.name) };
       } catch (error) {
         if (error.code !== 'ENOENT') console.warn('Skipping deck manifest', manifestPath, error.message);
       }
@@ -104,9 +106,8 @@ async function findDeckManifestByDeckId(deckId, deckDirs) {
   const normalizedDeckId = String(deckId || '').trim();
   if (!/^[a-z0-9][a-z0-9-]*$/i.test(normalizedDeckId)) return null;
   for (const rootDir of deckDirs) {
-    const manifestPath = path.join(rootDir, normalizedDeckId, 'manifest.json');
     try {
-      const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
+      const { manifest } = await readDeckSlideOrder(path.join(rootDir, normalizedDeckId));
       return { manifest, deck: publicDeckFromManifest(manifest, normalizedDeckId) };
     } catch (error) {
       if (error.code !== 'ENOENT') console.warn('Skipping deck manifest', manifestPath, error.message);

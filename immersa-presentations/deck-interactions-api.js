@@ -5,13 +5,14 @@ const multer = require("multer");
 const { normalizeDefinition, KnowledgeActivityError } = require("./knowledge-activity-engine");
 const { detectLogo } = require("./brand-mentions-api");
 const { listAudiovisualResources } = require("./audiovisual-library");
+const { readDeckSlideOrder, acquireDeckReplacementLock, slideIds: getSlideIds } = require("./deck-slide-order");
 
 const MAX_VIDEO_PREVIEW_BYTES = 96 * 1024;
 const VIDEO_PREVIEW_WIDTH = 320;
 const VIDEO_PREVIEW_HEIGHT = 180;
 const MAX_QUESTION_IMAGE_BYTES = 5 * 1024 * 1024;
 
-function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir }) {
+function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir, tmpDir }) {
   function normalizeDeckId(value) {
     const deckId = String(value || "").trim();
     if (!/^[a-z0-9][a-z0-9-]*$/i.test(deckId)) {
@@ -309,16 +310,6 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir }) {
     };
   }
 
-  async function readManifest(deckDir) {
-    return JSON.parse(await fs.promises.readFile(path.join(deckDir, "manifest.json"), "utf8"));
-  }
-
-  function manifestSlideIds(manifest) {
-    return (Array.isArray(manifest?.slides) ? manifest.slides : []).map((slide, index) =>
-      String(slide?.id || "slide-" + String(index + 1).padStart(3, "0"))
-    );
-  }
-
   function migrateHiddenIds(parsed, slideIds) {
     const explicit = normalizeIds(parsed.hidden_slide_ids);
     if (explicit.length) return explicit.filter((id) => slideIds.includes(id));
@@ -350,15 +341,20 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir }) {
       .filter((id) => available.has(id))));
   }
 
-  function payloadFromParsed(parsed, deckId, slideIds) {
+  function payloadFromParsed(parsed, deckId, slideIds, originalIds, retiredIds) {
+    const explicit = normalizeIds(parsed?.hidden_slide_ids);
+    const currentIds = new Set(slideIds);
+    const retired = new Set(retiredIds);
+    const hiddenIds = (explicit.length ? explicit : migrateHiddenIds(parsed || {}, originalIds)).filter(id => currentIds.has(id));
+    const hiddenSet = new Set(hiddenIds);
     return {
       deck_id: deckId,
       interactions: Array.isArray(parsed) ? parsed : Array.isArray(parsed.interactions) ? parsed.interactions : [],
       contests: Array.isArray(parsed?.contests) ? parsed.contests : [],
       assessments: Array.isArray(parsed?.assessments) ? parsed.assessments : [],
-      hidden_slide_ids: migrateHiddenIds(parsed || {}, slideIds),
-      hidden_slide_indexes: normalizeIndexes(parsed?.hidden_slide_indexes),
-      videos: Array.isArray(parsed?.videos) ? parsed.videos : [],
+      hidden_slide_ids: hiddenIds,
+      hidden_slide_indexes: slideIds.flatMap((slideId, index) => hiddenSet.has(slideId) ? [index] : []),
+      videos: Array.isArray(parsed?.videos) ? parsed.videos.filter(video => !retired.has(video.slide_id)) : [],
       audiovisual: validAudiovisualIds(parsed?.audiovisual),
       prompter: normalizePrompter(parsed?.prompter, slideIds)
     };
@@ -366,12 +362,12 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir }) {
 
   async function readDeckConfig(id) {
     const { deckId, deckDir } = await findDeckDir(id);
-    const manifest = await readManifest(deckDir);
-    const slideIds = manifestSlideIds(manifest);
+    const { manifest, originalIds, retiredIds } = await readDeckSlideOrder(deckDir);
+    const slideIds = getSlideIds(manifest.slides || []);
     const configPath = path.join(deckDir, "interactions.json");
     try {
       const parsed = JSON.parse(await fs.promises.readFile(configPath, "utf8"));
-      return { ...payloadFromParsed(parsed, deckId, slideIds), slides: manifest.slides || [] };
+      return { ...payloadFromParsed(parsed, deckId, slideIds, originalIds, retiredIds), slides: manifest.slides || [] };
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       return { deck_id: deckId, interactions: [], contests: [], assessments: [], hidden_slide_ids: [], hidden_slide_indexes: [], videos: [], audiovisual: [], prompter: {}, slides: manifest.slides || [] };
@@ -380,8 +376,8 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir }) {
 
   async function normalizePayload(id, body) {
     const { deckId, deckDir } = await findDeckDir(id);
-    const manifest = await readManifest(deckDir);
-    const slideIds = manifestSlideIds(manifest);
+    const { manifest } = await readDeckSlideOrder(deckDir);
+    const slideIds = getSlideIds(manifest.slides || []);
     const current = await readDeckConfig(deckId);
     if (!body || !Array.isArray(body.interactions)) {
       const error = new Error("interactions array is required");
@@ -472,18 +468,31 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir }) {
   }
 
   async function putInteractions(req, res) {
+    let release;
     try {
-      const payload = await normalizePayload(req.params.deckId, req.body);
-      const { deckDir } = await findDeckDir(req.params.deckId);
-      await fs.promises.writeFile(path.join(deckDir, "interactions.json"), JSON.stringify(payload, null, 2) + "\n");
+      const { deckDir, deckId } = await findDeckDir(req.params.deckId);
+      if (tmpDir) release = await acquireDeckReplacementLock(tmpDir, deckId);
+      const payload = await normalizePayload(deckId, req.body);
+      const filename = path.join(deckDir, "interactions.json");
+      const pending = path.join(deckDir, ".interactions-" + crypto.randomUUID() + ".tmp");
+      try {
+        await fs.promises.writeFile(pending, JSON.stringify(payload, null, 2) + "\n", { flag: "wx" });
+        await fs.promises.rename(pending, filename);
+      } finally {
+        await fs.promises.rm(pending, { force: true }).catch(console.error);
+      }
       await cleanupQuestionAssets(deckDir, payload).catch((error) => {
         console.warn("Unable to clean unused question images", error.message);
       });
+      if (release) await release();
+      release = null;
       res.json(payload);
     } catch (error) {
       const status = error.statusCode || 500;
       if (status >= 500) console.error("Unable to save deck configuration", error);
       res.status(status).json({ error: error.message || "Unable to save deck configuration" });
+    } finally {
+      if (release) await release().catch(console.error);
     }
   }
 

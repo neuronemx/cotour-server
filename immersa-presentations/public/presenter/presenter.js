@@ -1087,8 +1087,10 @@ socket.on("interaction:results_updated", (results) => { interactionResults = res
 socket.on("interaction:closed", () => { activeInteraction = null; interactionResults = null; interactionResultsVisible = false; clearSelectedInteraction(); renderInteractionPanel(); returnInteractionsHome(); });
 syncThumbsPanelMode();
 ensureInteractionToggle();
+socket.on("deck:slide_order_changed", () => window.location.reload());
+overlaySocket.on("deck:slide_order_changed", () => window.location.reload());
 function getPresentationJoinPayload() {
-  return { session: sessionId, deck: deckId, role: "presenter", liveShopToken: roleOpenContext.access_token };
+  return { session: sessionId, deck: deckId, role: "presenter", liveShopToken: roleOpenContext.access_token, slideRevision: baseManifest?.slideRevision };
 }
 loadDeck().then(() => {
   initDrawingOverlay();
