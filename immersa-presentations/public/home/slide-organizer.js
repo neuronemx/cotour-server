@@ -4,6 +4,7 @@
   const grid = document.getElementById("slideOrganizerGrid");
   const scroll = document.getElementById("slideOrganizerScroll");
   const deckLabel = document.getElementById("slideOrganizerDeck");
+  const title = document.getElementById("slideOrganizerTitle");
   const status = document.getElementById("slideOrganizerStatus");
   const closeButton = document.getElementById("slideOrganizerClose");
   const saveButton = document.getElementById("slideOrganizerSave");
@@ -12,6 +13,8 @@
   const cardActions = document.getElementById("slideOrganizerCardActions");
   const replaceButton = cardActions.querySelector('[data-slide-action="replace"]');
   const deleteButton = cardActions.querySelector('[data-slide-action="delete"]');
+  const translateButton = cardActions.querySelector('[data-slide-action="translate"]');
+  const shareButton = cardActions.querySelector('[data-slide-action="share"]');
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const videoChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("immersa:deck-videos") : null;
   let draft = null;
@@ -39,7 +42,7 @@
 
   function dirty() {
     return draft && (draft.cards.length !== draft.originalIds.length
-      || draft.cards.some((card, index) => card.file || card.id !== draft.originalIds[index]));
+      || draft.cards.some((card, index) => card.file || card.englishEdit || card.id !== draft.originalIds[index]));
   }
 
   function numberCards() {
@@ -50,7 +53,7 @@
       card.menuButton.setAttribute("aria-label", "Opciones del slide " + position);
     });
     saveButton.disabled = draft.saving || !dirty();
-    addButton.disabled = draft.saving || !draft.loaded;
+    addButton.disabled = draft.saving || !draft.loaded || draft.english;
   }
 
   function syncVideos(videos) {
@@ -73,14 +76,15 @@
     }
   }
 
-  function makeCard(deck, slide) {
+  function makeCard(slide) {
     const node = document.createElement("li");
     node.className = "slide-organizer-card";
     node.dataset.slideId = slide.id;
     const handle = document.createElement("button");
     handle.type = "button";
     handle.className = "slide-organizer-slide";
-    handle.title = "Arrastra o usa las flechas para mover este slide";
+    if (draft.english) handle.tabIndex = -1;
+    else handle.title = "Arrastra o usa las flechas para mover este slide";
     const fallback = document.createElement("span");
     fallback.className = "slide-organizer-fallback";
     fallback.textContent = "Miniatura no disponible";
@@ -97,7 +101,10 @@
     tag.className = "slide-organizer-new";
     tag.textContent = "Nuevo";
     tag.hidden = true;
-    handle.append(fallback, number, marker, grip, tag);
+    const languageBadge = document.createElement("span");
+    languageBadge.className = "slide-organizer-language";
+    languageBadge.hidden = true;
+    handle.append(fallback, number, marker, grip, tag, languageBadge);
     const menuButton = document.createElement("button");
     menuButton.type = "button";
     menuButton.className = "slide-organizer-more";
@@ -106,8 +113,9 @@
     menuButton.setAttribute("aria-controls", cardActions.id);
     node.append(handle, menuButton);
     const embeddedVideo = slide.type === "video" || /\.(?:mp4|mov|m4v|webm)(?:$|[?#])/i.test(slide.src || "");
-    setCardImage(handle, slideImageCandidates(deck, slide, true));
-    return { id: slide.id, node, handle, number, marker, tag, menuButton, embeddedVideo };
+    const card = { id: slide.id, slide, node, handle, number, marker, tag, menuButton, embeddedVideo, languageBadge };
+    renderCardImage(card);
+    return card;
   }
 
   function closeCardActions(restoreFocus = false) {
@@ -129,12 +137,17 @@
     card.node.classList.add("has-open-actions");
     const position = draft.cards.indexOf(card) + 1;
     cardActions.setAttribute("aria-label", "Opciones del slide " + position);
+    const showEnglish = draft.english || (draft.offerEnglish && card.isNew);
+    replaceButton.hidden = draft.english;
+    deleteButton.hidden = draft.english;
     deleteButton.disabled = draft.cards.length <= 1;
+    translateButton.hidden = !showEnglish;
+    shareButton.hidden = !showEnglish;
     card.node.append(cardActions);
     cardActions.hidden = false;
 
     positionCardActions();
-    if (activeCard) replaceButton.focus({ preventScroll: true });
+    if (activeCard) (draft.english ? translateButton : replaceButton).focus({ preventScroll: true });
   }
 
   function positionCardActions() {
@@ -167,38 +180,65 @@
     attachImageWithFallback(image, handle, candidates);
   }
 
+  function renderCardImage(card) {
+    const spanish = card.previewUrl ? [card.previewUrl] : slideImageCandidates(draft.deck, card.slide, true);
+    const mode = card.englishEdit?.mode || draft.englishModes.get(card.id);
+    const preview = endpoint(draft.deck.deckId, "locales/en/slide-preview") + "?slideId=" + encodeURIComponent(card.id)
+      + "&revision=" + encodeURIComponent(draft.englishRevision || "");
+    let candidates = spanish;
+    if (draft.english && mode !== "shared") candidates = mode ? [card.englishEdit?.previewUrl || preview] : [];
+    card.handle.querySelector(".slide-organizer-fallback").textContent = draft.english && !mode ? "Falta en inglés" : "Miniatura no disponible";
+    const showLanguage = mode && (draft.english || card.isNew);
+    card.languageBadge.hidden = !showLanguage;
+    card.languageBadge.textContent = mode === "shared" ? "Imagen compartida" : "EN";
+    setCardImage(card.handle, candidates);
+  }
+
   function revokePreview(card) {
     if (card.previewUrl) URL.revokeObjectURL(card.previewUrl);
+    if (card.englishEdit?.previewUrl) URL.revokeObjectURL(card.englishEdit.previewUrl);
   }
 
   function setCardFile(card, file) {
-    revokePreview(card);
+    if (card.previewUrl) URL.revokeObjectURL(card.previewUrl);
     card.file = file;
     card.previewUrl = URL.createObjectURL(file);
-    setCardImage(card.handle, [card.previewUrl]);
+    renderCardImage(card);
   }
 
-  function chooseImages(card = null) {
+  function setEnglishEdit(card, mode, file) {
+    if (card.englishEdit?.previewUrl) URL.revokeObjectURL(card.englishEdit.previewUrl);
+    card.englishEdit = { mode, file, previewUrl: file && URL.createObjectURL(file) };
+    renderCardImage(card);
+    if (draft.english) setStatus(englishProgress());
+    else setStatus(mode === "shared" ? "Imagen compartida con inglés." : "Imagen en inglés lista para guardar.");
+    numberCards();
+  }
+
+  function chooseImages(card = null, english = false) {
     if (!draft?.loaded || draft.saving || drag) return;
-    replacement = card;
+    replacement = { card, english };
     fileInput.multiple = !card;
     fileInput.value = "";
     fileInput.click();
   }
 
-  function addOrReplace(files, card) {
+  function addOrReplace(files, { card, english } = {}) {
     if (files.some(file => !/\.(?:jpe?g|png|webp)$/i.test(file.name) || file.size > 10 * 1024 * 1024 || file.size === 0)) {
       return setStatus("Selecciona imágenes JPG, PNG o WebP de máximo 10 MB cada una.", true);
     }
-    const stagedCount = draft.cards.filter(item => item.file && item !== card).length;
+    const stagedCount = draft.cards.reduce((total, item) => total
+      + Number(Boolean(item.file && (english || item !== card)))
+      + Number(Boolean(item.englishEdit?.file && (!english || item !== card))), 0);
     if (stagedCount + files.length > 40) return setStatus("Puedes guardar hasta 40 imágenes por vez.", true);
+    if (english) return setEnglishEdit(card, "translated", files[0]);
     if (card) {
       setCardFile(card, files[0]);
       setStatus("Imagen de reemplazo lista para guardar.");
     } else {
       const added = files.map(file => {
         const id = "slide-" + crypto.randomUUID();
-        const card = makeCard(draft.deck, { id });
+        const card = makeCard({ id });
         card.isNew = true;
         card.tag.hidden = false;
         setCardFile(card, file);
@@ -207,9 +247,18 @@
       draft.cards.push(...added);
       grid.append(...added.map(item => item.node));
       scroll.scrollTop = scroll.scrollHeight;
-      setStatus(files.length === 1 ? "Imagen agregada al borrador." : files.length + " imágenes agregadas al borrador.");
+      setStatus(draft.offerEnglish
+        ? "Asigna la imagen en inglés de cada slide nuevo desde su menú para tener la versión completa."
+        : files.length === 1 ? "Imagen agregada al borrador." : files.length + " imágenes agregadas al borrador.");
     }
     numberCards();
+  }
+
+  function englishProgress() {
+    const missing = draft.cards.filter(card => !card.englishEdit && !draft.englishModes.has(card.id)).length;
+    if (missing === 1) return "Falta 1 slide en inglés.";
+    if (missing > 1) return "Faltan " + missing + " slides en inglés.";
+    return "Todos los slides tienen imagen en inglés.";
   }
 
   function deleteSlide(card) {
@@ -227,10 +276,14 @@
     setStatus("Slide eliminado del borrador.");
   }
 
-  async function open(deck) {
+  async function open(deck, { language = "es" } = {}) {
     if (dialog.open) return;
-    const current = { deck, cards: [], originalIds: [], videoIds: new Set(), confirmedVideoDeletes: new Set(), loaded: false, saving: false };
+    const current = { deck, english: language === "en", englishModes: new Map(), cards: [], originalIds: [],
+      videoIds: new Set(), confirmedVideoDeletes: new Set(), loaded: false, saving: false };
     draft = current;
+    dialog.classList.toggle("is-english", current.english);
+    title.textContent = current.english ? "Slides en inglés" : "Organizar slides";
+    addButton.hidden = current.english;
     deckLabel.textContent = niceTitle(deck.title || deck.deckId);
     grid.replaceChildren();
     scroll.scrollTop = 0;
@@ -246,8 +299,11 @@
       ]);
       if (draft !== current) return;
       current.revision = order.revision;
+      current.englishRevision = order.englishRevision;
+      current.englishModes = new Map((order.english || []).map(({ id, mode }) => [id, mode]));
+      current.offerEnglish = Boolean(order.locales?.en && capabilityEnabled("multilanguage.manage"));
       current.originalIds = order.slides.map(slide => slide.id);
-      current.cards = order.slides.map(slide => makeCard(deck, slide));
+      current.cards = order.slides.map(makeCard);
       grid.append(...current.cards.map(card => card.node));
       current.loaded = true;
       if (videoRequest === request) syncVideos(interactions.videos || []);
@@ -255,7 +311,7 @@
       const instructions = window.matchMedia("(any-pointer: coarse)").matches
         ? "Usa el asa de cada miniatura para arrastrar el slide."
         : "Arrastra los slides o usa las flechas para moverlos.";
-      setStatus(current.cards.length ? instructions : "Este Deck todavía no tiene slides.");
+      setStatus(current.english ? englishProgress() : current.cards.length ? instructions : "Este Deck todavía no tiene slides.");
     } catch (error) {
       if (draft === current) setStatus(error.message, true);
     }
@@ -297,10 +353,17 @@
       };
       const options = { method: "PUT" };
       const uploads = current.cards.filter(card => card.file);
-      if (uploads.length) {
+      const englishEdits = current.cards.filter(card => card.englishEdit);
+      if (englishEdits.length) {
+        payload.englishRevision = current.englishRevision;
+        payload.englishChanges = englishEdits.map(card => ({ id: card.id, mode: card.englishEdit.mode }));
+      }
+      const englishUploads = englishEdits.filter(card => card.englishEdit.file);
+      if (uploads.length || englishUploads.length) {
         const form = new FormData();
         form.set("draft", JSON.stringify(payload));
         uploads.forEach(card => form.set(card.id, card.file));
+        englishUploads.forEach(card => form.set("en:" + card.id, card.englishEdit.file));
         options.body = form;
       } else {
         options.headers = { "Content-Type": "application/json" };
@@ -308,6 +371,8 @@
       }
       const result = await fetchJson(endpoint(current.deck.deckId, "slide-order"), options);
       current.revision = result.revision;
+      current.englishRevision = result.englishRevision;
+      current.englishModes = new Map((result.english || []).map(({ id, mode }) => [id, mode]));
       current.originalIds = result.slides.map(slide => slide.id);
       current.confirmedVideoDeletes.clear();
       document.dispatchEvent(new CustomEvent("immersa:slide-order-saved", {
@@ -316,17 +381,19 @@
       if (closeAfter) close();
       else {
         const byId = new Map(result.slides.map(slide => [slide.id, slide]));
-        for (const card of uploads) {
-          const slide = byId.get(card.id);
-          setCardImage(card.handle, slideImageCandidates(current.deck, slide, true));
+        for (const card of new Set([...uploads, ...englishEdits])) {
+          card.slide = byId.get(card.id);
           revokePreview(card);
           delete card.previewUrl;
           delete card.file;
+          delete card.englishEdit;
           card.isNew = false;
           card.tag.hidden = true;
+          renderCardImage(card);
         }
         const correction = result.locales?.en?.requiresCorrection;
-        setStatus(correction ? "Cambios guardados. La versión en inglés requiere actualizar sus slides." : "Cambios guardados.");
+        if (current.english) setStatus("Cambios guardados. " + englishProgress());
+        else setStatus(correction ? "Cambios guardados. Hay slides pendientes en inglés." : "Cambios guardados.");
       }
     } catch (error) {
       setStatus(error.message, true);
@@ -383,7 +450,7 @@
   }
 
   function startPointer(event) {
-    if (!draft?.loaded || draft.saving || drag || draft.cards.length < 2 || !event.isPrimary || event.button !== 0) return;
+    if (!draft?.loaded || draft.english || draft.saving || drag || draft.cards.length < 2 || !event.isPrimary || event.button !== 0) return;
     if (!event.target.closest(".slide-organizer-slide")) return;
     if (event.pointerType === "touch" && !event.target.closest(".slide-organizer-grip")) return;
     const index = cardIndex(event.target);
@@ -451,8 +518,8 @@
   addButton.addEventListener("click", () => chooseImages());
   fileInput.addEventListener("change", () => {
     const files = [...fileInput.files];
-    if (draft?.loaded && !draft.saving && files.length && (!replacement || draft.cards.includes(replacement))) {
-      addOrReplace(files, replacement);
+    if (draft?.loaded && !draft.saving && files.length && (!replacement?.card || draft.cards.includes(replacement.card))) {
+      addOrReplace(files, replacement || undefined);
     }
     replacement = null;
     fileInput.value = "";
@@ -469,6 +536,8 @@
     closeCardActions(true);
     if (action === "replace") chooseImages(card);
     else if (action === "delete") deleteSlide(card);
+    else if (action === "translate") chooseImages(card, true);
+    else if (action === "share") setEnglishEdit(card, "shared");
   });
   function closeActionsOutside(event) {
     if (activeCard && !activeCard.menuButton.contains(event.target) && !cardActions.contains(event.target)) closeCardActions();
@@ -501,7 +570,7 @@
     if (drag?.pointer === event.pointerId) endDrag(true);
   });
   grid.addEventListener("keydown", event => {
-    if (drag || !draft?.loaded || draft.saving || draft.cards.length < 2 || !event.target.closest(".slide-organizer-slide")) return;
+    if (drag || !draft?.loaded || draft.english || draft.saving || draft.cards.length < 2 || !event.target.closest(".slide-organizer-slide")) return;
     const directions = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns(), ArrowDown: columns() };
     const offset = directions[event.key];
     if (!Number.isInteger(offset)) return;

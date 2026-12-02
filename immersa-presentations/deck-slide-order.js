@@ -4,6 +4,8 @@ const { createHash, randomUUID } = require("node:crypto");
 const { stageSlideImage, organizerId } = require("./deck-slide-images");
 
 const orderFile = ".slide-order.json";
+const englishDir = "locales/en";
+const englishImages = "organizer";
 
 function slideIds(slides) {
   return slides.map((slide, index) => String(slide?.id || "slide-" + String(index + 1).padStart(3, "0")));
@@ -34,17 +36,24 @@ function applyOrder(manifest, byId, ids, revision, updatedAt) {
   return { ...manifest, slideRevision: revision, updatedAt: manifest.updatedAt > updatedAt ? manifest.updatedAt : updatedAt, slides: ids.map(id => ({ ...byId.get(id), id })) };
 }
 
+function slideBaseRevision(slides) {
+  return createHash("sha256").update(JSON.stringify(slides)).digest("hex");
+}
+
 async function readDeckSlideOrder(deckDir, original) {
   original ??= await readJson(path.join(deckDir, "manifest.json"));
   const slides = Array.isArray(original.slides) ? original.slides : [];
   const originalIds = slideIds(slides);
-  const baseRevision = createHash("sha256").update(JSON.stringify(slides)).digest("hex");
+  const baseRevision = slideBaseRevision(slides);
   const saved = await readJson(path.join(deckDir, orderFile)).catch(error => {
     if (error.code !== "ENOENT") throw error;
     return null;
   });
+  const englishSetting = original.locales?.en;
   if (saved?.baseRevision !== baseRevision) {
-    return { originalIds, baseRevision, manifest: original, revision: baseRevision, retiredIds: [], hasImageEdits: false };
+    return resolveOrganizedEnglish(deckDir, {
+      originalIds, baseRevision, manifest: original, revision: baseRevision, retiredIds: [], hasImageEdits: false, englishSetting, englishEdits: []
+    });
   }
   const byId = saved.slides ? slidesById(saved.slides) : slidesById(slides, originalIds);
   if (typeof saved.revision !== "string" || !isPermutation(byId, saved.ids)) {
@@ -52,47 +61,104 @@ async function readDeckSlideOrder(deckDir, original) {
   }
   const state = {
     originalIds, baseRevision, revision: saved.revision, retiredIds: saved.retiredIds || [], hasImageEdits: Boolean(saved.slides),
+    englishSetting, englishEdits: saved.englishEdits || [],
     manifest: applyOrder(saved.ratio ? { ...original, ratio: saved.ratio } : original, byId, saved.ids, saved.revision, saved.updatedAt)
   };
   return resolveOrganizedEnglish(deckDir, state);
 }
 
+function localSlideImage(asset) {
+  return typeof asset === "string" && /^(?:slides|thumbs)\/[a-z0-9][a-z0-9_.-]*\.(?:jpe?g|png|webp|svg)(?:\?[^#]*)?$/i.test(asset) ? asset : "";
+}
+
+function sharedEnglishSlide(slide) {
+  const src = localSlideImage(slide.poster) || localSlideImage(slide.src) || localSlideImage(slide.thumb);
+  if (!src) return null;
+  const thumb = localSlideImage(slide.thumb) || src;
+  return { id: slide.id, title: slide.title, orientation: slide.orientation, src: "shared/" + src, thumb: "shared/" + thumb };
+}
+
 async function resolveOrganizedEnglish(deckDir, state) {
-  const { manifest } = state;
-  const existing = manifest.locales?.en;
-  if (!existing) return state;
-  const english = await readEnglishSlideOrder(deckDir, state).catch(error => {
-    if (error.code !== "ENGLISH_SLIDES_OUT_OF_SYNC" && error.code !== "ENOENT") throw error;
+  const { manifest, originalIds, englishSetting, englishEdits } = state;
+  state.englishRevision = createHash("sha256").update(JSON.stringify([state.revision, englishSetting])).digest("hex");
+  state.englishSlides = new Map();
+  state.englishManifest = null;
+  if (!englishSetting && !englishEdits.length) return state;
+
+  const english = await readJson(path.join(deckDir, englishDir, "manifest.json")).catch(error => {
+    if (error.code !== "ENOENT") throw error;
     return null;
   });
+  const slides = Array.isArray(english?.slides) ? english.slides : [];
+  // Legacy English uploads without IDs correspond to the original Spanish order.
+  const hasLegacyIds = slides.some(slide => !slide.id || slide.id === "undefined");
+  const legacyAligned = !hasLegacyIds || slides.length === originalIds.length;
+  const imported = legacyAligned
+    ? slidesById(slides, slides.map((slide, index) => !slide.id || slide.id === "undefined" ? originalIds[index] : String(slide.id)))
+    : new Map();
+  const overrides = new Map(englishEdits.map(edit => [edit.id, edit]));
+  const spanishSlides = manifest.slides || [];
+  const ids = slideIds(spanishSlides);
+  spanishSlides.forEach((slide, index) => {
+    const id = ids[index];
+    const edit = overrides.get(id);
+    const shared = edit?.mode === "shared";
+    const translated = shared ? sharedEnglishSlide({ ...slide, id }) : edit?.slide || imported.get(id);
+    if (translated) state.englishSlides.set(id, { mode: shared ? "shared" : "translated", slide: { ...translated, id } });
+  });
+  const complete = ids.length > 0 && state.englishSlides.size === ids.length;
+  state.englishManifest = complete ? {
+    ...english, deckId: manifest.deckId, ratio: english?.ratio || manifest.ratio, slideRevision: manifest.slideRevision,
+    slides: [...state.englishSlides.values()].map(entry => entry.slide)
+  } : null;
   state.manifest = { ...manifest, locales: { ...manifest.locales, en: {
-    ...existing,
-    slides: english?.slides.length ?? existing.slides,
-    active: Boolean(english && existing.active),
-    requiresCorrection: !english
+    ...englishSetting, slides: state.englishSlides.size,
+    active: Boolean(complete && englishSetting?.active),
+    requiresCorrection: !complete
   } } };
   return state;
 }
 
-async function readEnglishSlideOrder(deckDir, { manifest, originalIds }) {
-  const english = await readJson(path.join(deckDir, "locales", "en", "manifest.json"));
-  if (!manifest.slideRevision) return english;
+async function readEnglishSlideOrder(deckDir, state) {
+  if (state.englishManifest) return state.englishManifest;
+  if (!state.manifest.locales?.en) return readJson(path.join(deckDir, englishDir, "manifest.json"));
+  throw orderError(409, "ENGLISH_SLIDES_OUT_OF_SYNC", "La versión en inglés requiere corrección.");
+}
 
-  const slides = Array.isArray(english.slides) ? english.slides : [];
-  // Older English uploads paired the files by position, even when the base
-  // manifest did not have explicit IDs yet.
-  const explicitIds = slides.map(slide => String(slide?.id || ""));
-  const legacyIds = explicitIds.some(id => !id || id === "undefined");
-  if (legacyIds && slides.length !== originalIds.length) {
-    throw orderError(409, "ENGLISH_SLIDES_OUT_OF_SYNC", "La versión en inglés requiere corrección.");
+function englishSlidePreview(state, id) {
+  const entry = state.englishSlides.get(id);
+  if (!entry) return null;
+  const { thumb, src } = entry.slide;
+  if (entry.mode === "shared") return localSlideImage((thumb || src).slice("shared/".length)).split("?")[0] || null;
+  const translated = thumb || src || "";
+  const asset = translated.startsWith(englishImages + "/")
+    ? localSlideImage(translated.slice(englishImages.length + 1)) && translated
+    : localSlideImage(translated);
+  return asset ? path.join(englishDir, asset.split("?")[0]) : null;
+}
+
+async function retainEnglishSlideEdits(deckDir, manifest, englishEdits) {
+  if (!englishEdits.length) return;
+  const order = {
+    baseRevision: slideBaseRevision(manifest.slides), revision: randomUUID(),
+    updatedAt: new Date().toISOString(), ids: slideIds(manifest.slides), englishEdits
+  };
+  await fs.writeFile(path.join(deckDir, orderFile), JSON.stringify(order) + "\n");
+}
+
+// Full English uploads replace all per-slide overrides. Deleting English also
+// clears them so an English version built entirely in the organizer disappears.
+async function clearEnglishSlideEdits(deckDir) {
+  const filename = path.join(deckDir, orderFile);
+  const saved = await readJson(filename).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (saved?.englishEdits) {
+    delete saved.englishEdits;
+    saved.revision = randomUUID();
+    await fs.writeFile(filename, JSON.stringify(saved) + "\n");
   }
-  const ids = explicitIds.map((id, index) => !id || id === "undefined" ? originalIds[index] : id);
-  const byId = slidesById(slides, ids);
-  const orderedIds = slideIds(manifest.slides);
-  if (!orderedIds.every(id => byId.has(id))) {
-    throw orderError(409, "ENGLISH_SLIDES_OUT_OF_SYNC", "La versión en inglés requiere corrección.");
-  }
-  return applyOrder(english, byId, orderedIds, manifest.slideRevision, manifest.updatedAt);
 }
 
 async function acquireDeckReplacementLock(tmpDir, deckId) {
@@ -148,6 +214,13 @@ async function publishSlideRevision(deckDir, current, next, { files, stageDir, b
   const text = JSON.stringify(next) + "\n";
   const assetsToKeep = slideImageAssets(next.slides || current.manifest.slides || []);
   const assetsToRemove = [...slideImageAssets(current.manifest.slides || [])].filter(asset => !assetsToKeep.has(asset));
+  const nextEnglishAssets = new Set((next.englishEdits || []).flatMap(edit => edit.slide ? [edit.slide.src, edit.slide.thumb] : []));
+  for (const { slide } of current.englishEdits) {
+    if (!slide) continue;
+    for (const asset of [slide.src, slide.thumb]) {
+      if (asset?.startsWith(englishImages + "/") && !nextEnglishAssets.has(asset)) assetsToRemove.push(path.join(englishDir, asset));
+    }
+  }
   let previousStorage;
   let accounted = false;
   let committed = false;
@@ -191,6 +264,47 @@ async function publishSlideRevision(deckDir, current, next, { files, stageDir, b
   await Promise.all(assetsToRemove.map(asset => fs.rm(path.join(deckDir, asset), { force: true }).catch(console.error)));
 }
 
+async function applyEnglishEdits(current, manifest, options, files, processed) {
+  const changes = options.englishChanges ?? [];
+  const ids = new Set(slideIds(manifest.slides));
+  const edits = new Map(current.englishEdits.filter(edit => ids.has(edit.id)).map(edit => [edit.id, edit]));
+  if (!Array.isArray(changes)) throw orderError(400, "INVALID_ENGLISH_SLIDES", "La edición de slides en inglés no es válida.");
+  if (!changes.length && !files.length) return [...edits.values()];
+  if (options.expectedEnglishRevision !== current.englishRevision) {
+    throw orderError(409, "ENGLISH_SLIDES_CHANGED", "La versión en inglés cambió. Vuelve a abrir el organizador.");
+  }
+
+  const byId = slidesById(manifest.slides);
+  const uploads = new Map(files.map(file => [file.fieldname.slice(3), file]));
+  if (uploads.size !== files.length) throw orderError(400, "INVALID_ENGLISH_SLIDES", "Sube solo una imagen en inglés por slide.");
+  const reviewed = new Set();
+  for (const edit of changes) {
+    if (!ids.has(edit?.id) || reviewed.has(edit.id) || !["shared", "translated"].includes(edit.mode)
+      || (edit.mode === "translated") !== uploads.has(edit.id)) {
+      throw orderError(400, "INVALID_ENGLISH_SLIDES", "Cada edición en inglés debe corresponder a un slide del Deck.");
+    }
+    reviewed.add(edit.id);
+    if (edit.mode === "shared") {
+      if (!sharedEnglishSlide(byId.get(edit.id))) throw orderError(422, "INVALID_SHARED_SLIDE", "Este slide no tiene una imagen en español para compartir.");
+      edits.set(edit.id, { id: edit.id, mode: "shared" });
+      continue;
+    }
+    const file = uploads.get(edit.id);
+    uploads.delete(edit.id);
+    const prefix = path.join(englishDir, englishImages);
+    const image = await stageSlideImage(file, path.join(options.stageDir, prefix));
+    processed.push({ ...image, src: path.join(prefix, image.src), thumb: path.join(prefix, image.thumb) });
+    edits.set(edit.id, { id: edit.id, mode: "translated", slide: {
+      id: edit.id, title: image.title, orientation: image.orientation,
+      src: englishImages + "/" + image.src, thumb: englishImages + "/" + image.thumb
+    } });
+  }
+  if (uploads.size) {
+    throw orderError(400, "INVALID_ENGLISH_SLIDES", "Hay imágenes en inglés sin un slide asignado.");
+  }
+  return [...edits.values()];
+}
+
 async function saveDeckSlideOrder(deckDir, options) {
   const { expectedRevision, ids, beforePublish, files = [], confirmedVideoDeletes, stageDir } = options;
   const current = await readDeckSlideOrder(deckDir);
@@ -202,7 +316,9 @@ async function saveDeckSlideOrder(deckDir, options) {
   if (!options.editImages && (!byId.size || !isPermutation(byId, ids))) {
     throw orderError(400, "INVALID_SLIDE_ORDER", "Incluye cada slide una vez en el orden que quieres guardar.");
   }
-  const { uploads, removed, confirmed } = imageDraft(byId, ids, files, confirmedVideoDeletes, current.retiredIds);
+  const spanishFiles = files.filter(file => !file.fieldname.startsWith("en:"));
+  const englishFiles = files.filter(file => file.fieldname.startsWith("en:"));
+  const { uploads, removed, confirmed } = imageDraft(byId, ids, spanishFiles, confirmedVideoDeletes, current.retiredIds);
   const edits = uploads.size > 0 || removed.length > 0;
   if (removed.length) {
     const config = await readJson(path.join(deckDir, "interactions.json")).catch(error => {
@@ -247,12 +363,14 @@ async function saveDeckSlideOrder(deckDir, options) {
   const manifest = applyOrder(current.manifest, byId, ids, revision, updatedAt);
   if (manifest.slides.some(slide => slide.orientation === "portrait")) manifest.ratio = "mixed";
   const retiredIds = [...new Set([...current.retiredIds, ...removed])];
-  const state = { manifest, revision, originalIds: current.originalIds, retiredIds };
+  const englishEdits = await applyEnglishEdits(current, manifest, options, englishFiles, processed);
+  const state = { manifest, revision, originalIds: current.originalIds, retiredIds, englishSetting: current.englishSetting, englishEdits };
   const next = { baseRevision: current.baseRevision, revision, ids, updatedAt, retiredIds };
   if (edits || current.hasImageEdits) {
     next.slides = manifest.slides;
     next.ratio = manifest.ratio;
   }
+  if (englishEdits.length) next.englishEdits = englishEdits;
   await resolveOrganizedEnglish(deckDir, state);
   await publishSlideRevision(deckDir, current, next, { ...options, files: processed, beforePublish });
   return state;
@@ -291,5 +409,5 @@ function createDeckSlideOrderGate() {
 
 module.exports = {
   slideIds, readDeckSlideOrder, readEnglishSlideOrder, acquireDeckReplacementLock,
-  saveDeckSlideOrder, createDeckSlideOrderGate
+  saveDeckSlideOrder, createDeckSlideOrderGate, retainEnglishSlideEdits, clearEnglishSlideEdits, localSlideImage, englishSlidePreview
 };

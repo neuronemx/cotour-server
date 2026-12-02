@@ -3,7 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { generateUniqueSessionId, manifestSessionId } = require('./session-id');
-const { acquireDeckReplacementLock, readDeckSlideOrder, slideIds } = require('./deck-slide-order');
+const { acquireDeckReplacementLock, clearEnglishSlideEdits, readDeckSlideOrder, retainEnglishSlideEdits, slideIds } = require('./deck-slide-order');
 const { organizerId, stageSlideImage } = require('./deck-slide-images');
 
 const APP_DIR = __dirname;
@@ -570,7 +570,7 @@ function createDeckReplacementHandler(options = {}) {
         await ensureDataDirs();
         const { deckId, deckDir } = replacementDeckDir(req.params.deckId);
         releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
-        const { manifest: currentManifest, retiredIds, originalIds } = await readDeckSlideOrder(deckDir);
+        const { manifest: currentManifest, retiredIds, originalIds, englishEdits } = await readDeckSlideOrder(deckDir);
         const replacementId = crypto.randomUUID();
 
         const stageDir = path.join(DATA_TMP_DIR, deckId + '-replacement-' + replacementId);
@@ -633,6 +633,7 @@ function createDeckReplacementHandler(options = {}) {
         };
 
         await buildReplacementDirectory({ deckDir, stageDir, nextDir, manifest: nextManifest });
+        await retainEnglishSlideEdits(nextDir, nextManifest, englishEdits);
         const retired = new Set([...retiredIds, ...slideIds(currentManifest.slides || []).filter(id => organizerId.test(id))]);
         await removeRetiredSlideBindings(nextDir, retired, originalIds);
         const meteredStorageBytes = await directorySizeBytes(nextDir);
@@ -736,6 +737,7 @@ function createLocaleVariantUploadHandler(options = {}) {
       await fs.promises.rm(localeDir, { recursive: true, force: true });
       await fs.promises.mkdir(path.dirname(localeDir), { recursive: true });
       await fs.promises.cp(stageDir, localeDir, { recursive: true });
+      await clearEnglishSlideEdits(nextDir);
       const nextManifest = {
         ...original,
         locales: { ...(original.locales || {}), en: { active: true, slides: enCount, updatedAt: new Date().toISOString() } }
@@ -787,20 +789,19 @@ function createLocaleVariantMutationHandler(action, options = {}) {
       await fs.promises.cp(deckDir, nextDir, { recursive: true, errorOnExist: true });
       const manifestPath = path.join(nextDir, 'manifest.json');
       const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
-      const en = manifest.locales?.en;
+      const { manifest: ordered } = await readDeckSlideOrder(deckDir, manifest);
+      const en = ordered.locales?.en;
       if (!en) throw replacementError(404, 'English no está agregado', 'LOCALE_NOT_FOUND');
-      if (action === 'toggle' && active) {
-        const { manifest: ordered } = await readDeckSlideOrder(deckDir, manifest);
-        if (ordered.locales.en.requiresCorrection || Number(ordered.locales.en.slides) !== ordered.slides?.length) {
-          throw replacementError(422, 'English necesita una versión con los mismos slides que Español', 'LOCALE_SLIDE_COUNT_MISMATCH');
-        }
+      if (action === 'toggle' && active && en.requiresCorrection) {
+        throw replacementError(422, 'Completa los slides que faltan en inglés antes de activar la versión.', 'LOCALE_SLIDE_COUNT_MISMATCH');
       }
       if (action === 'delete') {
         await fs.promises.rm(path.join(nextDir, 'locales', 'en'), { recursive: true, force: true });
-        const { en: _removed, ...otherLocales } = manifest.locales;
+        await clearEnglishSlideEdits(nextDir);
+        const { en: _removed, ...otherLocales } = manifest.locales || {};
         manifest.locales = otherLocales;
       } else {
-        manifest.locales.en = { ...en, active, requiresCorrection: false };
+        manifest.locales = { ...manifest.locales, en: { ...manifest.locales?.en, active } };
       }
       await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
       const sourceSizeBytes = await directorySizeBytes(nextDir);

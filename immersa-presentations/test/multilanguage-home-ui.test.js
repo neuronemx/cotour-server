@@ -11,7 +11,8 @@ test('Idioma uses a dedicated modal with the approved English-version states and
   const script = read('public/home/locales-editor.js');
   assert.match(html, /id="deckLanguageModal"/);
   assert.match(html, /Conecta con tu audiencia también en inglés/);
-  assert.match(html, /Agrega a tu deck una versión de tu presentación en inglés, con igual número y orden de slides/);
+  assert.match(html, /Sube una presentación completa en inglés o prepara una imagen por slide/);
+  assert.match(html, /id="deckLocaleEditSlides"[^>]*>Editar slides en inglés/);
   assert.match(html, /id="deckLocaleUpload"[^>]*>Subir versión inglés/);
   assert.match(html, /id="deckLocaleToggle"[^>]*hidden>Desactivar/);
   assert.match(html, /id="deckLocaleDelete"[^>]*hidden>Eliminar/);
@@ -19,7 +20,8 @@ test('Idioma uses a dedicated modal with the approved English-version states and
   assert.doesNotMatch(html, /EN \+|Español Base|Base · Activo/);
   assert.match(script, /upload\.textContent = variant \? 'Reemplazar' : 'Subir versión inglés'/);
   assert.match(script, /variant\?\.active \? 'Desactivar' : 'Activar'/);
-  assert.match(script, /note\.hidden = Boolean\(variant\)/);
+  assert.match(script, /note\.hidden = Boolean\(variant && !variant\.requiresCorrection\)/);
+  assert.match(script, /toggle\.disabled = busy \|\| Boolean\(variant\?\.requiresCorrection\)/);
   assert.match(script, /Recuerda también incluir los textos en inglés en Encuestas y Trivias/);
   const css = read('public/home/locales-editor.css');
   assert.match(css, /\.deck-locale-actions button \{[\s\S]*min-height: 51px;[\s\S]*border: 1px solid var\(--line\);[\s\S]*background: #fff;/);
