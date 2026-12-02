@@ -40,7 +40,7 @@ const {
 const { createDeckInteractionHandlers } = require("./deck-interactions-api");
 const {
   readDeckSlideOrder, readEnglishSlideOrder, slideIds, saveDeckSlideOrder,
-  acquireDeckReplacementLock, createDeckSlideOrderGate
+  acquireDeckReplacementLock, createDeckSlideOrderGate, localSlideImage, englishSlidePreview
 } = require("./deck-slide-order");
 const { receiveSlideImages } = require("./deck-slide-images");
 const { resolveOperationalLocale, validateOperationalLocale } = require("./deck-locale-runtime");
@@ -1368,6 +1368,11 @@ app.use("/decks/:deckId/locales/en", async (req, res, next) => {
     if (req.path === "/manifest.json" && (req.method === "GET" || req.method === "HEAD")) {
       return res.set("Cache-Control", "no-store").json(await readEnglishSlideOrder(deckDir, state));
     }
+    if (req.path.startsWith("/shared/")) {
+      const asset = localSlideImage(req.path.slice("/shared/".length));
+      if (!asset || !["GET", "HEAD"].includes(req.method)) return res.sendStatus(404);
+      return res.sendFile(asset, { root: deckDir });
+    }
     return next();
   } catch (_error) {
     return res.sendStatus(404);
@@ -2197,10 +2202,14 @@ function sendSlideOrderError(res, error) {
   return res.status(status).json({ error: message, code: status < 500 ? error.code : undefined });
 }
 
-function organizerSlideList(manifest, revision) {
+function organizerSlideList({ manifest, revision, englishRevision, englishSlides }) {
   const slides = Array.isArray(manifest.slides) ? manifest.slides : [];
   const ids = slideIds(slides);
-  return { revision, locales: manifest.locales, slides: slides.map((slide, index) => ({ ...slide, id: ids[index] })) };
+  return {
+    revision, locales: manifest.locales, englishRevision,
+    english: [...englishSlides].map(([id, { mode }]) => ({ id, mode })),
+    slides: slides.map((slide, index) => ({ ...slide, id: ids[index] }))
+  };
 }
 
 async function assertSlideOrderEditable(deckId, joining) {
@@ -2217,13 +2226,24 @@ async function assertSlideOrderEditable(deckId, joining) {
 app.get("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireOrganizerDeck, async (req, res) => {
   try {
     const { deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
-    const { manifest, revision } = await readDeckSlideOrder(deckDir);
-    return res.set("Cache-Control", "no-store").json(organizerSlideList(manifest, revision));
+    const state = await readDeckSlideOrder(deckDir);
+    return res.set("Cache-Control", "no-store").json(organizerSlideList(state));
   } catch (error) {
     return sendSlideOrderError(res, error);
   }
 });
 
+app.get("/api/decks/:deckId/locales/en/slide-preview", ...requireDeckAccount, requireOrganizerDeck,
+  requireDeckFeature(CAPABILITIES.MULTILANGUAGE_MANAGE), async (req, res) => {
+    try {
+      const { deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+      const asset = englishSlidePreview(await readDeckSlideOrder(deckDir), String(req.query.slideId || ""));
+      if (!asset) return res.sendStatus(404);
+      return res.set("Cache-Control", "no-store").sendFile(asset, { root: deckDir });
+    } catch (error) {
+      return sendSlideOrderError(res, error);
+    }
+  });
 app.put("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireAccountAdjustmentCleared, requireOrganizerDeck,
   receiveSlideImages(DATA_TMP_DIR, async (req, res) => {
     try {
@@ -2235,6 +2255,12 @@ app.put("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireAccountA
           return res.status(400).json({ code: "INVALID_SLIDE_ORDER", error: "El borrador de slides no es válido." });
         }
       }
+      if (draft?.englishChanges !== undefined || req.files?.some(file => file.fieldname.startsWith("en:"))) {
+        const access = await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
+        if (!canUseFeature(access, CAPABILITIES.MULTILANGUAGE_MANAGE)) {
+          return res.status(403).json({ error: "Tu plan no incluye versiones en otros idiomas." });
+        }
+      }
       const saved = await deckSlideOrderGate.publish(deckId, async joining => {
         const releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
         try {
@@ -2242,6 +2268,8 @@ app.put("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireAccountA
           await guard();
           return await saveDeckSlideOrder(deckDir, {
             expectedRevision: draft?.revision,
+            expectedEnglishRevision: draft?.englishRevision,
+            englishChanges: draft?.englishChanges,
             ids: draft?.slideIds,
             editImages: Boolean(req.slideUploadDir || draft?.editImages === true),
             confirmedVideoDeletes: draft?.confirmedVideoDeletes,
@@ -2257,7 +2285,7 @@ app.put("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireAccountA
         }
       });
       delete deckSlideCounts[deckId];
-      return res.json(organizerSlideList(saved.manifest, saved.revision));
+      return res.json(organizerSlideList(saved));
     } catch (error) {
       return sendSlideOrderError(res, error);
     }

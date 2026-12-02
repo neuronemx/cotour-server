@@ -35,12 +35,14 @@
   const note = document.getElementById('deckLanguageNote');
   const message = document.getElementById('deckLocaleMessage');
   const upload = document.getElementById('deckLocaleUpload');
+  const editSlides = document.getElementById('deckLocaleEditSlides');
   const file = document.getElementById('deckLocaleFile');
   const toggle = document.getElementById('deckLocaleToggle');
   const remove = document.getElementById('deckLocaleDelete');
   if (!trigger || !modal) return;
 
   let deckId = '';
+  let deck;
   let variant = null;
   let enabled = false;
   let busy = false;
@@ -56,8 +58,12 @@
     toggle.hidden = !variant;
     toggle.textContent = variant?.active ? 'Desactivar' : 'Activar';
     remove.hidden = !variant;
-    note.hidden = Boolean(variant);
-    [upload, toggle, remove].forEach((button) => { button.disabled = busy; });
+    note.hidden = Boolean(variant && !variant.requiresCorrection);
+    note.textContent = variant?.requiresCorrection
+      ? 'Completa los slides pendientes para disponer de la versión en inglés.'
+      : 'Sube una presentación completa en inglés o prepara una imagen por slide.';
+    [upload, editSlides, remove].forEach((button) => { button.disabled = busy; });
+    toggle.disabled = busy || Boolean(variant?.requiresCorrection);
   }
   function openModal() {
     if (!enabled || !deckId) return;
@@ -107,8 +113,9 @@
   }
 
   document.addEventListener('immersa:deck-detail-open', (event) => {
-    deckId = String(event.detail?.deck?.deckId || '');
-    variant = null;
+    deck = event.detail?.deck;
+    deckId = String(deck?.deckId || '');
+    variant = deck?.locales?.en || null;
     enabled = event.detail?.capabilities?.['multilanguage.manage'] === true
       && !event.detail?.deck?.missing && !event.detail?.deck?.immutable && !event.detail?.deck?.systemDemo;
     show('');
@@ -123,7 +130,15 @@
   close.addEventListener('click', closeModal);
   bindBackdropDismissal(modal, closeModal);
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !modal.hidden) closeModal();
+    if (event.key === 'Escape' && !modal.hidden && !window.ImmersaSlideOrganizer?.isOpen()) closeModal();
+  });
+  editSlides.addEventListener('click', () => {
+    if (enabled && !busy) void window.ImmersaSlideOrganizer?.open(deck, { language: "en" });
+  });
+  document.addEventListener('immersa:slide-order-saved', event => {
+    if (event.detail?.deckId !== deckId) return;
+    variant = event.detail.locales?.en || null;
+    render();
   });
   upload.addEventListener('click', () => { if (!busy) file.click(); });
   file.addEventListener('change', () => {

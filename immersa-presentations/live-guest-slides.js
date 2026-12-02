@@ -21,7 +21,9 @@ function createGuestSlideReader({ getSession, readManifest, readEnglishManifest 
     // Uploaded slide assets are relative to this Deck. Reject traversal and external URLs.
     let decoded;
     try { decoded = decodeURIComponent(source.split(/[?#]/)[0]); } catch { return null; }
-    if (!decoded.startsWith("slides/") || /[\\\u0000-\u001f]/.test(decoded)
+    const isSlide = decoded.startsWith("slides/") || (locale === "en"
+      && /^(?:shared\/(?:slides|thumbs)|organizer\/slides)\//.test(decoded));
+    if (!isSlide || /[\\\u0000-\u001f]/.test(decoded)
       || decoded.split("/").some(part => part === ".." || part === ".")) return null;
     return {
       index, locale,

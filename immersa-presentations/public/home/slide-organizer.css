@@ -267,3 +267,23 @@
   padding: 7px 13px;
   font-size: 13px;
 }
+
+.slide-organizer-card-actions button[hidden] { display: none; }
+.slide-organizer-card-actions:has([data-slide-action="translate"]:not([hidden])) {
+  width: min(182px, calc(100% - 10px));
+}
+.slide-organizer.is-english .slide-organizer-slide { cursor: default; touch-action: pan-y; }
+.slide-organizer.is-english .slide-organizer-grip,
+#slideOrganizerAdd[hidden],
+.slide-organizer-language[hidden] { display: none; }
+.slide-organizer-language {
+  position: absolute;
+  top: 32px;
+  left: 6px;
+  max-width: calc(100% - 12px);
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: #231335e8;
+  color: white;
+  font: 700 10px/1.2 var(--font-display, system-ui);
+}

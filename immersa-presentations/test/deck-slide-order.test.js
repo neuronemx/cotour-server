@@ -237,3 +237,69 @@ test("unpaired new slides pause English and deleting them recovers the paired va
   assert.deepEqual((await readEnglishSlideOrder(directory, after)).slides.map(slide => slide.id), ["b"]);
   assert.deepEqual(await fs.readdir(path.join(directory, "slides")), []);
 });
+
+test("a bilingual save keeps English active and follows shared images through replacement and reorder", async t => {
+  const sharp = require("sharp");
+  const directory = await fixture(t, [{ id: "a", src: "slides/es.jpg" }], { locales: { en: { active: true, slides: 1 } } });
+  const english = path.join(directory, "locales", "en");
+  await fs.mkdir(english, { recursive: true });
+  await fs.writeFile(path.join(english, "manifest.json"), JSON.stringify({ slides: [{ id: "a", src: "slides/en.jpg" }] }));
+  const staging = await fixture(t, []);
+  const file = path.join(staging, "image.webp");
+  await sharp({ create: { width: 322, height: 242, channels: 3, background: "purple" } }).webp().toFile(file);
+  const before = await readDeckSlideOrder(directory);
+  const translated = "slide-aaaaaaaa-bbbb-4ccc-addd-eeeeeeeeeeee";
+  const shared = "slide-bbbbbbbb-bbbb-4ccc-addd-eeeeeeeeeeee";
+  const upload = id => ({ fieldname: id, path: file, originalname: "image.webp" });
+
+  const saved = await saveDeckSlideOrder(directory, {
+    expectedRevision: before.revision, expectedEnglishRevision: before.englishRevision,
+    ids: ["a", translated, shared], editImages: true, stageDir: staging,
+    files: [upload(translated), upload(shared), upload("en:" + translated)],
+    englishChanges: [{ id: translated, mode: "translated" }, { id: shared, mode: "shared" }],
+    beforePublish: async () => {}
+  });
+  assert.equal(saved.manifest.locales.en.active, true);
+  assert.equal(saved.englishManifest.slides[0].src, "slides/en.jpg");
+  const originalTranslation = saved.englishSlides.get(translated).slide.src;
+  const originalShared = saved.englishSlides.get(shared).slide.src;
+  assert.match(originalTranslation, /^organizer\/slides\//);
+  assert.match(originalShared, /^shared\/slides\//);
+  assert.ok(await fs.stat(path.join(english, originalTranslation)));
+  assert.equal(saved.englishRevision, (await readDeckSlideOrder(directory)).englishRevision);
+
+  const order = await saveDeckSlideOrder(directory, {
+    expectedRevision: saved.revision, ids: [shared, translated, "a"], editImages: true, stageDir: staging,
+    files: [upload(shared), upload(translated)], beforePublish: async () => {}
+  });
+  assert.deepEqual(order.englishManifest.slides.map(slide => slide.id), [shared, translated, "a"]);
+  assert.notEqual(order.englishSlides.get(shared).slide.src, originalShared);
+  assert.equal(order.englishSlides.get(shared).slide.src, "shared/" + order.manifest.slides[0].src);
+  assert.equal(order.englishSlides.get(translated).slide.src, originalTranslation);
+
+  const removed = await saveDeckSlideOrder(directory, {
+    expectedRevision: order.revision, ids: [shared, "a"], editImages: true, beforePublish: async () => {}
+  });
+  assert.equal(removed.manifest.locales.en.active, true);
+  assert.equal(removed.englishSlides.has(translated), false);
+  await assert.rejects(fs.stat(path.join(english, originalTranslation)), { code: "ENOENT" });
+});
+
+test("English repairs reject a stale language revision and clear on a full English upload", async t => {
+  const { clearEnglishSlideEdits } = require("../deck-slide-order");
+  const directory = await fixture(t, [{ id: "a", src: "slides/es.jpg" }], { locales: { en: { active: true, slides: 1 } } });
+  const english = path.join(directory, "locales", "en");
+  await fs.mkdir(english, { recursive: true });
+  await fs.writeFile(path.join(english, "manifest.json"), JSON.stringify({ slides: [{ id: "older", src: "slides/en.jpg" }] }));
+  const before = await readDeckSlideOrder(directory);
+  assert.equal(before.manifest.locales.en.requiresCorrection, true);
+  const edit = { expectedRevision: before.revision, ids: ["a"], englishChanges: [{ id: "a", mode: "shared" }], beforePublish: async () => {} };
+  await assert.rejects(saveDeckSlideOrder(directory, { ...edit, expectedEnglishRevision: "old" }), { code: "ENGLISH_SLIDES_CHANGED" });
+  const saved = await saveDeckSlideOrder(directory, { ...edit, expectedEnglishRevision: before.englishRevision });
+  assert.equal(saved.manifest.locales.en.active, true);
+  await fs.writeFile(path.join(english, "manifest.json"), JSON.stringify({ slides: [{ id: "a", src: "slides/imported.jpg" }] }));
+  await clearEnglishSlideEdits(directory);
+  const after = await readDeckSlideOrder(directory);
+  assert.notEqual(after.revision, saved.revision);
+  assert.equal(after.englishManifest.slides[0].src, "slides/imported.jpg");
+});
