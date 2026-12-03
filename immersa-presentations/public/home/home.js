@@ -50,6 +50,7 @@ let pendingImages = [];
 const selectedFileName = document.getElementById("selectedFileName");
 const accountPlanBadge = document.getElementById("accountPlanBadge");
 const planBadge = document.getElementById("planBadge");
+const billingOpenButton = document.getElementById("billingOpen");
 const planUpgradeLink = document.getElementById("planUpgradeLink");
 const adminAccountsLink = document.getElementById("adminAccountsLink");
 const planUsagePanel = document.getElementById("planUsage");
@@ -281,7 +282,7 @@ function renderPlanUsage() {
     || Number(planUsage.usage?.storageBytes) >= Number(planUsage.limits?.storageBytes)
   );
   accountPlanBadge?.classList.toggle("is-limit", atLimit);
-  const billingAlert = String(planUsage.billingStatus || "") === "past_due";
+  const billingAlert = Boolean(billingOpenButton) && planUsage.billingStatus === "past_due";
   planBadge?.classList.toggle("is-billing-alert", billingAlert);
   planBadge?.setAttribute("title", billingAlert ? "Pago pendiente: actualiza tu método de pago" : "Mi cuenta");
   accountPlanBadge?.setAttribute("aria-label", atLimit ? "Plan " + planLabel(plan) + ": límite alcanzado" : "Ver uso del plan " + planLabel(plan));
@@ -1656,9 +1657,9 @@ function setPlanUsageOpen(open) {
 }
 planBadge?.addEventListener("click", (event) => {
   event.stopPropagation();
-  if (String(planUsage?.billingStatus || "") === "past_due") {
+  if (billingOpenButton && planUsage?.billingStatus === "past_due") {
     setPlanUsageOpen(false);
-    document.getElementById("billingOpen")?.click();
+    billingOpenButton.click();
     return;
   }
   setPlanUsageOpen(planUsagePopover.hidden);
@@ -1666,9 +1667,9 @@ planBadge?.addEventListener("click", (event) => {
 planBadge?.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" && event.key !== " ") return;
   event.preventDefault();
-  if (String(planUsage?.billingStatus || "") === "past_due") {
+  if (billingOpenButton && planUsage?.billingStatus === "past_due") {
     setPlanUsageOpen(false);
-    document.getElementById("billingOpen")?.click();
+    billingOpenButton.click();
     return;
   }
   setPlanUsageOpen(planUsagePopover.hidden);
@@ -1676,7 +1677,7 @@ planBadge?.addEventListener("keydown", (event) => {
 planUpgradeLink?.addEventListener("click", (event) => {
   event.stopPropagation();
   setPlanUsageOpen(false);
-  document.getElementById("billingOpen")?.click();
+  billingOpenButton?.click();
 });
 document.addEventListener("click", (event) => {
   if (!planUsagePopover?.hidden && !planUsagePopover.contains(event.target) && event.target !== planBadge) setPlanUsageOpen(false);
