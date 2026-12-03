@@ -1405,8 +1405,7 @@ app.use("/profile-images", express.static(DATA_PROFILES_DIR, { immutable: true, 
 app.get("/auth", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "auth", "index.html")));
 app.get("/api/account/capabilities", betterAuthCompatibilityBridge.capabilitiesHandler);
 const homePlansAvailable = process.env.RAILWAY_ENVIRONMENT_NAME !== "beta";
-const homePaths = homePlansAvailable ? ["/", "/home"] : ["/", "/home", "/home/index.html"];
-app.get(homePaths, betterAuthCompatibilityBridge.requirePageAuth(), async (_req, res, next) => {
+async function sendHome(_req, res, next) {
   const homeFile = path.join(PUBLIC_DIR, "home", "index.html");
   if (homePlansAvailable) return res.sendFile(homeFile);
   try {
@@ -1415,7 +1414,12 @@ app.get(homePaths, betterAuthCompatibilityBridge.requirePageAuth(), async (_req,
   } catch (error) {
     return next(error);
   }
-});
+}
+app.get("/", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
+app.get("/home", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
+if (!homePlansAvailable) {
+  app.get("/home/index.html", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
+}
 app.get("/presentacion-completada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "speaker.html")));
 app.get("/gracias-por-participar", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "audience.html")));
 app.get("/presentacion-finalizada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "screen.html")));
