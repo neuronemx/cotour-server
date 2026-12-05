@@ -40,11 +40,21 @@
 .audience > .brand-lockup, .audience > .top-actions, .audience > .disconnect {
   translate: 0 var(--referral-height, 0px);
 }
-.referral-speaker { border-radius: 999px; min-height: 37px; padding-inline: 9px; color: #ffdc89; border-color: #655234; background: #2a2030; }
-.referral-speaker[aria-pressed="true"] { color: #251b30; background: #ffdc89; cursor: default; }
+.referral-speaker { border-radius: 999px; min-height: 34px; padding-inline: 8px; white-space: nowrap; color: #ffdc89; border-color: #655234; background: #2a2030; }
+.referral-speaker[aria-pressed="true"] { color: #251b30; background: #ffdc89; }
 .referral-speaker-status { position: absolute; top: 100%; right: 0; width: max-content; max-width: 215px; margin-top: 6px; color: #ffd9df; background: #271324; font: 600 12px/1.4 Inter, sans-serif; }
 .referral-star { color: #ffd87a; font-size: 15px; }
 .referral-home-link { text-decoration: none; white-space: nowrap; }
+.referral-account-link {
+  display: flex; justify-content: center; align-items: center; gap: 7px; margin-top: 13px; padding: 10px;
+  border: 1px solid #e2dbf3; border-radius: 9px; background: #f7f3ff; color: #462979;
+  font: 700 13px/1.25 Inter, system-ui, sans-serif; text-decoration: none;
+}
+.referral-account-link:hover, .referral-account-link:focus-visible { border-color: #7850be; }
+@media (max-width: 480px) and (orientation: portrait) {
+  .stream-area .top-actions:has(.referral-speaker:not([hidden])) { flex-wrap: wrap; max-width: calc(100% - 122px); }
+  .referral-speaker { min-height: 30px; font-size: 11px; gap: 3px; padding: 5px 6px; }
+}
 .referral-completion { grid-template-columns: minmax(0, 650px); justify-content: center; gap: 16px; }
 .referral-completion .referral-card { text-align: left; }
 .referral-completion .referral-card h1 { font-size: clamp(25px, 6vw, 40px); }
@@ -86,3 +96,7 @@
 .referral-editor .referral-checkbox { display: flex; align-items: center; }
 .referral-checkbox input { width: 1.1rem; }
 .referral-wide { grid-column: 1 / -1; }
+
+.referral-commission-totals { display: flex; flex-wrap: wrap; gap: 8px; }
+.referral-commission-state { display: inline-block; padding: 4px 8px; border-radius: 8px; white-space: nowrap; background: #35283e; color: #ffe0aa; font-size: .8rem; }
+.referral-commission-state.is-paid { background: #193d37; color: #b8f7db; }

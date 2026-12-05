@@ -609,9 +609,34 @@ test("referrals record paid licenses from the existing billing webhook", async (
       assert.deepEqual(metrics[0][1], {
         workspaceId: "workspace-1",
         subscriptionId: "sub_1",
-        contractedAt: new Date(paidAt * 1000)
+        contractedAt: new Date(paidAt * 1000),
+        plan: "SPEAKER",
+        interval: "monthly"
       });
       assert.ok(calls.findIndex(([name]) => name === "billingEmail") < calls.indexOf(metrics[0]));
     }
   }
+});
+
+test("a paid referral records the plan purchased on the invoice rather than the current plan", async () => {
+  const paidAt = 1786795200;
+  const { service } = setup({
+    event: {
+      id: "evt_referred_invoice",
+      type: "invoice.paid",
+      created: paidAt,
+      data: { object: {
+        id: "in_referred", subscription: "sub_1", amount_paid: 2499000, created: paidAt,
+        lines: { data: [
+          { pricing: { price_details: { price: "price_speaker_month" } }, parent: { subscription_item_details: { proration: true } } },
+          { pricing: { price_details: { price: "price_pro_year" } } }
+        ] }
+      } }
+    }
+  });
+  let contract;
+  service.onLicenseContracted = async value => { contract = value; };
+  await service.receiveWebhook(Buffer.from("{}"), "sig");
+  assert.equal(contract.plan, "SPEAKER_PRO");
+  assert.equal(contract.interval, "annual");
 });

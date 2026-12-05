@@ -1,5 +1,7 @@
 const Stripe = require("stripe");
 const {
+  BILLING_PLANS,
+  BILLING_INTERVALS,
   PRICE_ENV_KEYS,
   FOUNDERS_COUPON_ENV_KEYS,
   billingFlags,
@@ -727,6 +729,7 @@ class StripeBillingService {
   }
 
   catalogForPrice(priceId) {
+    if (!priceId) return null;
     for (const [currency, plans] of Object.entries(PRICE_ENV_KEYS)) {
       for (const [plan, intervals] of Object.entries(plans)) {
         for (const [interval, key] of Object.entries(intervals)) {
@@ -778,6 +781,19 @@ class StripeBillingService {
     const protectDowngrade = await this.isWorkspaceActive(workspaceId);
     const entitlement = await this.repository.recalculateEntitlement(workspaceId, { now: this.now(), protectDowngrade });
     return { ...entitlement, workspaceId };
+  }
+
+  async recordReferralContract({ subscription, workspaceId, contractedAt, invoice, checkout }) {
+    if (!this.onLicenseContracted) return;
+    const { immersa_plan: checkoutPlan, immersa_interval: checkoutInterval } = checkout?.metadata || {};
+    const checkoutSelection = BILLING_PLANS.includes(checkoutPlan) && BILLING_INTERVALS.includes(checkoutInterval)
+      ? { plan: checkoutPlan, interval: checkoutInterval }
+      : null;
+    const invoicePlans = (invoice?.lines?.data || [])
+      .filter(line => !(line.proration || line.parent?.subscription_item_details?.proration))
+      .map(line => this.catalogForPrice(stripeId(line.pricing?.price_details?.price || line.price)));
+    const plan = checkoutSelection || invoicePlans.find(Boolean) || this.catalogForPrice(stripeId(subscription.items?.data?.[0]?.price));
+    await this.onLicenseContracted({ workspaceId, subscriptionId: subscription.id, contractedAt, plan: plan?.plan, interval: plan?.interval });
   }
 
   async processEvent(event) {
@@ -839,7 +855,7 @@ class StripeBillingService {
           : null
       });
       if (object.payment_status === "paid" && Number(object.amount_total) > 0) {
-        await this.onLicenseContracted?.({ workspaceId: result.workspaceId, subscriptionId, contractedAt: new Date(Number(event.created) * 1000) });
+        await this.recordReferralContract({ subscription, workspaceId: result.workspaceId, contractedAt: new Date(Number(event.created) * 1000), checkout: object });
       }
       return result;
     }
@@ -873,7 +889,7 @@ class StripeBillingService {
       });
     }
     if (event.type === "invoice.paid" && Number(object.amount_paid) > 0) {
-      await this.onLicenseContracted?.({ workspaceId: result.workspaceId, subscriptionId, contractedAt: invoicePaidAt(object) });
+      await this.recordReferralContract({ subscription, workspaceId: result.workspaceId, contractedAt: invoicePaidAt(object), invoice: object });
     }
     return result;
   }

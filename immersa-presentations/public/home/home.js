@@ -266,7 +266,11 @@ function renderPlanUsage() {
   if (planUsagePanel) planUsagePanel.setAttribute("aria-label", "Uso del plan " + plan);
   if (planDeckUsage) planDeckUsage.textContent = planUsage.usage.decks + " de " + planUsage.limits.decks;
   if (planStorageUsage) planStorageUsage.textContent = storageLabel(planUsage.usage.storageBytes) + " de " + storageLabel(planUsage.limits.storageBytes);
-  if (planAudienceLimit) planAudienceLimit.textContent = "Hasta " + Math.max(0, Number(planUsage.limits.audience) || 0) + " participantes simultáneos";
+  if (planAudienceLimit) {
+    const audienceLimit = Math.max(0, Number(planUsage.limits.audience) || 0);
+    planAudienceLimit.closest(".plan-usage-metric-limit").hidden = audienceLimit === 500;
+    planAudienceLimit.textContent = "Hasta " + audienceLimit + " participantes simultáneos";
+  }
   if (planPassStatus) {
     const end = new Date(planUsage.eventPass?.endsAt || "").getTime();
     const remaining = Number.isFinite(end) ? Math.max(0, Math.ceil((end - Date.now()) / (24 * 60 * 60 * 1000))) : 0;
@@ -1656,6 +1660,7 @@ function setPlanUsageOpen(open) {
   planBadge.setAttribute("aria-expanded", String(open));
 }
 planBadge?.addEventListener("click", (event) => {
+  if (planUsagePopover?.contains(event.target)) return;
   event.stopPropagation();
   if (billingOpenButton && planUsage?.billingStatus === "past_due") {
     setPlanUsageOpen(false);
@@ -1665,6 +1670,7 @@ planBadge?.addEventListener("click", (event) => {
   setPlanUsageOpen(planUsagePopover.hidden);
 });
 planBadge?.addEventListener("keydown", (event) => {
+  if (planUsagePopover?.contains(event.target)) return;
   if (event.key !== "Enter" && event.key !== " ") return;
   event.preventDefault();
   if (billingOpenButton && planUsage?.billingStatus === "past_due") {

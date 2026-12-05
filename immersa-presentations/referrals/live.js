@@ -29,7 +29,8 @@ function createReferralLive({ io, repository, proof, getRoleRoomKey, getRoomKey,
       if (joined?.role === "audience") void syncAudience(joined).catch(log);
     });
 
-    socket.on("referrals:activate", async () => {
+    async function setInvitationActive(active) {
+      if (typeof active !== "boolean") return;
       const context = joined;
       if (context?.role !== "presenter") return;
       try {
@@ -39,16 +40,23 @@ function createReferralLive({ io, repository, proof, getRoleRoomKey, getRoomKey,
         if (!profile) return socket.emit("referrals:speaker", { available: false });
         await coordinator.withSessionLock(context.sessionId, async () => {
           if (!socket.connected || joined !== context) return;
-          const row = await repository.activate(context, profile.id);
-          if (!row) return socket.emit("referrals:speaker", { available: false });
+          if (active) {
+            const row = await repository.activate(context, profile.id);
+            if (row?.id !== profile.id) return socket.emit("referrals:speaker", { available: false });
+          } else {
+            await repository.pause(context, profile.id);
+          }
           io.to(getRoleRoomKey(context.roomKey, "presenter")).emit("referrals:refresh-speaker");
           io.to(audienceRoom(context)).emit("referrals:refresh-invitation");
         });
       } catch (error) {
         log(error);
-        socket.emit("referrals:error", "No se pudo enviar la invitación. Intenta nuevamente.");
+        socket.emit("referrals:error", "No se pudo cambiar el estado de la invitación. Intenta nuevamente.");
       }
-    });
+    }
+
+    socket.on("referrals:set-active", setInvitationActive);
+    socket.on("referrals:activate", () => setInvitationActive(true));
 
     async function syncSpeaker(context) {
       const userId = socket.data.accountSession?.user?.id;
