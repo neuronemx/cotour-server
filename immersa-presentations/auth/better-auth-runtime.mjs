@@ -1,4 +1,7 @@
 import { betterAuth } from "better-auth";
+import { getOAuthState } from "better-auth/api";
+import referralConfig from "../referrals/config.js";
+import referralModule from "../referrals/repository.js";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import workspaceModule from "./workspace-repository.js";
 import profileModule from "./profile-repository.js";
@@ -43,9 +46,14 @@ export function createBetterAuthOptions(options = {}) {
 
   const workspaces = options.workspaces || new WorkspaceRepository(database);
   const accountNotifier = options.accountNotifier || null;
+  const baseURL = readBaseUrl(env);
+  const referrals = options.referrals || (referralConfig.referralsEnabled(env) ? new referralModule.ReferralRepository(database) : null);
+  async function confirmReferral(user) {
+    await referrals.confirm(user.id).catch(error => console.error("[referrals] account confirmation", error.code || error.name));
+  }
   const authOptions = {
     appName: "IMMERSA",
-    baseURL: readBaseUrl(env),
+    baseURL,
     secret,
     database,
     advanced: {
@@ -71,6 +79,7 @@ export function createBetterAuthOptions(options = {}) {
         sendOnSignUp: true,
         sendOnSignIn: true,
         autoSignInAfterVerification: true,
+        ...(referrals ? { afterEmailVerification: confirmReferral } : {}),
         sendVerificationEmail: async ({ user, url }) => emailSender({
           kind: "email-verification",
           to: user.email,
@@ -87,7 +96,14 @@ export function createBetterAuthOptions(options = {}) {
     databaseHooks: {
       user: {
         create: {
-          after: async (user) => {
+          after: async (user, ctx) => {
+            if (referrals && ctx) {
+              const callbackURL = ctx.path === "/sign-up/email" ? ctx.body?.callbackURL
+                : ctx.path === "/callback/:id" ? (await getOAuthState())?.callbackURL : "";
+              const token = referralConfig.signupIntent(callbackURL, baseURL);
+              // Better Auth invokes this only for a user it actually created.
+              if (token) await referrals.attributeNewUser(user, token);
+            }
             await workspaces.ensurePersonalWorkspace(user);
           }
         }

@@ -103,6 +103,7 @@ class StripeBillingService {
     this.logger = options.logger || console;
     this.now = typeof options.now === "function" ? options.now : Date.now;
     this.isWorkspaceActive = options.isWorkspaceActive || (async () => false);
+    this.onLicenseContracted = options.onLicenseContracted;
     this.flags = billingFlags(this.env);
     this.baseUrl = String(this.env.BETTER_AUTH_URL || "https://app.immersalive.com").replace(/\/$/, "");
     this.webhookSecret = String(this.env.STRIPE_WEBHOOK_SECRET || "").trim();
@@ -837,6 +838,9 @@ class StripeBillingService {
           ? new Date(Number(subscription.items.data[0].current_period_end) * 1000)
           : null
       });
+      if (object.payment_status === "paid" && Number(object.amount_total) > 0) {
+        await this.onLicenseContracted?.({ workspaceId: result.workspaceId, subscriptionId, contractedAt: new Date(Number(event.created) * 1000) });
+      }
       return result;
     }
     const subscriptionId = event.type.startsWith("invoice.")
@@ -867,6 +871,9 @@ class StripeBillingService {
         currency: object.currency || subscription.currency || "mxn",
         periodEnd: periodEndSeconds ? new Date(Number(periodEndSeconds) * 1000) : null
       });
+    }
+    if (event.type === "invoice.paid" && Number(object.amount_paid) > 0) {
+      await this.onLicenseContracted?.({ workspaceId: result.workspaceId, subscriptionId, contractedAt: invoicePaidAt(object) });
     }
     return result;
   }

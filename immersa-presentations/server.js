@@ -67,6 +67,10 @@ const { createBetterAuthCompatibilityBridge } = require("./auth/better-auth-brid
 const { createProfileHandlers } = require("./profile-api");
 const { createResendEmailSender } = require("./auth/resend-email");
 const { createBillingRuntime } = require("./billing/runtime");
+const { BETA_URL, referralsEnabled, createSessionProof } = require("./referrals/config");
+const { ReferralRepository } = require("./referrals/repository");
+const { createReferralHttp } = require("./referrals/http");
+const { createReferralLive } = require("./referrals/live");
 const { EventHubRepository, EventHubError } = require("./event-hub/repository");
 const { EventHubLoadTestFootprint } = require("./event-hub/load-test-footprint");
 const { EventBrandMentionStore } = require("./event-hub/brand-mentions");
@@ -212,6 +216,24 @@ const knowledgeActivityRuntime = createKnowledgeActivityRuntime({
   getConnectedAudience
 });
 const lifecyclePool = qnaRuntime.pool || knowledgeActivityRuntime.pool || null;
+const referralRepository = referralsEnabled() && lifecyclePool ? new ReferralRepository(lifecyclePool) : null;
+const referralProof = referralRepository ? createSessionProof(process.env.BETTER_AUTH_SECRET) : null;
+function decorateReferralPage(html, mode = "live") {
+  const assets = '<link rel="stylesheet" href="/referrals/referrals.css?v=1">' +
+    '<script src="/referrals/landing.js?v=1" data-referral-mode="' + mode + '"></script>';
+  return html.replace("</head>", assets + "</head>");
+}
+const referralLive = referralRepository ? createReferralLive({
+  io, repository: referralRepository, proof: referralProof, coordinator: activeInteractionCoordinator, getRoleRoomKey, getRoomKey,
+  recheckSpeaker: async (socket) => {
+    const runtime = await betterAuthCompatibilityBridge.initialize();
+    const session = await runtime?.getSession(socket.handshake.headers);
+    return session?.user;
+  }
+}) : null;
+async function finishReferralInvitation(context) {
+  await referralLive?.end(context).catch((error) => console.error("[referrals] unable to finish invitation", error.code || error.name));
+}
 async function workspaceHasActivePresentation(workspaceId) {
   const deckIds = new Set(await betterAuthCompatibilityBridge.listWorkspaceDeckIds(workspaceId));
   return Array.from(sessions.values()).some((session) => (
@@ -225,6 +247,7 @@ const billingRuntime = createBillingRuntime({
   env: process.env,
   isAdmin: isImmersaAdmin,
   isWorkspaceActive: workspaceHasActivePresentation,
+  onLicenseContracted: referralRepository && (purchase => referralRepository.recordContract(purchase)),
   emailSender: createResendEmailSender({ env: process.env })
 });
 const eventHubEmailSender = createResendEmailSender({ env: process.env });
@@ -341,6 +364,7 @@ const presentationLifecycleRuntime = lifecyclePool
         });
         await billingRuntime.service.recalculateWorkspaceForDeck(context.deckId, { force: true })
           .catch((error) => console.error("[billing] Unable to apply deferred entitlement", error));
+        await finishReferralInvitation(context);
         return presentationCompletionFor(context, state, context.finishReason || "FINISHED");
       }
     })
@@ -374,6 +398,7 @@ const nonRecordingLifecycleRuntime = createNonRecordingLifecycle({
     selfieRuntime.resetSession(context);
     liveShopRuntime.resetSession(context);
     await liveGuests?.endSession(context);
+    await finishReferralInvitation(context);
   }
 });
 
@@ -397,6 +422,7 @@ const accessLinkHandlers = createAccessLinkHandlers({
   ].filter(Boolean).join(""),
   audienceRegistration: audienceRegistrationRepository,
   audienceWelcome: audienceRegistrationEnabled,
+  decorateReferralPage: referralRepository ? decorateReferralPage : null,
   privateRoleTokens: privateLiveCameraTokens
 });
 const cloudflareTurn = createCloudflareTurn();
@@ -1214,6 +1240,7 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
     if (!canUseFeature(access, CAPABILITIES.METRICS_BASIC)) {
       const closed = await nonRecordingLifecycleRuntime.finishInactive(context);
       if (!closed) {
+        await finishReferralInvitation(context);
         liveShopRuntime.resetSession(context);
         nonRecordingLifecycleRuntime.emitClosed(context, { reason: "INACTIVITY", deckId: context.deckId, presentationSessionId: null, recorded: false });
       }
@@ -1255,6 +1282,7 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
       inactivityMinutes: Math.round(SESSION_INACTIVITY_MS / 60_000)
     });
     if (!lifecycleResult) {
+      await finishReferralInvitation(context);
       liveShopRuntime.resetSession(context);
       presentationLifecycleRuntime.emitClosed(context, await presentationCompletionFor(context, null, "INACTIVITY"));
     }
@@ -1407,10 +1435,12 @@ app.get("/api/account/capabilities", betterAuthCompatibilityBridge.capabilitiesH
 const homePlansAvailable = process.env.RAILWAY_ENVIRONMENT_NAME !== "beta";
 async function sendHome(_req, res, next) {
   const homeFile = path.join(PUBLIC_DIR, "home", "index.html");
-  if (homePlansAvailable) return res.sendFile(homeFile);
+  if (homePlansAvailable && !referralRepository) return res.sendFile(homeFile);
   try {
-    const html = await fs.promises.readFile(homeFile, "utf8");
-    return res.type("html").send(html.replace(/<!-- plans -->[\s\S]*?<!-- \/plans -->/g, ""));
+    let html = await fs.promises.readFile(homeFile, "utf8");
+    if (!homePlansAvailable) html = html.replace(/<!-- plans -->[\s\S]*?<!-- \/plans -->/g, "");
+    if (referralRepository) html = decorateReferralPage(html, "home");
+    return res.type("html").send(html);
   } catch (error) {
     return next(error);
   }
@@ -1421,11 +1451,36 @@ if (!homePlansAvailable) {
   app.get("/home/index.html", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
 }
 app.get("/presentacion-completada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "speaker.html")));
-app.get("/gracias-por-participar", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "audience.html")));
+app.get("/gracias-por-participar", async (_req, res, next) => {
+  const audiencePage = path.join(PUBLIC_DIR, "completion", "audience.html");
+  if (!referralRepository) return res.sendFile(audiencePage);
+  try {
+    return res.type("html").send(decorateReferralPage(await fs.promises.readFile(audiencePage, "utf8"), "completion"));
+  } catch (error) {
+    return next(error);
+  }
+});
 app.get("/presentacion-finalizada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "screen.html")));
 app.get("/operacion-finalizada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "backstage.html")));
 
 const requireAccount = betterAuthCompatibilityBridge.requireApiAuth();
+if (referralRepository) {
+  app.use(createReferralHttp({
+    repository: referralRepository,
+    proof: referralProof,
+    publicDir: PUBLIC_DIR,
+    baseURL: process.env.RAILWAY_ENVIRONMENT_ID ? BETA_URL : process.env.BETTER_AUTH_URL,
+    requireAccount,
+    requirePage: betterAuthCompatibilityBridge.requirePageAuth(),
+    requireAdmin: requireImmersaAdmin,
+    onProfileChange: id => referralLive.refreshProfile(id)
+  }));
+}
+// Pages are served by their guarded routes. Only the shared frontend assets are static.
+app.use("/referrals", (req, res, next) => {
+  if (!referralRepository || !/\.(css|js)$/.test(req.path)) return res.sendStatus(404);
+  return next();
+});
 app.get("/api/billing/catalog", requireAccount, billingHandlers.catalog);
 app.get("/api/billing/status", requireAccount, billingHandlers.status);
 app.post("/api/billing/checkout", requireAccount, billingHandlers.checkout);
@@ -1944,8 +1999,15 @@ app.post("/api/event/live-sessions/:liveSessionId/status", async (req, res) => {
     return sendEventHubError(res, error);
   }
 });
-app.get("/admin/accounts", betterAuthCompatibilityBridge.requirePageAuth(), requireImmersaAdmin, (_req, res) => {
-  res.sendFile(path.join(PUBLIC_DIR, "admin", "accounts.html"));
+app.get("/admin/accounts", betterAuthCompatibilityBridge.requirePageAuth(), requireImmersaAdmin, async (_req, res, next) => {
+  const accountsPage = path.join(PUBLIC_DIR, "admin", "accounts.html");
+  if (!referralRepository) return res.sendFile(accountsPage);
+  try {
+    const html = await fs.promises.readFile(accountsPage, "utf8");
+    return res.type("html").send(html.replace("</nav>", '<a href="/admin/referidos">Referidos</a></nav>'));
+  } catch (error) {
+    return next(error);
+  }
 });
 app.get("/admin/event-hub", betterAuthCompatibilityBridge.requirePageAuth(), requireImmersaAdmin, (_req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, "admin", "event-hub.html"));
@@ -2563,6 +2625,7 @@ io.on("connection", (socket) => {
   nonRecordingLifecycleRuntime.attach(socket, () => !canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC) && canUseFeature(currentFeatureAccess, CAPABILITIES.PRESENTATION_LIFECYCLE) ? lifecycleContext() : null);
 
   const liveShop = liveShopEnabled() ? liveShopRuntime.attach(socket, lifecycleContext) : null;
+  const syncReferrals = referralLive?.attach(socket, lifecycleContext);
   socket.on("join_presentation", async (payload = {}) => {
     if (!payload?.role) return;
     const deckId = normalizeDeckId(payload.deck);
@@ -2758,6 +2821,16 @@ io.on("connection", (socket) => {
       ["raffle", () => raffleSockets.sendCurrentState(socket, joinedContext)],
       ["selfie", () => selfieRuntime.sendCurrentState(socket, joinedContext)],
       ["Live Shop", () => liveShop?.join({ ...joinedContext, audienceName: joinedAudienceName }, liveShopToken)],
+      ["referrals", async () => {
+        if (!syncReferrals) return;
+        let link;
+        if (!currentFeatureAccess.eventHubStage && typeof liveShopToken === "string" && liveShopToken.length < 192) {
+          if (role === "presenter") link = await accessLinkHandlers.resolveRoleLink(liveShopToken, "speaker");
+          if (role === "audience") link = await accessLinkHandlers.resolvePublicAudienceLink(liveShopToken)
+            || await accessLinkHandlers.resolveRoleLink(liveShopToken, "audience");
+        }
+        return syncReferrals(joinedContext, link);
+      }],
       ["Q&A", () => canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC) ? qnaRuntime.sendCurrentState(socket, joinedContext) : null],
       ["knowledge activity", () => canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC) ? knowledgeActivityRuntime.sendCurrentState(socket, joinedContext) : null],
       ["presentation lifecycle", () => (canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC) ? presentationLifecycleRuntime : nonRecordingLifecycleRuntime).sendCurrentState(socket, joinedContext)]

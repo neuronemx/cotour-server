@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Referidos · Administración IMMERSA</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/referrals/referrals.css?v=1">
+  <script defer src="/referrals/dashboard.js?v=1"></script>
+  <script defer src="/referrals/admin.js?v=1"></script>
+</head>
+<body class="referral-page" data-dashboard="admin">
+  <main class="referral-shell">
+    <nav class="referral-nav" aria-label="Navegación">
+      <a href="/home"><img class="referral-logo" src="/home/Logo-Immersa.png" alt="IMMERSA"></a>
+      <a href="/admin/accounts">Cuentas</a>
+      <a href="/home">Home</a>
+    </nav>
+    <h1>Referidos</h1>
+    <div class="referral-admin">
+      <section class="referral-panel">
+        <div class="referral-heading"><h2>Referidores</h2><button class="referral-secondary" type="button" data-new-profile>Autorizar cuenta</button></div>
+        <div class="referral-table-wrap">
+          <table><thead><tr><th>Nombre</th><th>Cuenta IMMERSA</th><th>Enlace</th><th>Estado</th><th>Perfil</th></tr></thead><tbody data-referrer-list></tbody></table>
+        </div>
+        <p role="status" data-admin-status>Cargando referidores…</p>
+      </section>
+      <section class="referral-panel" data-editor hidden>
+        <h2 data-editor-title>Autorizar cuenta</h2>
+        <form class="referral-editor" data-profile-form>
+          <label>Correo de la cuenta IMMERSA<input name="email" type="email" required autocomplete="off" maxlength="191"></label>
+          <label>Nombre público<input name="publicName" required maxlength="120" autocomplete="off"></label>
+          <label>Alias para el enlace público<input name="alias" required maxlength="64" pattern="[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*" autocomplete="off"></label>
+          <label>URL de fotografía<input name="photoUrl" type="url" maxlength="2048"></label>
+          <label>Título de invitación<input name="title" required maxlength="160" value="¿Te gustó esta forma de presentar?"></label>
+          <label>URL de imagen promocional<input name="imageUrl" type="url" maxlength="2048"></label>
+          <label class="referral-wide">Mensaje de invitación<textarea name="message" required maxlength="1500" rows="3">Ahora tú también puedes crear experiencias con IMMERSA.</textarea></label>
+          <label>Beneficio opcional<textarea name="benefit" maxlength="500" rows="2"></textarea></label>
+          <label>Enlace privado de entrega<input name="benefitUrl" type="url" maxlength="2048"></label>
+          <label>Texto del botón en Público<input name="buttonText" required maxlength="80" value="Regístrate gratis en IMMERSA"></label>
+          <label class="referral-checkbox"><input name="active" type="checkbox" checked> Referidor activo</label>
+          <div class="referral-wide referral-form-actions">
+            <button class="referral-primary" type="submit">Guardar referidor</button>
+            <button class="referral-secondary" type="button" data-cancel-profile>Cerrar</button>
+          </div>
+        </form>
+        <p role="status" data-editor-status></p>
+      </section>
+    </div>
+    <section class="referral-admin-metrics">
+      <div class="referral-heading"><h2>Métricas</h2><label>Referidor <select data-metrics-profile><option value="">Todos</option></select></label></div>
+      <p role="status" data-dashboard-status>Cargando métricas…</p>
+      <div class="referral-results" data-results></div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,11 +1,14 @@
 const params = new URLSearchParams(location.search);
-const publicOpenContext = window.IMMERSA_PUBLIC_OPEN || {};
+const publicOpenContext = window.IMMERSA_PUBLIC_OPEN || window.IMMERSA_ROLE_OPEN || {};
 const eventLiveReturnKey = "immersa:event-live-return";
 const sessionId = params.get("session") || publicOpenContext.session || "demo01";
 const deckId = params.get("deck") || publicOpenContext.deck || "demo";
 const socket = io();
 window.ImmersaLiveShopAudience?.({ socket, deckId, sessionId });
-window.ImmersaPresentationCompletion?.create({ socket, role: "audience", context: publicOpenContext });
+const referralInvitation = window.ImmersaReferrals?.audience(socket);
+window.ImmersaPresentationCompletion?.create({
+  socket, role: "audience", context: publicOpenContext, referralProof: () => referralInvitation?.proof
+});
 let knowledgeActivityAudience = null;
 let manifest = null;
 let baseManifest = null;
