@@ -587,3 +587,31 @@ test("an existing Stripe schedule opens general management instead of stacking c
   assert.equal(result.timing, "scheduled_exists");
   assert.equal("flow_data" in calls.find(([name]) => name === "portal")[1], false);
 });
+
+
+test("referrals record paid licenses from the existing billing webhook", async () => {
+  const paidAt = 1786795200;
+  const events = [
+    { type: "invoice.paid", object: { id: "in_paid", subscription: "sub_1", amount_paid: 99900, status_transitions: { paid_at: paidAt } }, counted: true },
+    { type: "checkout.session.completed", object: { id: "cs_paid", customer: "cus_1", subscription: "sub_1", payment_status: "paid", amount_total: 99900 }, counted: true },
+    { type: "invoice.paid", object: { id: "in_free", subscription: "sub_1", amount_paid: 0 }, counted: false },
+    { type: "checkout.session.completed", object: { id: "cs_unpaid", customer: "cus_1", subscription: "sub_1", payment_status: "unpaid", amount_total: 99900 }, counted: false }
+  ];
+  for (const { type, object, counted } of events) {
+    const event = { id: "evt_" + object.id, type, created: paidAt, data: { object } };
+    const { service, calls } = setup({ event });
+    service.onLicenseContracted = async payload => calls.push(["referralContract", payload]);
+    await service.receiveWebhook(Buffer.from("{}"), "sig");
+
+    const metrics = calls.filter(([name]) => name === "referralContract");
+    assert.equal(metrics.length, Number(counted));
+    if (counted) {
+      assert.deepEqual(metrics[0][1], {
+        workspaceId: "workspace-1",
+        subscriptionId: "sub_1",
+        contractedAt: new Date(paidAt * 1000)
+      });
+      assert.ok(calls.findIndex(([name]) => name === "billingEmail") < calls.indexOf(metrics[0]));
+    }
+  }
+});

@@ -11,6 +11,7 @@ const planCapabilities = roleOpenContext.capabilities || roleOpenContext.feature
 const planAllows = (capability) => planCapabilities[capability] === true;
 const socket = io();
 window.ImmersaLiveShopSpeaker?.(socket);
+window.ImmersaReferrals?.speaker(socket);
 window.ImmersaPresentationCompletion?.create({ socket, role: "presenter", context: roleOpenContext });
 const overlaySocket = io();
 const raffleController = window.ImmersaRaffleControls?.createController ? window.ImmersaRaffleControls.createController(socket, { installLegacyIntegration: false, onStateChange: (_state, eventName) => { if (eventName === "raffle:closed") returnInteractionsHome(); else syncInteractionShellState(); } }) : null;

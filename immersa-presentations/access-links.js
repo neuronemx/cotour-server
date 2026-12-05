@@ -348,7 +348,7 @@ function injectPublicAudienceContext(html, accessLink, deck, presentationSession
   return script + '\n' + html;
 }
 
-function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publicDir, startScreenExecution = null, resolveDeckFeatureAccess = null, rolePageAssets = null, privateRoleTokens = null, audienceWelcome = false, audienceRegistration = null }) {
+function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publicDir, startScreenExecution = null, resolveDeckFeatureAccess = null, rolePageAssets = null, privateRoleTokens = null, audienceWelcome = false, audienceRegistration = null, decorateReferralPage = null }) {
   const storePath = path.join(dataDir, 'access-links.json');
   const deckDirs = [dataDecksDir, staticDecksDir];
   const audienceIndexPath = publicDir ? path.join(publicDir, 'audience', 'index.html') : null;
@@ -566,7 +566,9 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
         const assets = rolePageAssets?.({ req, accessLink: activeAccessLink, deck });
 
         res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName(requiredRole), createRoleAccessValue({ accessLink: activeAccessLink, deck, route }), req));
-        const page = injectRoleContext(html, context);
+        const decorated = ["speaker", "audience"].includes(requiredRole) && !featureAccess.eventHubStage
+          ? decorateReferralPage?.(html) || html : html;
+        const page = injectRoleContext(decorated, context);
         if (assets) {
           res.setHeader('Cache-Control', 'no-store');
           res.setHeader('Referrer-Policy', 'no-referrer');
@@ -614,7 +616,9 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
       const html = await fs.promises.readFile(audienceIndexPath, 'utf8');
       res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName('audience'), createRoleAccessValue({ accessLink: result.accessLink, deck, route: 'audience' }), req));
       res.setHeader('Cache-Control', 'no-store');
-      return res.type('html').send(injectPublicAudienceContext(html, result.accessLink, deck, presentationSessionId, audienceWelcome, registration));
+      const featureAccess = decorateReferralPage ? await resolveDeckFeatureAccess?.(deck.deckId) : null;
+      const page = !featureAccess?.eventHubStage ? decorateReferralPage?.(html) || html : html;
+      return res.type('html').send(injectPublicAudienceContext(page, result.accessLink, deck, presentationSessionId, audienceWelcome, registration));
     } catch (error) {
       console.error('Unable to open public audience link', error);
       return res.status(500).json({ error: 'Unable to open public audience link' });

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mis referidos · IMMERSA</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/referrals/referrals.css?v=1">
+  <script defer src="/referrals/dashboard.js?v=1"></script>
+</head>
+<body class="referral-page" data-dashboard="owner">
+  <main class="referral-shell">
+    <nav class="referral-nav" aria-label="Navegación">
+      <a href="/home"><img class="referral-logo" src="/home/Logo-Immersa.png" alt="IMMERSA"></a>
+      <a href="/home">Volver a Home</a>
+    </nav>
+    <h1>Mis referidos</h1>
+    <section class="referral-panel referral-share" data-share hidden>
+      <div><h2>Mi enlace público</h2><a data-share-link></a></div>
+      <button class="referral-secondary" type="button" data-copy>Copiar enlace</button>
+      <a class="referral-secondary" href="/api/referidos/qr.png" download>Descargar QR en PNG</a>
+    </section>
+    <p role="status" data-dashboard-status>Cargando métricas…</p>
+    <div class="referral-results" data-results></div>
+  </main>
+</body>
+</html>

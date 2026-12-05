@@ -8,13 +8,15 @@
     overlay.innerHTML = '<div><div style="font-size:.32em;letter-spacing:.22em;color:#64e6da;margin-bottom:16px">IMMERSA</div><div>Presentación finalizada</div></div>';
     document.body.appendChild(overlay);
   }
-  function create({ socket, role, context = {} } = {}) {
+  function create({ socket, role, context = {}, referralProof } = {}) {
     if (!socket?.on || !DESTINATIONS[role]) return null;
     let handled = false;
     socket.on("presentation:closed", (payload = {}) => {
       if (handled) return;
       handled = true;
-      if (payload.recorded === false) {
+      const proof = role === "audience" && referralProof?.();
+      const destination = proof ? DESTINATIONS.audience + "#referencia=" + encodeURIComponent(proof) : DESTINATIONS[role];
+      if (payload.recorded === false && !proof) {
         try { root.sessionStorage.removeItem(STORAGE_KEY); } catch (_error) {}
         if (role === "screen") showScreenClosure();
         socket.disconnect?.();
@@ -26,7 +28,7 @@
       try { root.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record)); } catch (_error) {}
       if (role === "screen") showScreenClosure();
       socket.disconnect?.();
-      root.setTimeout(() => root.location.replace(DESTINATIONS[role]), role === "screen" ? 1400 : 250);
+      root.setTimeout(() => root.location.replace(destination), role === "screen" ? 1400 : 250);
     });
     return { storageKey: STORAGE_KEY };
   }
