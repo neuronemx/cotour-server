@@ -109,7 +109,7 @@ function createReferralHttp({ repository, proof, publicDir, baseURL, requireAcco
 
   async function requireReferrer(req, res, next) {
     const referrer = await repository.activeForUser(req.accountContext.user.id);
-    if (!referrer) throw new ReferralError(403, "Esta cuenta no tiene acceso a Mis referidos.");
+    if (!referrer) throw new ReferralError(403, "Esta cuenta no tiene acceso a Referidos.");
     req.referrer = referrer;
     return next();
   }
@@ -146,7 +146,17 @@ function createReferralHttp({ repository, proof, publicDir, baseURL, requireAcco
   }));
   router.get("/api/admin/referidos/metricas", requireAccount, requireAdmin, run(async (req, res) => {
     const id = typeof req.query.id === "string" ? req.query.id : null;
-    return res.json(await repository.dashboard(id));
+    return res.json(await repository.dashboard(id, { includeAdmin: true }));
+  }));
+
+  router.put("/api/admin/referidos/comisiones/:subscriptionId", requireAccount, requireAdmin, run(async (req, res) => {
+    const { subscriptionId } = req.params;
+    const paid = req.body?.paid;
+    if (!/^[A-Za-z0-9_-]{1,191}$/.test(subscriptionId) || typeof paid !== "boolean") {
+      throw new ReferralError(400, "El estado de la comisión no es válido.");
+    }
+    await repository.setCommissionPaid(subscriptionId, paid, req.accountContext.user.id);
+    return res.json({ paid });
   }));
 
   return router;

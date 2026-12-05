@@ -147,20 +147,26 @@ class ReferralRepository {
   async openInvitation(deckId, sessionId) {
     return this.first(`SELECT p.*, i.id AS invitation_id
       FROM referral_invitations i JOIN referral_profiles p ON p.id = i.referrer_id
-      WHERE i.deck_id = ? AND i.session_id = ? AND i.active_slot = 1 AND p.active = 1`, [deckId, sessionId]);
+      WHERE i.deck_id = ? AND i.session_id = ? AND i.active_slot = 1 AND i.paused_at IS NULL AND p.active = 1`, [deckId, sessionId]);
   }
 
   async invitation(id) {
     return this.first(`SELECT p.*, i.id AS invitation_id, i.ended_at
       FROM referral_invitations i JOIN referral_profiles p ON p.id = i.referrer_id
-      WHERE i.id = ? AND p.active = 1`, [id]);
+      WHERE i.id = ? AND i.paused_at IS NULL AND p.active = 1`, [id]);
   }
 
   async activate({ deckId, sessionId, presentationTitle }, referrerId) {
     await this.rows(`INSERT INTO referral_invitations (id, referrer_id, deck_id, session_id, presentation_title)
       SELECT ?, id, ?, ?, ? FROM referral_profiles WHERE id = ? AND active = 1
-      ON DUPLICATE KEY UPDATE id = referral_invitations.id`, [randomUUID(), deckId, sessionId, presentationTitle, referrerId]);
+      ON DUPLICATE KEY UPDATE paused_at = IF(referral_invitations.referrer_id = VALUES(referrer_id), NULL, referral_invitations.paused_at)`, [randomUUID(), deckId, sessionId, presentationTitle, referrerId]);
     return this.openInvitation(deckId, sessionId);
+  }
+
+  async pause({ deckId, sessionId }, referrerId) {
+    await this.rows(`UPDATE referral_invitations SET paused_at = CURRENT_TIMESTAMP(3)
+      WHERE deck_id = ? AND session_id = ? AND referrer_id = ? AND active_slot = 1 AND paused_at IS NULL`,
+    [deckId, sessionId, referrerId]);
   }
 
   async openRooms(referrerId) {
@@ -228,19 +234,54 @@ class ReferralRepository {
     return row;
   }
 
-  async recordContract({ workspaceId, subscriptionId, contractedAt }) {
+  async recordContract({ workspaceId, subscriptionId, contractedAt, plan = null, interval = null }) {
     if (!workspaceId || !subscriptionId || !contractedAt) return;
-    await this.rows(`INSERT INTO referral_license_contracts (subscription_id, user_id, contracted_at)
-      SELECT ?, a.user_id, ? FROM workspaces w JOIN referral_attributions a ON a.user_id = w.personal_owner_user_id
+    await this.rows(`INSERT INTO referral_license_contracts (subscription_id, user_id, contracted_at, plan, billing_interval)
+      SELECT ?, a.user_id, ?, ?, ? FROM workspaces w JOIN referral_attributions a ON a.user_id = w.personal_owner_user_id
       WHERE w.id = ? AND a.created_at < DATE_ADD(?, INTERVAL 1 SECOND)
       ON DUPLICATE KEY UPDATE subscription_id = referral_license_contracts.subscription_id`,
-    [subscriptionId, contractedAt, workspaceId, contractedAt]);
+    [subscriptionId, contractedAt, plan, interval, workspaceId, contractedAt]);
   }
 
-  async dashboard(referrerId = null) {
+  async setCommissionPaid(subscriptionId, paid, adminId) {
+    return this.transaction(async connection => {
+      const row = await this.first(
+        "SELECT commission_paid_at FROM referral_license_contracts WHERE subscription_id = ? FOR UPDATE",
+        [subscriptionId], connection
+      );
+      if (!row) throw new ReferralError(404, "No se encontró la contratación referida.");
+      if (Boolean(row.commission_paid_at) === paid) return;
+      await this.rows(`UPDATE referral_license_contracts SET
+        commission_paid_at = IF(?, CURRENT_TIMESTAMP(3), NULL), commission_paid_by = ?
+        WHERE subscription_id = ?`, [paid, paid ? adminId : null, subscriptionId], connection);
+    });
+  }
+
+  async commissionRows(referrerId, includeAdmin) {
+    const rows = await this.rows(`SELECT c.subscription_id, c.contracted_at AS contractedAt,
+        COALESCE(c.plan, b.requested_plan) AS plan, COALESCE(c.billing_interval, b.billing_interval) AS \`interval\`,
+        c.commission_paid_at AS paidAt, p.public_name AS referrer
+      FROM referral_license_contracts c
+      JOIN referral_attributions a ON a.user_id = c.user_id
+      JOIN referral_profiles p ON p.id = a.referrer_id
+      LEFT JOIN billing_checkout_attempts b ON c.plan IS NULL AND b.id = (
+        SELECT attempt.id FROM billing_checkout_attempts attempt
+        WHERE attempt.provider_subscription_id = c.subscription_id AND attempt.status = 'completed'
+        ORDER BY attempt.created_at, attempt.id LIMIT 1
+      )
+      ${referrerId ? "WHERE a.referrer_id = ?" : ""}
+      ORDER BY c.contracted_at DESC, c.subscription_id`, referrerId ? [referrerId] : []);
+    return rows.map(({ subscription_id: subscriptionId, ...row }) => ({
+      ...row,
+      reference: digest(subscriptionId).toString("hex").slice(0, 10).toUpperCase(),
+      ...(includeAdmin ? { subscriptionId } : {})
+    }));
+  }
+
+  async dashboard(referrerId = null, { includeAdmin = false } = {}) {
     const where = (table) => referrerId ? `WHERE ${table}.referrer_id = ?` : "";
     const args = referrerId ? [referrerId] : [];
-    const [visits, accounts, contracts, dates, sessions] = await Promise.all([
+    const [visits, accounts, contracts, dates, sessions, commissions, gift] = await Promise.all([
       this.rows(`SELECT v.source_id,
         SUM(v.impressions) AS impressions, COUNT(IF(v.impressions > 0, 1, NULL)) AS uniqueAudience,
         SUM(v.reopens) AS reopens, SUM(v.clicks) AS clicks, COUNT(IF(v.clicks > 0, 1, NULL)) AS uniqueClicks,
@@ -259,7 +300,9 @@ class ReferralRepository {
         FROM referral_attributions a ${where("a")} GROUP BY day ORDER BY day`, args),
       this.rows(`SELECT i.id, i.deck_id AS deckId, i.session_id AS sessionId, i.presentation_title AS title,
         i.activated_at AS activatedAt, i.ended_at AS endedAt
-        FROM referral_invitations i ${where("i")} ORDER BY i.activated_at DESC`, args)
+        FROM referral_invitations i ${where("i")} ORDER BY i.activated_at DESC`, args),
+      this.commissionRows(referrerId, includeAdmin),
+      this.first(`SELECT 1 FROM referral_profiles WHERE benefit_url <> '' ${referrerId ? "AND id = ?" : ""} LIMIT 1`, args)
     ]);
     const totals = emptyMetrics();
     const bySource = new Map();
@@ -271,6 +314,8 @@ class ReferralRepository {
     return {
       totals,
       activations: sessions.length,
+      commissions,
+      hasBenefit: Boolean(gift) || totals.benefits > 0,
       daily: dates.map(day => ({ day: day.day, total: Number(day.total) })),
       public: bySource.get(PUBLIC_SOURCE) || emptyMetrics(),
       sessions: sessions.map(session => ({ ...session, metrics: bySource.get(session.id) || emptyMetrics() }))

@@ -85,7 +85,7 @@
     const button = element("button", "", "referral-speaker");
     const star = element("span", "★");
     star.setAttribute("aria-hidden", "true");
-    button.append(star, element("span", "Referencia"));
+    button.append(star, element("span", "Referir"));
     button.type = "button";
     button.hidden = true;
     const status = element("span", "", "referral-speaker-status");
@@ -99,13 +99,13 @@
     button.addEventListener("click", () => {
       status.textContent = "";
       busy(true);
-      socket.emit("referrals:activate");
+      socket.emit("referrals:set-active", button.getAttribute("aria-pressed") !== "true");
     });
     socket.on("referrals:speaker", state => {
-      busy(Boolean(state.active));
+      busy(false);
       button.hidden = !state.available;
       button.setAttribute("aria-pressed", String(Boolean(state.active)));
-      button.title = state.active ? "Invitación activada para Público" : "Invitar al Público a crear una cuenta";
+      button.title = state.active ? "Ocultar invitación en Público" : "Invitar al Público a crear una cuenta";
     });
     socket.on("referrals:refresh-speaker", () => socket.emit("referrals:speaker-state"));
     socket.on("referrals:error", message => {
@@ -260,14 +260,15 @@
     }
     const profileButton = document.getElementById("profileButton");
     const accountZone = document.querySelector(".account-zone");
-    if (state.referrer && accountZone && profileButton) {
+    const planUsage = document.getElementById("planUsage");
+    if (state.referrer && accountZone && planUsage) {
       const star = element("span", "★", "referral-star");
       star.title = "Miembro del programa de referidos IMMERSA";
       star.setAttribute("aria-label", star.title);
       accountZone.append(star);
-      const link = element("a", "Mis referidos", "header-pill referral-home-link");
+      const link = element("a", "Referidos", "referral-account-link");
       link.href = "/referidos/mis-referidos";
-      profileButton.before(link);
+      planUsage.append(link);
     }
     if (state.benefit && profileButton) {
       const link = element("a", "Mi regalo", "header-pill referral-home-link");

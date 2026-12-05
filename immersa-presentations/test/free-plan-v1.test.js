@@ -195,7 +195,8 @@ test("Home exposes plan, Deck, and storage usage while the server validates conv
   assert.match(source, /fetch\("\/api\/account\/plan"/);
   assert.doesNotMatch(source, /file\.size[^\n]+planUsage\.remaining\?\.storageBytes/);
   assert.match(source, /fileInput\.disabled = Boolean\(blockedMessage\)/);
-  assert.match(source, /planAudienceLimit\.textContent = "Hasta " \+ Math\.max/);
+  assert.match(source, /planAudienceLimit\.textContent = "Hasta " \+ audienceLimit/);
+  assert.match(source, /plan-usage-metric-limit"\)\.hidden = audienceLimit === 500/);
   assert.match(source, /classList\.toggle\("is-limit", atLimit\)/);
   assert.match(source, /setPlanUsageOpen\(planUsagePopover\.hidden\)/);
   assert.match(css, /\.drop-zone\.is-disabled/);
