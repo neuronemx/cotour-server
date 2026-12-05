@@ -91,7 +91,10 @@ class ReferralRepository {
   }
 
   async adminProfiles() {
-    const rows = await this.rows("SELECT p.*, u.email FROM referral_profiles p LEFT JOIN `user` u ON u.id = p.user_id ORDER BY p.public_name");
+    // Account IDs are opaque. Compare their bytes across the Auth and referral schemas.
+    const rows = await this.rows(`SELECT p.*, u.email FROM referral_profiles p
+      LEFT JOIN \`user\` u ON CAST(u.id AS BINARY) = CAST(p.user_id AS BINARY)
+      ORDER BY p.public_name`);
     return rows.map(row => ({ ...publicProfile(row), id: row.id, email: row.email, active: Boolean(row.active), benefitUrl: row.benefit_url }));
   }
 
@@ -207,14 +210,16 @@ class ReferralRepository {
   }
 
   async confirm(userId) {
-    await this.rows(`UPDATE referral_attributions a JOIN \`user\` u ON u.id = a.user_id AND u.emailVerified = 1
-      SET a.confirmed_at = CURRENT_TIMESTAMP(3) WHERE a.user_id = ? AND a.confirmed_at IS NULL`, [userId]);
+    await this.rows(`UPDATE referral_attributions SET confirmed_at = CURRENT_TIMESTAMP(3)
+      WHERE user_id = ? AND confirmed_at IS NULL
+      AND EXISTS (SELECT 1 FROM \`user\` WHERE id = ? AND emailVerified = 1)`, [userId, userId]);
   }
 
   async benefit(userId, claim = false) {
     const row = await this.first(`SELECT a.benefit, a.benefit_url
-      FROM referral_attributions a JOIN \`user\` u ON u.id = a.user_id AND u.emailVerified = 1
-      WHERE a.user_id = ? AND a.benefit_url <> ''`, [userId]);
+      FROM referral_attributions a
+      WHERE a.user_id = ? AND a.benefit_url <> ''
+      AND EXISTS (SELECT 1 FROM \`user\` WHERE id = ? AND emailVerified = 1)`, [userId, userId]);
     if (!row) return null;
     await this.confirm(userId);
     if (claim) {
@@ -245,7 +250,9 @@ class ReferralRepository {
         SUM(a.confirmed_at IS NOT NULL OR COALESCE(u.emailVerified, 0) = 1) AS confirmed,
         SUM((a.confirmed_at IS NOT NULL OR COALESCE(u.emailVerified, 0) = 1) AND a.benefit_url <> '') AS benefits,
         COUNT(a.benefit_claimed_at) AS claimed
-        FROM referral_attributions a LEFT JOIN \`user\` u ON u.id = a.user_id ${where("a")} GROUP BY a.source_id`, args),
+        FROM referral_attributions a
+        LEFT JOIN \`user\` u ON CAST(u.id AS BINARY) = CAST(a.user_id AS BINARY)
+        ${where("a")} GROUP BY a.source_id`, args),
       this.rows(`SELECT a.source_id, COUNT(*) AS licenses FROM referral_license_contracts c
         JOIN referral_attributions a ON a.user_id = c.user_id ${where("a")} GROUP BY a.source_id`, args),
       this.rows(`SELECT DATE_FORMAT(a.created_at, '%Y-%m-%d') AS day, COUNT(*) AS total

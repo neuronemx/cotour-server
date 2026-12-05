@@ -38,7 +38,7 @@
     else email.focus();
   }
 
-  async function load() {
+  async function load({ saved = false } = {}) {
     try {
       const { profiles } = await api("/api/admin/referidos");
       const previous = selection.value;
@@ -60,9 +60,11 @@
         row.insertCell().append(button);
       }
       selection.value = previous;
-      status.textContent = profiles.length ? "" : "Todavía no hay referidores.";
+      status.textContent = saved ? "Referidor guardado." : profiles.length ? "" : "Todavía no hay referidores.";
     } catch (error) {
-      status.textContent = error.message;
+      status.textContent = saved
+        ? "Referidor guardado. No se pudo actualizar la lista. Recarga la página para verlo."
+        : "No se pudo cargar la lista de referidores. " + error.message;
     }
   }
 
@@ -78,8 +80,7 @@
     try {
       await api(route, editing ? "PUT" : "POST", data);
       editor.hidden = true;
-      await load();
-      status.textContent = "Referidor guardado.";
+      await load({ saved: true });
     } catch (error) {
       feedback.textContent = error.message;
     } finally {
