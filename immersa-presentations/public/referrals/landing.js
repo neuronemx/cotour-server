@@ -271,7 +271,7 @@
       planUsage.append(link);
     }
     if (state.benefit && profileButton) {
-      const link = element("a", "Mi regalo", "header-pill referral-home-link");
+      const link = element("a", "Mi Regalo", "header-pill account-profile-button referral-home-link");
       link.href = "/referidos/beneficio";
       profileButton.before(link);
     }

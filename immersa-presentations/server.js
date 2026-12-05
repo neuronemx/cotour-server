@@ -219,8 +219,8 @@ const lifecyclePool = qnaRuntime.pool || knowledgeActivityRuntime.pool || null;
 const referralRepository = referralsEnabled() && lifecyclePool ? new ReferralRepository(lifecyclePool) : null;
 const referralProof = referralRepository ? createSessionProof(process.env.BETTER_AUTH_SECRET) : null;
 function decorateReferralPage(html, mode = "live") {
-  const assets = '<link rel="stylesheet" href="/referrals/referrals.css?v=2">' +
-    '<script src="/referrals/landing.js?v=2" data-referral-mode="' + mode + '"></script>';
+  const assets = '<link rel="stylesheet" href="/referrals/referrals.css?v=3">' +
+    '<script src="/referrals/landing.js?v=3" data-referral-mode="' + mode + '"></script>';
   return html.replace("</head>", assets + "</head>");
 }
 const referralLive = referralRepository ? createReferralLive({

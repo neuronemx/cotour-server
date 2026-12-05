@@ -61,7 +61,9 @@
     toggle.hidden = true;
     toggle.setAttribute("aria-expanded", "false");
     toggle.setAttribute("aria-controls", "live-camera-monitor");
-    host.prepend(toggle);
+    const referButton = host.querySelector(".referral-speaker");
+    if (referButton) referButton.after(toggle);
+    else host.prepend(toggle);
 
     panel = document.createElement("section");
     panel.id = "live-camera-monitor";

@@ -27,6 +27,7 @@ function mount(role = "stage", getUserMedia, camera = false, guestCamera = false
   }
   const streamArea = element(), shell = element();
   const toolbar = element();
+  toolbar.querySelector = selector => toolbar.children.find(node => "." + node.className === selector) || null;
   const body = element(); body.dataset = {};
   const socket = { connected: true, on: (name, fn) => handlers.set(name, fn), emit: (...args) => sent.push(args),
     timeout() { return this; }, async emitWithAck(...args) { sent.push(args); return { ok: true }; } };

@@ -51,9 +51,34 @@
   font: 700 13px/1.25 Inter, system-ui, sans-serif; text-decoration: none;
 }
 .referral-account-link:hover, .referral-account-link:focus-visible { border-color: #7850be; }
+.stream-area .top-actions {
+  --speaker-referral-control-height: 34px;
+}
+.stream-area .top-actions:has(> .referral-speaker:not([hidden])) > :is(.referral-speaker, .live-camera-toggle, .live-shop-speaker-toggle) {
+  box-sizing: border-box;
+  height: var(--speaker-referral-control-height);
+  min-height: var(--speaker-referral-control-height);
+  padding-block: 0;
+  border-radius: 999px;
+}
+@media (max-width: 620px) {
+  .stage-header .account-profile-button.referral-home-link { width: auto; padding-inline: 9px; }
+}
 @media (max-width: 480px) and (orientation: portrait) {
-  .stream-area .top-actions:has(.referral-speaker:not([hidden])) { flex-wrap: wrap; max-width: calc(100% - 122px); }
-  .referral-speaker { min-height: 30px; font-size: 11px; gap: 3px; padding: 5px 6px; }
+  .stream-area .top-actions:has(> .referral-speaker:not([hidden])) {
+    --speaker-referral-control-height: 32px;
+    flex-wrap: wrap;
+    max-width: calc(100% - 122px);
+  }
+  .live-camera-speaker-header .top-actions:has(> .referral-speaker:not([hidden])) {
+    min-width: 0;
+    max-width: none;
+  }
+  .stream-area .top-actions:has(> .referral-speaker:not([hidden])) > :is(.referral-speaker, .live-camera-toggle, .live-shop-speaker-toggle) {
+    gap: 3px;
+    padding-inline: 5px;
+    font: 750 10px/1 Inter, system-ui, sans-serif;
+  }
 }
 .referral-completion { grid-template-columns: minmax(0, 650px); justify-content: center; gap: 16px; }
 .referral-completion .referral-card { text-align: left; }
