@@ -4,6 +4,8 @@ const labels = { speaker: "Speaker", audience: "Público", screen: "Pantalla", s
 let profilePublicTitle = String(window.IMMERSA_PROFILE_PUBLIC_TITLE || labels.speaker).trim() || labels.speaker;
 let decks = [];
 let activeDeck = null;
+let detailParticipationRequest = 0;
+let detailParticipationAccess = null;
 let detailDeck = null;
 let planUsage = null;
 
@@ -179,13 +181,39 @@ function capabilityEnabled(capability) {
   return planUsage?.capabilities?.[capability] === true || planUsage?.features?.[capability] === true;
 }
 
+async function loadDeckParticipationAccess(deck) {
+  const url = deck.systemDemo ? "/api/account/plan"
+    : "/api/decks/" + encodeURIComponent(deck.deckId) + "/participation-access";
+  const response = await fetch(url, { cache: "no-store" });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "No se pudieron consultar los permisos del Deck.");
+  return result.capabilities || result.features || {};
+}
+
+async function refreshDetailParticipationAccess(deck) {
+  const request = ++detailParticipationRequest;
+  detailParticipationAccess = deck.systemDemo || deck.missing ? null : {};
+  syncPlanTabs();
+  if (deck.systemDemo || deck.missing) return;
+  const capabilities = await loadDeckParticipationAccess(deck).catch(() => ({}));
+  if (request !== detailParticipationRequest) return;
+  detailParticipationAccess = capabilities;
+  syncPlanTabs();
+}
+
 function syncPlanTabs() {
-  const participationEnabled = capabilityEnabled("polls.configure");
+  const participationEnabled = detailParticipationAccess === null
+    ? capabilityEnabled("polls.configure")
+    : ["polls.configure", "trivia.run", "assessments.run"].some((key) => detailParticipationAccess[key] === true);
   const metricsEnabled = capabilityEnabled("metrics.basic");
   if (deckTabParticipation) {
     deckTabParticipation.dataset.planEnabled = String(participationEnabled);
-    deckTabParticipation.disabled = !participationEnabled;
-    deckTabParticipation.setAttribute("aria-disabled", String(!participationEnabled));
+    const demoMasterEnabled = detailDeck?.demoRole === "master" && !detailDeck.missing;
+    const enabled = participationEnabled || demoMasterEnabled;
+    deckTabParticipation.disabled = !enabled;
+    deckTabParticipation.setAttribute("aria-disabled", String(!enabled));
+    deckTabParticipation.title = demoMasterEnabled ? "Crear o editar interacciones del Deck Demo Maestro"
+      : enabled ? "Crear o editar interacciones" : "Disponible en otros planes";
   }
   if (deckTabMetrics) {
     deckTabMetrics.disabled = false;
@@ -1175,6 +1203,7 @@ function openDeckModal(deck) {
   if (!deckDetailModal || !deck) return;
   if (detailDeck && detailDeck.deckId !== deck.deckId && !canLeaveDeck()) return;
   detailDeck = deck;
+  void refreshDetailParticipationAccess(deck);
   if (replacementReview) replacementReview.hidden = !deck.associationsReviewRequired;
   activeDeck = deck.deckId;
 
@@ -1242,6 +1271,8 @@ function closeDeckModal({ discardDrafts = false } = {}) {
   deckDetailModal.setAttribute("aria-hidden", "true");
   document.dispatchEvent(new CustomEvent("immersa:deck-detail-close"));
   detailDeck = null;
+  detailParticipationRequest += 1;
+  detailParticipationAccess = null;
   if (!nameModal || nameModal.hidden) document.body.classList.remove("modal-open");
   return true;
 }

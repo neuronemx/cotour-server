@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 
 const root = path.join(__dirname, "..");
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), "utf8");
@@ -220,14 +221,49 @@ test("Speaker Pro activity history cannot be read with basic Speaker Metrics", (
 test("Home keeps the plan sections visible and filters Asistente on FREE", () => {
   const home = read("public/home/index.html");
   const source = read("public/home/home.js");
-  const shell = read("public/home/deck-management-shell.js");
   assert.match(home, /id="deckTabParticipation"/);
   assert.match(home, /id="deckTabMetrics"/);
   assert.match(source, /deckTabParticipation\.dataset\.planEnabled = String\(participationEnabled\)/);
-  assert.match(shell, /planEnabled = participationTab\.dataset\.planEnabled === "true"/);
-  assert.match(shell, /enabled = planEnabled \|\| demoMasterEnabled/);
+  assert.match(source, /enabled = participationEnabled \|\| demoMasterEnabled/);
   assert.match(source, /access\.backstage/);
   assert.match(source, /Asistente/);
+});
+
+test("Participation opens only for the entitled Deck on a Free account", async () => {
+  const source = read("public/home/home.js");
+  const scopedControls = source.slice(source.indexOf("function capabilityEnabled("), source.indexOf("function currentPlanBlockMessage("));
+  const tab = { disabled: true, dataset: {}, setAttribute() {} };
+  const pending = new Map();
+  const context = {
+    planUsage: featureAccessForPlan("FREE"), detailDeck: null,
+    detailParticipationRequest: 0, detailParticipationAccess: null,
+    deckTabParticipation: tab, deckTabMetrics: null,
+    fetch: (url) => new Promise((resolve) => pending.set(url, resolve))
+  };
+  vm.runInNewContext(scopedControls, context);
+  const open = (deckId) => {
+    context.detailDeck = { deckId };
+    return context.refreshDetailParticipationAccess(context.detailDeck);
+  };
+  const resolveAccess = (deckId, capabilities) => pending.get("/api/decks/" + deckId + "/participation-access")({
+    ok: true, json: async () => ({ capabilities })
+  });
+  const full = open("full-deck");
+  resolveAccess("full-deck", { "polls.configure": true, "trivia.run": true, "assessments.run": true });
+  await full;
+  assert.equal(tab.disabled, false);
+  const grant = open("full-deck");
+  const free = open("free-deck");
+  resolveAccess("free-deck", context.planUsage.capabilities);
+  await free;
+  resolveAccess("full-deck", { "polls.configure": true });
+  await grant;
+  assert.equal(tab.disabled, true);
+
+  const editor = read("public/home/interactions-editor.js");
+  assert.match(editor, /window\.loadDeckParticipationAccess\(deck\)/);
+  const server = read("server.js");
+  assert.match(server, /app\.get\("\/api\/decks\/:deckId\/participation-access", \.\.\.requireDeckAccount/);
 });
 
 test("Participation locks Speaker Pro editors before their forms can open", () => {

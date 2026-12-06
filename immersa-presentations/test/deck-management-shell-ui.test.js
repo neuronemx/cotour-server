@@ -10,7 +10,7 @@ test("Deck detail exposes the approved management sections", () => {
   const html = read("public/home/index.html");
 
   assert.match(html, /deck-management-shell\.css\?v=36/);
-  assert.match(html, /deck-management-shell\.js\?v=20/);
+  assert.match(html, /deck-management-shell\.js\?v=21/);
   const primaryTabs = html.match(/<nav class="deck-detail-tabs"[\s\S]*?<\/nav>/)?.[0];
   assert.deepEqual([...primaryTabs.matchAll(/data-deck-tab="([^"]+)"/g)].map((match) => match[1]), ["links", "experience", "av", "data"]);
   assert.match(primaryTabs, /<span>A V<\/span>/);
@@ -63,10 +63,6 @@ test("Deck management shell reuses existing actions without parallel state", () 
   assert.match(source, /ArrowRight/);
   assert.match(source, /tablist\.contains\(item\) && !item\.disabled && !item\.hidden/);
   assert.match(source, /if \(!targetTab \|\| targetTab\.disabled \|\| targetTab\.hidden\) return/);
-  assert.match(source, /deck\?\.demoRole === "master" && !deck\?\.missing/);
-  assert.match(source, /participationTab\.disabled = !enabled/);
-  assert.match(source, /participationTab\.setAttribute\("aria-disabled", String\(!enabled\)\)/);
-  assert.match(source, /syncDemoMasterTabs\(event\.detail\?\.deck\)/);
   assert.match(source, /const shell = modal\?\.querySelector\("\.deck-detail-modal"\)/);
   assert.doesNotMatch(source, /MutationObserver|setInterval|setTimeout/);
 });
