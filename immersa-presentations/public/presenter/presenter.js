@@ -9,7 +9,7 @@ if (deckHomeLink) deckHomeLink.href = "/home?deck=" + encodeURIComponent(deckId)
 const interactionsFeatureEnabled = roleOpenContext.features?.interactions !== false;
 const planCapabilities = roleOpenContext.capabilities || roleOpenContext.features || {};
 const planAllows = (capability) => planCapabilities[capability] === true;
-const usesCommercialCapabilities = Boolean(roleOpenContext.commercialDemo || roleOpenContext.commercialEvent);
+const usesCommercialCapabilities = Boolean(roleOpenContext.commercialDemo || roleOpenContext.commercialEvent || roleOpenContext.commercialBusiness);
 const socket = io();
 window.ImmersaLiveShopSpeaker?.(socket);
 window.ImmersaReferrals?.speaker(socket);
@@ -1092,6 +1092,7 @@ socket.on("interaction:results_updated", (results) => { interactionResults = res
 socket.on("interaction:closed", () => { activeInteraction = null; interactionResults = null; interactionResultsVisible = false; clearSelectedInteraction(); renderInteractionPanel(); returnInteractionsHome(); });
 syncThumbsPanelMode();
 ensureInteractionToggle();
+socket.on("deck:commercial_access_changed", () => window.location.reload());
 socket.on("deck:slide_order_changed", () => window.location.reload());
 overlaySocket.on("deck:slide_order_changed", () => window.location.reload());
 function getPresentationJoinPayload() {

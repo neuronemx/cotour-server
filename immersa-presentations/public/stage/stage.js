@@ -757,6 +757,7 @@ socket.on("interaction:show_results", () => { interactionResultsVisible = true; 
 socket.on("interaction:hide_results", () => { interactionResultsVisible = false; renderStageActionsPanel(); });
 socket.on("interaction:closed", () => { activeInteraction = null; interactionResults = null; interactionResultsVisible = false; clearSelectedInteraction(); renderStageActionsPanel(); returnInteractionsHome(); });
 
+socket.on("deck:commercial_access_changed", () => window.location.reload());
 socket.on("deck:slide_order_changed", () => window.location.reload());
 function getPresentationJoinPayload() {
   if (!baseManifest) return {};

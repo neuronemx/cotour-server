@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Comercial · IMMERSA Beta</title>
   <link rel="stylesheet" href="/admin/accounts.css?v=3">
-  <link rel="stylesheet" href="/admin/commercial.css?v=2">
+  <link rel="stylesheet" href="/admin/commercial.css?v=3">
 </head>
 <body>
   <header class="admin-header">
@@ -49,6 +49,19 @@
         <button type="submit">Asignar evento anual</button>
       </form>
       <ul id="businessTerms" hidden></ul>
+      <div id="businessSeats" class="commercial-group" hidden>
+        <h3>Asignaciones Business</h3>
+        <form id="businessSeat" class="commercial-row">
+          <label>Vigencia del contrato <select name="startsOn" required></select></label>
+          <label>Cuenta que usará la licencia <select name="assigneeWorkspaceId" required></select></label>
+          <fieldset class="full-deck-choices">
+            <legend>Decks autorizados</legend>
+            <div id="businessSeatDecks" class="commercial-deck-choices"></div>
+          </fieldset>
+          <button type="submit" disabled>Guardar asignación</button>
+        </form>
+        <ul id="businessSeatList" hidden></ul>
+      </div>
       <p id="businessStatus" role="status"></p>
     </section>
     <section class="commercial-card" aria-labelledby="catalogTitle">
@@ -73,6 +86,6 @@
       </details>
     </section>
   </main>
-  <script src="/admin/commercial.js?v=3"></script>
+  <script src="/admin/commercial.js?v=4"></script>
 </body>
 </html>

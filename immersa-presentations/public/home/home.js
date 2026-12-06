@@ -6,6 +6,7 @@ let decks = [];
 let activeDeck = null;
 let detailParticipationRequest = 0;
 let detailParticipationAccess = null;
+let detailBusinessPlan = null;
 let detailDeck = null;
 let planUsage = null;
 
@@ -182,30 +183,43 @@ function capabilityEnabled(capability) {
 }
 
 async function loadDeckParticipationAccess(deck) {
+  const result = await loadDeckPermissions(deck);
+  return result.capabilities || result.features || {};
+}
+
+async function loadDeckPermissions(deck) {
   const url = deck.systemDemo ? "/api/account/plan"
     : "/api/decks/" + encodeURIComponent(deck.deckId) + "/participation-access";
   const response = await fetch(url, { cache: "no-store" });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "No se pudieron consultar los permisos del Deck.");
-  return result.capabilities || result.features || {};
+  return result;
 }
 
 async function refreshDetailParticipationAccess(deck) {
   const request = ++detailParticipationRequest;
   detailParticipationAccess = deck.systemDemo || deck.missing ? null : {};
+  detailBusinessPlan = null;
   syncPlanTabs();
   if (deck.systemDemo || deck.missing) return;
-  const capabilities = await loadDeckParticipationAccess(deck).catch(() => ({}));
+  const permissions = await loadDeckPermissions(deck).catch(() => ({}));
   if (request !== detailParticipationRequest) return;
-  detailParticipationAccess = capabilities;
+  detailParticipationAccess = permissions.capabilities || {};
+  detailBusinessPlan = permissions.business || null;
   syncPlanTabs();
+}
+
+function deckCapabilityEnabled(capability) {
+  return detailParticipationAccess === null
+    ? capabilityEnabled(capability)
+    : detailParticipationAccess[capability] === true;
 }
 
 function syncPlanTabs() {
   const participationEnabled = detailParticipationAccess === null
     ? capabilityEnabled("polls.configure")
     : ["polls.configure", "trivia.run", "assessments.run"].some((key) => detailParticipationAccess[key] === true);
-  const metricsEnabled = capabilityEnabled("metrics.basic");
+  const metricsEnabled = deckCapabilityEnabled("metrics.basic");
   if (deckTabParticipation) {
     deckTabParticipation.dataset.planEnabled = String(participationEnabled);
     const demoMasterEnabled = detailDeck?.demoRole === "master" && !detailDeck.missing;
@@ -1093,7 +1107,7 @@ function renderDetailActions(deck) {
   if (deck?.missing || planUsage?.pendingDowngrade?.adjustmentRequired) return;
 
   roles
-    .filter((role) => role !== "stage" || capabilityEnabled("access.backstage") || deck?.systemDemo)
+    .filter((role) => role !== "stage" || deckCapabilityEnabled("access.backstage") || deck?.systemDemo)
     .forEach((role) => {
     const label = roleLabel(role);
     if (role === "speaker" && deck?.locales?.en?.active === true) {
@@ -1203,7 +1217,8 @@ function openDeckModal(deck) {
   if (!deckDetailModal || !deck) return;
   if (detailDeck && detailDeck.deckId !== deck.deckId && !canLeaveDeck()) return;
   detailDeck = deck;
-  void refreshDetailParticipationAccess(deck);
+  const permissions = refreshDetailParticipationAccess(deck);
+  const permissionsRequest = detailParticipationRequest;
   if (replacementReview) replacementReview.hidden = !deck.associationsReviewRequired;
   activeDeck = deck.deckId;
 
@@ -1214,6 +1229,8 @@ function openDeckModal(deck) {
   if (detailTitle) detailTitle.textContent = niceTitle(deck.title || deck.deckId || "Presentación");
   if (detailDate) detailDate.textContent = deckConversionMeta(deck);
   if (detailSlides) detailSlides.textContent = deckSlideLabel(deck);
+  const businessLabel = document.getElementById("detailBusinessPlan");
+  if (businessLabel) businessLabel.hidden = true;
   if (detailStatus) {
     detailStatus.textContent = deckStatusLabel(deck);
     detailStatus.className = "deck-detail-status" + deckBadgeClass(deck);
@@ -1230,10 +1247,8 @@ function openDeckModal(deck) {
     if (label) label.textContent = deck.missing ? "Subir" : "Reemplazar";
   }
   if (detailLanguage) {
-    const languageEnabled = capabilityEnabled("multilanguage.manage") && !deck.missing && !deck.immutable && !deck.systemDemo && !adjustmentRequired;
     detailLanguage.hidden = Boolean(deck.systemDemo) || adjustmentRequired;
-    detailLanguage.disabled = !languageEnabled;
-    detailLanguage.title = languageEnabled ? "Gestionar versión en inglés" : "Disponible en planes SPEAKER";
+    detailLanguage.disabled = true;
   }
   if (detailOrganizeSlides) {
     detailOrganizeSlides.hidden = Boolean(deck.systemDemo || deck.demoRole || deck.immutable || deck.missing
@@ -1245,9 +1260,22 @@ function openDeckModal(deck) {
   deckDetailModal.hidden = false;
   deckDetailModal.setAttribute("aria-hidden", "false");
   document.body.classList.add("modal-open");
-  document.dispatchEvent(new CustomEvent("immersa:deck-detail-open", {
-    detail: { deck, capabilities: planUsage?.capabilities || planUsage?.features || {} }
-  }));
+  void permissions.then(() => {
+    if (permissionsRequest !== detailParticipationRequest) return;
+    if (businessLabel && detailBusinessPlan) {
+      businessLabel.textContent = detailBusinessPlan.plan + " · " + detailBusinessPlan.connections + " conexiones por licencia";
+      businessLabel.hidden = false;
+    }
+    if (detailLanguage) {
+      const languageEnabled = deckCapabilityEnabled("multilanguage.manage") && !deck.missing && !deck.immutable && !deck.systemDemo && !adjustmentRequired;
+      detailLanguage.disabled = !languageEnabled;
+      detailLanguage.title = languageEnabled ? "Gestionar versión en inglés" : "Disponible en otros planes";
+    }
+    renderDetailActions(detailDeck);
+    document.dispatchEvent(new CustomEvent("immersa:deck-detail-open", {
+      detail: { deck: detailDeck, capabilities: detailParticipationAccess || planUsage?.capabilities || planUsage?.features || {} }
+    }));
+  });
   window.setTimeout(() => closeDeckDetail?.focus(), 20);
 }
 

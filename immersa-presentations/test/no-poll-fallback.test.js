@@ -21,5 +21,5 @@ test("Speaker and Backstage show only polls configured in the Deck", () => {
   assert.match(presenter, /catch \(_error\) \{ interactions = \[\]/);
   assert.match(stage, /catch \(_error\) \{[\s\S]*?interactions = \[\]/);
   assert.match(presenterHtml, /presenter\.js\?v=\d{10}/);
-  assert.match(stageHtml, /stage\.js\?v=stage-v31/);
+  assert.match(stageHtml, /stage\.js\?v=stage-v32/);
 });

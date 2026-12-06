@@ -467,6 +467,7 @@ function submitQna(event) {
     allowNameOnScreen: Boolean(name && qnaAllowName?.checked)
   });
 }
+socket.on("deck:commercial_access_changed", () => window.location.reload());
 socket.on("deck:slide_order_changed", () => window.location.reload());
 function getPresentationJoinPayload() {
   if (!manifest || !audienceReady) return {};
