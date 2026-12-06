@@ -287,23 +287,47 @@
   const businessContract = byId("businessContract");
   const businessEvent = byId("businessEvent");
   const businessTerms = byId("businessTerms");
+  const fullDeckChoices = byId("fullDeckChoices");
+  const firstFullDeck = byId("firstFullDeck");
+  const selectedDecks = [];
   const businessPath = () => "/business/" + encodeURIComponent(businessAccount.value);
   const formatTime = (value) => new Date(value).toLocaleString("es-MX");
 
   function renderTerms({ terms, decks }) {
+    const titles = new Map(decks.map(({ id, title }) => [id, title]));
+    const titleFor = (id) => titles.get(id) || id;
+    selectedDecks.length = 0;
+    firstFullDeck.textContent = "";
     businessTerms.hidden = !terms.length;
     businessTerms.replaceChildren(...terms.map((term) => {
       const full = term.annualPlan ? term.annualPlan.name + " · " + term.annualPlan.connections + " conexiones" : "Sin evento anual incluido";
       const assignment = term.event
-        ? " · Asignado a " + term.event.deckId + " del " + formatTime(term.event.startsAt) + " al " + formatTime(term.event.endsAt)
+        ? " · Asignado del " + formatTime(term.event.startsAt) + " al " + formatTime(term.event.endsAt)
+          + " · " + (term.event.deckIds || [term.event.deckId]).map(titleFor).join(", ")
         : term.annualPlan ? " · Disponible para asignar" : "";
-      return make("li", term.startsOn + " a " + term.endsOn + " · " + term.licenseCount + " licencias · "
+      const item = make("li", term.startsOn + " a " + term.endsOn + " · " + term.licenseCount + " licencias · "
         + term.connectionsPerLicense + " conexiones por licencia" + (term.whiteLabel ? " · White Label incluido" : "")
         + " · " + full + assignment);
+      if (term.event?.links) {
+        const links = make("div", "", "role-links");
+        for (const [role, href] of Object.entries(term.event.links)) {
+          const link = make("a", roles[role]);
+          link.href = href;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          links.append(link);
+        }
+        item.append(links);
+      }
+      return item;
     }));
     const eligible = terms.filter((term) => term.annualPlan && !term.event && new Date(term.endsOn) > new Date());
     businessEvent.elements.startsOn.replaceChildren(...eligible.map((term) => option(term.startsOn, term.startsOn)));
-    businessEvent.elements.deckId.replaceChildren(...decks.map((deck) => option(deck, deck)));
+    fullDeckChoices.replaceChildren(...decks.map(({ id, title }) => checkbox(title, false, (checked) => {
+      if (checked) selectedDecks.push(id);
+      else selectedDecks.splice(selectedDecks.indexOf(id), 1);
+      firstFullDeck.textContent = selectedDecks.length ? "Deck inicial · " + titleFor(selectedDecks[0]) : "";
+    })));
     businessEvent.hidden = !(eligible.length && decks.length);
     businessContract.hidden = false;
   }
@@ -348,9 +372,9 @@
     startsOn: fields.startsOn.value, licenseCount: fields.licenseCount.valueAsNumber
   }), "Contrato registrado.");
   submitBusiness(businessEvent, "/event", (fields) => ({
-    startsOn: fields.startsOn.value, deckId: fields.deckId.value,
+    startsOn: fields.startsOn.value, deckIds: selectedDecks,
     startsAt: new Date(fields.startsAt.value).toISOString(), endsAt: new Date(fields.endsAt.value).toISOString()
-  }), "Evento anual asignado. Abre los enlaces del Deck desde el inicio del horario reservado.");
+  }), "Evento anual asignado. Usa los enlaces de esta sala a partir del horario reservado.");
 
   fetch("/api/admin/accounts", { cache: "no-store" }).then(async (response) => {
     if (!response.ok) throw new Error("No se pudieron cargar las cuentas.");

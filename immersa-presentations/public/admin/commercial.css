@@ -19,3 +19,8 @@
 .commercial-card summary { cursor: pointer; font-weight: 650; margin-bottom: 12px; }
 .commercial-card [role="status"]:empty { display: none; }
 .commercial-card [data-error="true"] { color: #a6273e; }
+.full-deck-choices { min-width: 220px; padding: 8px 12px; border: 1px solid #d9dceb; border-radius: 10px; }
+.full-deck-choices legend { font-size: 13px; font-weight: 650; }
+#fullDeckChoices { display: grid; gap: 6px; max-height: 8rem; overflow: auto; }
+.full-deck-choices p { margin: 6px 0 0; }
+#firstFullDeck:empty { display: none; }

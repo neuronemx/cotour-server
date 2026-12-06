@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Comercial · IMMERSA Beta</title>
   <link rel="stylesheet" href="/admin/accounts.css?v=3">
-  <link rel="stylesheet" href="/admin/commercial.css?v=1">
+  <link rel="stylesheet" href="/admin/commercial.css?v=2">
 </head>
 <body>
   <header class="admin-header">
@@ -39,7 +39,11 @@
       </form>
       <form id="businessEvent" class="commercial-row" hidden>
         <label>Vigencia del contrato <select name="startsOn" required></select></label>
-        <label>Deck del evento <select name="deckId" required></select></label>
+        <fieldset class="full-deck-choices">
+          <legend>Decks del evento</legend>
+          <div id="fullDeckChoices"></div>
+          <p id="firstFullDeck"></p>
+        </fieldset>
         <label>Inicio (hora local) <input name="startsAt" type="datetime-local" required></label>
         <label>Fin (hora local) <input name="endsAt" type="datetime-local" required></label>
         <button type="submit">Asignar evento anual</button>
@@ -69,6 +73,6 @@
       </details>
     </section>
   </main>
-  <script src="/admin/commercial.js?v=2"></script>
+  <script src="/admin/commercial.js?v=3"></script>
 </body>
 </html>

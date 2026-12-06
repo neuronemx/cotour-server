@@ -1,9 +1,10 @@
 const express = require("express");
 const path = require("path");
 const { availableDemos, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
+const { validRoomProof } = require("./full-room");
 
 function createCommercialRouter({ repository, businessBenefits, requireAccount, requirePage, requireAdmin, demoDeckAvailable,
-  listWorkspaceDeckIds, prepareDeck }) {
+  listWorkspaceDeckIds, prepareDeck, beforeFullSwitch, publishFullSwitch, fullRoomState, describeFullDeck }) {
   const router = express.Router();
   const run = (handler) => async (req, res) => {
     try {
@@ -54,16 +55,32 @@ function createCommercialRouter({ repository, businessBenefits, requireAccount, 
       const { workspaceId } = req.params;
       const terms = await businessBenefits.list(workspaceId);
       const decks = await listWorkspaceDeckIds(workspaceId);
-      return res.json({ terms, decks });
+      return res.json({ terms, decks: await Promise.all(decks.map(describeFullDeck)) });
     }));
     router.post(route, ...admin, run(async (req, res) => res.status(201).json(await businessBenefits.register({
       workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, licenseCount: req.body?.licenseCount,
       actor: req.accountContext.user.id
     }))));
     router.post(route + "/event", ...admin, run(async (req, res) => res.json(await businessBenefits.assign({
-      workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, deckId: req.body?.deckId,
+      workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, deckId: req.body?.deckId, deckIds: req.body?.deckIds,
       startsAt: req.body?.startsAt, endsAt: req.body?.endsAt, actor: req.accountContext.user.id, prepareDeck
     }))));
+    const roomPath = "/full/:id/:role/:proof";
+    router.get(roomPath, run(async (req, res) => {
+      const { id, role, proof } = req.params;
+      const row = await businessBenefits.fullRoom(id);
+      if (!row || !validRoomProof(row, role, proof)) return res.sendStatus(404);
+      res.set("Referrer-Policy", "no-referrer");
+      return res.sendFile(path.join(__dirname, "..", "views", "full-room.html"));
+    }));
+    router.post("/api" + roomPath + "/deck", run(async (req, res) => {
+      const { id, role, proof } = req.params;
+      const { current, previous } = await businessBenefits.switchFullDeck({
+        id, role, proof, revision: req.body?.revision, deckId: req.body?.deckId, prepareDeck, beforeSwitch: beforeFullSwitch
+      });
+      if (previous) publishFullSwitch(previous, current);
+      return res.json(await fullRoomState(current, role));
+    }));
   }
   return router;
 }

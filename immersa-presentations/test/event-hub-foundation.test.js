@@ -407,11 +407,11 @@ test("Quitar Deck desvincula sólo una actividad programada y nunca borra el Dec
 test("el acceso FREE de un ponente invitado se limita al Event Stage de su Deck asignado", async () => {
   const server = await fs.promises.readFile(path.join(__dirname, "..", "server.js"), "utf8");
   const admin = await fs.promises.readFile(path.join(__dirname, "..", "public", "admin", "event-hub.js"), "utf8");
-  assert.match(server, /async function getStageFeatureAccess\(deckId\)/);
+  assert.match(server, /async function getStageFeatureAccess\(deckId, link = null\)/);
   assert.match(server, /eventHubRepository\?\.getStageControlForDeck\(deckId\)/);
   assert.match(server, /\[CAPABILITIES\.ACCESS_BACKSTAGE\]: true/);
-  assert.match(server, /resolveDeckFeatureAccess: \(deckId, link\) => link\?\.commercialDemo\s*\? demoFeatureAccess\(link\.commercialDemo\)\s*: getStageFeatureAccess\(deckId\)/);
-  assert.match(server, /access = currentCommercialDemo \? demoFeatureAccess\(currentCommercialDemo\) : await getStageFeatureAccess\(joinedDeckId\)/);
+  assert.match(server, /resolveDeckFeatureAccess: \(deckId, link\) => link\?\.commercialDemo\s*\? demoFeatureAccess\(link\.commercialDemo\)\s*: getStageFeatureAccess\(deckId, link\)/);
+  assert.match(server, /access = currentCommercialDemo \? demoFeatureAccess\(currentCommercialDemo\) : await getStageFeatureAccess\(joinedDeckId, fullLink\)/);
   assert.match(server, /currentFeatureAccess = access/);
   assert.match(admin, /Quitar Deck/);
   assert.match(admin, /El Deck no se borrará de la cuenta del ponente/);
