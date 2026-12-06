@@ -4,13 +4,27 @@
   const host = root.document.getElementById('screen');
   if (!host) return;
   const control = root.document.getElementById('screenMediaUnlock');
-  root.document.addEventListener('click', (event) => {
-    const button = event.target.closest?.('[data-immersa-media-unlock], [data-pong-audio-unlock], [data-breakout-audio-unlock]');
-    if (!button || !control) return;
+  const roomId = root.IMMERSA_ROLE_OPEN?.commercialFull?.roomId;
+  const preference = roomId ? 'immersa:full-screen-audio:' + roomId : null;
+  function activate() {
+    if (!control) return;
     control.dataset.activated = '1';
     control.hidden = true;
     root.__immersaMediaUnlocked = true;
     root.document.dispatchEvent(new Event('immersa:media-unlocked'));
+  }
+
+  if (preference) {
+    try { if (root.sessionStorage.getItem(preference) === '1') activate(); } catch (_error) {}
+  }
+
+  root.document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-immersa-media-unlock], [data-pong-audio-unlock], [data-breakout-audio-unlock]');
+    if (!button || !control) return;
+    if (preference) {
+      try { root.sessionStorage.setItem(preference, '1'); } catch (_error) {}
+    }
+    activate();
   }, true);
   const moveUnlock = () => {
     root.document.querySelectorAll('[data-immersa-media-unlock]').forEach((button) => {
