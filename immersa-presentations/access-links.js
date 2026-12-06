@@ -4,6 +4,7 @@ const path = require('path');
 const { readDeckSlideOrder } = require('./deck-slide-order');
 const { DEMO_ACCESS_TOKEN, DEMO_PUBLIC_ID } = require('./commercial/repository');
 const { FULL_ACCESS_TOKEN, FULL_PUBLIC_ID } = require('./commercial/full-room');
+const { applyBusinessBrand } = require('./commercial/white-label');
 
 const ACCESS_TOKEN_PATTERN = /^a_[a-z0-9]{10}$/;
 const isAccessToken = (token) => ACCESS_TOKEN_PATTERN.test(token) || DEMO_ACCESS_TOKEN.test(token) || FULL_ACCESS_TOKEN.test(token);
@@ -373,7 +374,7 @@ function injectPublicAudienceContext(html, accessLink, deck, presentationSession
   return script + '\n' + html;
 }
 
-function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publicDir, startScreenExecution = null, resolveDeckFeatureAccess = null, rolePageAssets = null, privateRoleTokens = null, audienceWelcome = false, audienceRegistration = null, decorateReferralPage = null, resolveCommercialDemo = null, resolveCommercialFull = null }) {
+function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publicDir, startScreenExecution = null, resolveDeckFeatureAccess = null, rolePageAssets = null, privateRoleTokens = null, audienceWelcome = false, audienceRegistration = null, decorateReferralPage = null, resolveCommercialDemo = null, resolveCommercialFull = null, resolveBusinessBrand = null }) {
   const storePath = path.join(dataDir, 'access-links.json');
   const deckDirs = [dataDecksDir, staticDecksDir];
   const audienceIndexPath = publicDir ? path.join(publicDir, 'audience', 'index.html') : null;
@@ -624,8 +625,9 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
         res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName(requiredRole), createRoleAccessValue({ accessLink: activeAccessLink, deck, route }), req));
         const decorated = ["speaker", "audience"].includes(requiredRole) && !featureAccess.eventHubStage
           ? decorateReferralPage?.(html) || html : html;
-        const page = injectRoleContext(decorated, context);
-        if (assets) {
+        const brand = await resolveBusinessBrand?.(featureAccess);
+        const page = applyBusinessBrand(injectRoleContext(decorated, context), brand);
+        if (assets || brand) {
           res.setHeader('Cache-Control', 'no-store');
           res.setHeader('Referrer-Policy', 'no-referrer');
         }
@@ -684,9 +686,13 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
       const html = await fs.promises.readFile(audienceIndexPath, 'utf8');
       res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName('audience'), createRoleAccessValue({ accessLink: result.accessLink, deck, route: 'audience' }), req));
       res.setHeader('Cache-Control', 'no-store');
-      const featureAccess = decorateReferralPage ? await resolveDeckFeatureAccess?.(deck.deckId) : null;
+      const featureAccess = decorateReferralPage || resolveBusinessBrand
+        ? await resolveDeckFeatureAccess?.(deck.deckId, result.accessLink) : null;
       const page = !featureAccess?.eventHubStage ? decorateReferralPage?.(html) || html : html;
-      return res.type('html').send(injectPublicAudienceContext(page, result.accessLink, deck, presentationSessionId, audienceWelcome, registration));
+      const brand = await resolveBusinessBrand?.(featureAccess);
+      if (brand) res.setHeader('Referrer-Policy', 'no-referrer');
+      const contextPage = injectPublicAudienceContext(page, result.accessLink, deck, presentationSessionId, audienceWelcome, registration);
+      return res.type('html').send(applyBusinessBrand(contextPage, brand));
     } catch (error) {
       console.error('Unable to open public audience link', error);
       return res.status(500).json({ error: 'Unable to open public audience link' });

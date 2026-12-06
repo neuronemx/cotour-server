@@ -29,7 +29,7 @@
   <main id="viewer" class="audience">
     <section id="slideViewport" class="slide-viewport" aria-label="Slide actual"><img id="slide" class="slide-initial-pending" aria-busy="true" alt="Slide actual" draggable="false"><div id="slideLoading" class="slide-loading" role="status" aria-live="polite"><span class="slide-loading-spinner" aria-hidden="true"></span><span id="slideLoadingMessage">Cargando presentación…</span><button id="slideLoadingRetry" type="button" hidden>Reintentar</button></div></section>
     <div class="interaction-slide-scrim" aria-hidden="true"></div>
-    <div class="brand-lockup"><img class="brand-mark" src="/audience/immersa-mark.png" fetchpriority="high" alt="Immersa"></div>
+    <div class="brand-lockup"><img class="brand-mark" data-business-brand-mark src="/audience/immersa-mark.png" fetchpriority="high" alt="Immersa"></div>
     <div id="connectionNotice" class="disconnect hidden" role="status">Conexión pausada. Recarga la página para volver a entrar.</div>
     <div id="liveMessage" class="live-message hidden" role="status"></div>
     <div id="reactions" class="reaction-layer"></div>
@@ -175,7 +175,7 @@
   </main>
   <dialog id="audienceWelcome" class="audience-welcome" aria-labelledby="audienceWelcomeTitle" aria-describedby="audienceWelcomeInfo">
     <form id="audienceWelcomeForm">
-      <header><img src="/audience/immersa-mark.png" alt="IMMERSA"><span id="audienceWelcomeKicker">ACCESO DE PÚBLICO</span></header>
+      <header><img data-business-brand-mark src="/audience/immersa-mark.png" alt="IMMERSA"><span id="audienceWelcomeKicker">ACCESO DE PÚBLICO</span></header>
       <h1 id="audienceWelcomeTitle" tabindex="-1" autofocus>Bienvenido</h1>
       <p id="audienceWelcomeDeck" class="audience-welcome-deck"></p>
       <label for="audienceWelcomeName" id="audienceWelcomeNameLabel">¿Cómo te llamas?</label>

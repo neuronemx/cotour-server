@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Comercial · IMMERSA Beta</title>
   <link rel="stylesheet" href="/admin/accounts.css?v=3">
-  <link rel="stylesheet" href="/admin/commercial.css?v=3">
+  <link rel="stylesheet" href="/admin/commercial.css?v=4">
 </head>
 <body>
   <header class="admin-header">
@@ -62,6 +62,24 @@
         </form>
         <ul id="businessSeatList" hidden></ul>
       </div>
+      <details id="businessWhiteLabel" class="commercial-group" hidden>
+        <summary>White Label</summary>
+        <p>La marca se aplica a los Decks asignados a licencias Business con White Label vigente.</p>
+        <form id="whiteLabelForm" class="commercial-row" hidden>
+          <label>Nombre de la marca <input name="name" maxlength="100" required></label>
+          <label>Logo <input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <label>Color principal <input name="primary" type="color"></label>
+          <label>Color de acento <input name="accent" type="color"></label>
+          <img id="whiteLabelPreview" alt="Logo vigente" hidden>
+          <button type="submit" class="primary">Guardar marca</button>
+          <button id="whiteLabelDisable" type="button" hidden>Desactivar marca</button>
+        </form>
+        <form id="whiteLabelRestore" class="commercial-row" hidden>
+          <label>Historial <select name="restoreRevision" required></select></label>
+          <button type="submit">Restaurar revisión</button>
+        </form>
+        <p id="whiteLabelStatus" role="status"></p>
+      </details>
       <p id="businessStatus" role="status"></p>
     </section>
     <section class="commercial-card" aria-labelledby="catalogTitle">
@@ -86,6 +104,6 @@
       </details>
     </section>
   </main>
-  <script src="/admin/commercial.js?v=4"></script>
+  <script src="/admin/commercial.js?v=5"></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 const { randomBytes, randomUUID } = require("node:crypto");
 const { catalogError } = require("./catalog");
+const { prepareBrand, publicBrand } = require("./white-label");
 const { isSystemDemoDeckId } = require("../system-demo-deck");
 const { ROOM_ID, FULL_ACCESS_TOKEN, FULL_PUBLIC_ID, fullRoomPaths, resolveFullRole, validRoomProof } = require("./full-room");
 
@@ -162,6 +163,71 @@ class BusinessBenefits {
     });
   }
 
+  async canConfigureWhiteLabel(workspaceId, executor = this.pool) {
+    const [terms] = await executor.execute(
+      `SELECT 1 FROM commercial_business_terms WHERE workspace_id = ? AND ends_at > UTC_TIMESTAMP(3)
+       AND JSON_UNQUOTE(JSON_EXTRACT(contract_snapshot, '$.whiteLabel')) = 'true' LIMIT 1`, [workspaceId]
+    );
+    return terms.length > 0;
+  }
+
+  async whiteLabelRow(workspaceId, revision, executor = this.pool) {
+    const [rows] = await executor.execute(
+      `SELECT * FROM commercial_white_label_revisions WHERE workspace_id = ?
+       ${revision === undefined ? "ORDER BY revision DESC LIMIT 1" : "AND revision = ?"}`,
+      revision === undefined ? [workspaceId] : [workspaceId, revision]
+    );
+    return rows[0];
+  }
+
+  async whiteLabelConfig(workspaceId) {
+    if (!await this.canConfigureWhiteLabel(workspaceId)) throw catalogError("El contrato no incluye White Label.", 403);
+    const [revisions] = await this.pool.execute(
+      `SELECT revision, brand_name AS name, created_at AS createdAt FROM commercial_white_label_revisions
+       WHERE workspace_id = ? ORDER BY revision DESC`, [workspaceId]
+    );
+    const revision = revisions[0]?.revision || 0;
+    const brand = revision ? publicBrand(await this.whiteLabelRow(workspaceId, revision)) : null;
+    return { revision, brand, revisions };
+  }
+
+  async whiteLabelForDeckAccess(workspaceId) {
+    return workspaceId ? publicBrand(await this.whiteLabelRow(workspaceId)) : null;
+  }
+
+  async saveWhiteLabel({ workspaceId, revision, mode, input, file, restoreRevision, actor }) {
+    if (!Number.isSafeInteger(revision) || revision < 0 || !["save", "disable", "restore"].includes(mode)) {
+      throw catalogError("La configuración de White Label no es válida.");
+    }
+    if (!await this.canConfigureWhiteLabel(workspaceId)) throw catalogError("El contrato no incluye White Label.", 403);
+    const prepared = mode === "save" ? await prepareBrand(input, file) : null;
+    return this.workspaceTransaction(workspaceId, async (connection) => {
+      if (!await this.canConfigureWhiteLabel(workspaceId, connection)) throw catalogError("El contrato no incluye White Label.", 403);
+      const current = await this.whiteLabelRow(workspaceId, undefined, connection);
+      if (revision !== (current?.revision || 0)) throw catalogError("La marca cambió. Recarga la configuración y vuelve a intentar.", 409);
+      let brand = null;
+      if (prepared) {
+        brand = { ...prepared, logo: prepared.logo || current?.logo };
+        if (!brand.logo) throw catalogError("Selecciona el archivo del logo.");
+      } else if (mode === "restore") {
+        if (!Number.isSafeInteger(restoreRevision) || restoreRevision < 1) throw catalogError("Selecciona una revisión válida.");
+        const previous = await this.whiteLabelRow(workspaceId, restoreRevision, connection);
+        if (!previous) throw catalogError("La revisión no existe.", 404);
+        brand = previous.brand_name ? {
+          name: previous.brand_name, primary: previous.primary_color, accent: previous.accent_color, logo: previous.logo
+        } : null;
+      }
+      if ((!brand && !current?.brand_name) || (brand && current?.brand_name === brand.name
+        && current.primary_color === brand.primary && current.accent_color === brand.accent && brand.logo.equals(current.logo))) return;
+      await connection.execute(
+        `INSERT INTO commercial_white_label_revisions
+           (workspace_id, revision, brand_name, primary_color, accent_color, logo, created_by_user_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [workspaceId, revision + 1, brand?.name ?? null, brand?.primary ?? null, brand?.accent ?? null, brand?.logo ?? null, actor]
+      );
+    });
+  }
+
   async assignSeat({ workspaceId, startsOn, assigneeWorkspaceId, deckIds, actor }) {
     const { starts } = annualPeriod(startsOn);
     if (typeof assigneeWorkspaceId !== "string" || !WORKSPACE_ID.test(assigneeWorkspaceId)) {
@@ -241,7 +307,7 @@ class BusinessBenefits {
   async activeSeat(deckId) {
     if (!deckId || isSystemDemoDeckId(deckId)) return null;
     const [rows] = await this.pool.execute(
-      `SELECT s.id AS seat_id, b.contract_snapshot, b.ends_at
+      `SELECT s.id AS seat_id, b.workspace_id, b.contract_snapshot, b.ends_at
        FROM decks d
        JOIN commercial_business_seats s ON s.assignee_workspace_id = d.workspace_id
        JOIN commercial_business_terms b ON b.workspace_id = s.contract_workspace_id AND b.starts_at = s.contract_starts_at
@@ -255,7 +321,11 @@ class BusinessBenefits {
     );
     const row = rows[0];
     if (!row) return null;
-    return { ...fromJson(row.contract_snapshot).business, seatId: row.seat_id, endsAt: row.ends_at.getTime() };
+    const snapshot = fromJson(row.contract_snapshot);
+    return {
+      ...snapshot.business, seatId: row.seat_id, endsAt: row.ends_at.getTime(),
+      whiteLabelWorkspaceId: snapshot.whiteLabel === true ? row.workspace_id : null
+    };
   }
 
   async assign({ workspaceId, startsOn, deckId, deckIds, startsAt, endsAt, actor, prepareDeck }) {

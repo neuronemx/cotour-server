@@ -26,3 +26,12 @@
 #firstFullDeck:empty { display: none; }
 #businessSeatList li + li { margin-top: 10px; }
 #businessSeatList button { margin-left: 8px; }
+
+#whiteLabelPreview {
+  max-width: 110px;
+  height: 42px;
+  object-fit: contain;
+  background: #161526;
+  padding: 4px 8px;
+  border-radius: 8px;
+}

@@ -14,7 +14,9 @@
 
   async function request(path = "", method = "GET", body) {
     const options = { method, cache: "no-store" };
-    if (body !== undefined) {
+    if (body instanceof FormData) {
+      options.body = body;
+    } else if (body !== undefined) {
       options.headers = { "Content-Type": "application/json" };
       options.body = JSON.stringify(body);
     }
@@ -295,6 +297,13 @@
   const seatDeckChoices = byId("businessSeatDecks");
   const seatList = byId("businessSeatList");
   const selectedSeatDecks = new Set();
+  const whiteLabelPanel = byId("businessWhiteLabel");
+  const whiteLabelForm = byId("whiteLabelForm");
+  const whiteLabelRestore = byId("whiteLabelRestore");
+  const whiteLabelDisable = byId("whiteLabelDisable");
+  let whiteLabelRevision = 0;
+  let whiteLabelLoadedFor = "";
+  let whiteLabelRequest = 0;
   let businessAccounts = [];
   let seatAssignments = [];
   let seatDeckRequest = 0;
@@ -380,6 +389,78 @@
     void refreshSeatDecks();
   }
 
+  function renderWhiteLabel({ revision, brand, revisions }) {
+    whiteLabelRevision = revision;
+    whiteLabelForm.reset();
+    const { name, logo, primary, accent } = whiteLabelForm.elements;
+    name.value = brand?.name || "";
+    primary.value = brand?.primary || "#6636dd";
+    accent.value = brand?.accent || "#64e6da";
+    logo.required = !brand;
+    const preview = byId("whiteLabelPreview");
+    if (brand) preview.src = brand.logoSrc;
+    else preview.removeAttribute("src");
+    preview.hidden = !brand;
+    whiteLabelDisable.hidden = !brand;
+    whiteLabelForm.hidden = false;
+    const history = revisions.filter((entry) => entry.revision !== revision);
+    whiteLabelRestore.hidden = !history.length;
+    whiteLabelRestore.elements.restoreRevision.replaceChildren(...history.map((entry) =>
+      option(entry.revision, (entry.name || "Marca desactivada") + " · " + formatTime(entry.createdAt))));
+  }
+
+  async function loadWhiteLabel() {
+    const path = businessPath() + "/white-label";
+    if (whiteLabelPanel.hidden || !whiteLabelPanel.open || whiteLabelLoadedFor === path) return;
+    const requestId = ++whiteLabelRequest;
+    status("whiteLabelStatus", "Cargando marca…");
+    try {
+      const result = await request(path);
+      if (requestId !== whiteLabelRequest) return;
+      whiteLabelLoadedFor = path;
+      renderWhiteLabel(result);
+      status("whiteLabelStatus", "");
+    } catch (error) {
+      if (requestId === whiteLabelRequest) status("whiteLabelStatus", error.message, true);
+    }
+  }
+
+  async function updateWhiteLabel(body, message) {
+    const path = businessPath() + "/white-label";
+    if (path !== whiteLabelLoadedFor || whiteLabelForm.querySelector("button").disabled) return;
+    const controls = [whiteLabelForm.querySelector("button"), whiteLabelDisable, whiteLabelRestore.querySelector("button")];
+    controls.forEach((element) => { element.disabled = true; });
+    const requestId = whiteLabelRequest;
+    try {
+      const result = await request(path, "PUT", body);
+      if (requestId !== whiteLabelRequest) return;
+      renderWhiteLabel(result);
+      status("whiteLabelStatus", message);
+    } catch (error) {
+      if (requestId === whiteLabelRequest) status("whiteLabelStatus", error.message, true);
+    } finally {
+      controls.forEach((element) => { element.disabled = false; });
+    }
+  }
+
+  whiteLabelPanel.addEventListener("toggle", loadWhiteLabel);
+  whiteLabelForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const body = new FormData(whiteLabelForm);
+    body.set("mode", "save");
+    body.set("revision", String(whiteLabelRevision));
+    if (!whiteLabelForm.elements.logo.files.length) body.delete("logo");
+    void updateWhiteLabel(body, "Marca guardada. Se mostrará al abrir o recargar los enlaces de los Decks autorizados.");
+  });
+  whiteLabelDisable.addEventListener("click", () => {
+    void updateWhiteLabel({ mode: "disable", revision: whiteLabelRevision }, "Marca desactivada.");
+  });
+  whiteLabelRestore.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void updateWhiteLabel({ mode: "restore", revision: whiteLabelRevision,
+      restoreRevision: Number(whiteLabelRestore.elements.restoreRevision.value) }, "Revisión restaurada.");
+  });
+
   function renderTerms({ terms, decks, seats }) {
     const titles = new Map(decks.map(({ id, title }) => [id, title]));
     const titleFor = (id) => titles.get(id) || id;
@@ -418,6 +499,8 @@
     businessEvent.hidden = !(eligible.length && decks.length);
     businessContract.hidden = false;
     renderSeats(terms, seats);
+    whiteLabelPanel.hidden = !terms.some((term) => term.whiteLabel && new Date(term.endsOn) > new Date());
+    void loadWhiteLabel();
   }
 
   businessAccount.addEventListener("change", async () => {
@@ -425,6 +508,12 @@
     businessEvent.hidden = true;
     businessTerms.hidden = true;
     seatPanel.hidden = true;
+    whiteLabelPanel.hidden = true;
+    whiteLabelPanel.open = false;
+    whiteLabelForm.hidden = true;
+    whiteLabelRestore.hidden = true;
+    whiteLabelLoadedFor = "";
+    whiteLabelRequest += 1;
     seatDeckRequest += 1;
     status("businessStatus", "");
     if (!businessAccount.value) return;
