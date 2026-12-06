@@ -71,7 +71,7 @@ function brand(id, order, active = true) {
   };
 }
 
-function fixture(brands = [brand("a", 1), brand("b", 2)]) {
+function fixture(brands = [brand("a", 1), brand("b", 2)], options = {}) {
   const clock = new FakeClock();
   const coordinator = new FakeCoordinator();
   const events = [];
@@ -86,7 +86,8 @@ function fixture(brands = [brand("a", 1), brand("b", 2)]) {
     setTimeoutFn: (fn, delay) => clock.setTimeout(fn, delay),
     clearTimeoutFn: (id) => clock.clearTimeout(id),
     intervalMs: 120000,
-    displayMs: 8000
+    displayMs: 8000,
+    ...options
   });
   const context = { roomKey: "session-a::deck-a", sessionId: "session-a", deckId: "deck-a", role: "audience" };
   return { clock, coordinator, events, runtime, context };
@@ -181,6 +182,34 @@ test("ActiveInteractionCoordinator publishes activity boundary changes", async (
   ]);
 });
 
+test("sponsor access is checked on rotation, reconnect and audience engagement", async () => {
+  const { randomUUID } = require("node:crypto");
+  const recorded = [];
+  const { clock, events, runtime, context } = fixture(undefined, {
+    sponsorsAvailable: (source) => source !== "event:business",
+    recordEvent: (...args) => recorded.push(args) > 0
+  });
+  const deniedContext = { ...context, brandSourceId: "event:business" };
+  assert.equal(await runtime.start(deniedContext), false);
+  await clock.advance(120000);
+  assert.equal(events.length, 0);
+
+  assert.equal(await runtime.start(context), true);
+  await clock.advance(120000);
+  const show = events.at(-1);
+  assert.equal(show.event, "brand_mention:show");
+  const engagement = { kind: "view", eventId: randomUUID(), displayId: show.payload.display_id };
+  assert.equal(await runtime.recordAudienceEvent({ ...context, audienceId: "person" }, engagement), true);
+
+  assert.equal(await runtime.start(deniedContext), false);
+  assert.equal(events.at(-1).event, "brand_mention:hide");
+  assert.equal(runtime.sendCurrentState({ emit: () => assert.fail("Denied sponsor leaked") }, deniedContext), false);
+  assert.equal(await runtime.recordAudienceEvent({ ...deniedContext, audienceId: "person" }, engagement), false);
+  await clock.advance(120000);
+  assert.equal(events.filter((event) => event.event === "brand_mention:show").length, 1);
+  assert.equal(recorded.length, 1);
+});
+
 test("Público loads a clickable reduced-motion card and Screen stays untouched", () => {
   const audienceHtml = fs.readFileSync(path.join(__dirname, "..", "public/audience/index.html"), "utf8");
   const screenHtml = fs.readFileSync(path.join(__dirname, "..", "public/screen/index.html"), "utf8");
@@ -219,7 +248,7 @@ test("Público loads a clickable reduced-motion card and Screen stays untouched"
   assert.match(css, /justify-self: center/);
   assert.match(css, /color: #19b9f2/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
-  assert.match(server, /if \(role === "audience"\) \{[\s\S]*brandMentionRuntime\.start\(joinedContext\)/);
+  assert.match(server, /if \(role === "audience" && brandSourceResolved\) \{\s*void Promise\.resolve\(brandMentionRuntime\.start\(joinedContext\)\)/);
   assert.match(server, /then\(\(\) => brandMentionRuntime\.sendCurrentState\(socket, joinedContext\)\)/);
   assert.doesNotMatch(server, /if \(role === "presenter"\) \{[\s\S]{0,180}brandMentionRuntime\.start/);
   assert.match(server, /if \(session\.audience\.size === 0\) brandMentionRuntime\.stop\(currentRoomKey\)/);

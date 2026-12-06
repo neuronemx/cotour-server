@@ -515,6 +515,7 @@ async function loadExistingHubs() {
 
 function renderHub(hub) {
   currentHub = hub;
+  if (eventBrands) eventBrands.hidden = hub.sponsorsAvailable === false;
   localStorage.setItem(savedHubKey, hub.workspace_id);
   hubSection.hidden = false;
   hubTitle.textContent = hub.title;
@@ -548,7 +549,7 @@ function renderHub(hub) {
   }
 }
 eventBrands?.addEventListener("click", () => {
-  if (!currentHub) return;
+  if (!currentHub || currentHub.sponsorsAvailable === false) return;
   window.ImmersaBrandMentionEditor?.open({
     deckId: currentHub.workspace_id,
     title: currentHub.title,

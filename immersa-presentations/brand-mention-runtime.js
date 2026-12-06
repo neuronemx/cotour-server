@@ -11,6 +11,7 @@ class BrandMentionRuntime {
     clearTimeoutFn = clearTimeout,
     intervalMs = constants.BRAND_MENTION_INTERVAL_SECONDS * 1000,
     recordEvent = null,
+    sponsorsAvailable = () => true,
     displayMs = constants.BRAND_MENTION_DISPLAY_SECONDS * 1000
   }) {
     this.io = io;
@@ -22,6 +23,7 @@ class BrandMentionRuntime {
     this.intervalMs = intervalMs;
     this.displayMs = displayMs;
     this.recordEvent = recordEvent;
+    this.sponsorsAvailable = sponsorsAvailable;
     this.sessions = new Map();
   }
 
@@ -102,6 +104,13 @@ class BrandMentionRuntime {
   }
 
   async start(context) {
+    const source = String(context?.brandSourceId || context?.deckId || "");
+    const existing = this.sessions.get(String(context?.roomKey || ""));
+    if (existing && existing.brandSourceId !== source) this.stop(context.roomKey);
+    if (!this.sponsorsAvailable(source)) {
+      this.stop(context?.roomKey);
+      return false;
+    }
     const state = this.stateFor(context);
     if (!state) return false;
     state.sessionId = String(context.sessionId || state.sessionId);
@@ -139,6 +148,10 @@ class BrandMentionRuntime {
   async showNext(state) {
     this.clearTimer(state, "nextTimer");
     if (!state.running) return false;
+    if (!this.sponsorsAvailable(state.brandSourceId)) {
+      this.stop(state.roomKey);
+      return false;
+    }
     let brands;
     try {
       brands = this.activeBrands(await this.store.read(state.brandSourceId));
@@ -147,7 +160,7 @@ class BrandMentionRuntime {
       this.schedule(state);
       return false;
     }
-    if (!state.running) return false;
+    if (!state.running || !this.sponsorsAvailable(state.brandSourceId)) return false;
     if (!brands.length) {
       this.schedule(state);
       return false;
@@ -170,7 +183,7 @@ class BrandMentionRuntime {
   sendCurrentState(socket, context) {
     if (context?.role !== "audience") return false;
     const state = this.sessions.get(String(context.roomKey || ""));
-    if (!state?.mention || state.mention.visible_until <= this.now()) return false;
+    if (!state?.mention || !this.sponsorsAvailable(state.brandSourceId) || state.mention.visible_until <= this.now()) return false;
     socket.emit("brand_mention:show", state.mention);
     return true;
   }
@@ -180,7 +193,7 @@ class BrandMentionRuntime {
     if (!["view", "click"].includes(payload?.kind) || !/^[a-f0-9-]{36}$/i.test(String(payload?.eventId || ""))) return false;
     const state = this.sessions.get(context.roomKey);
     const mention = state?.recent.get(payload.displayId);
-    if (!mention || this.now() > mention.visible_until + 120000) return false;
+    if (!mention || !this.sponsorsAvailable(state.brandSourceId) || this.now() > mention.visible_until + 120000) return false;
     return this.recordEvent(context, mention, payload.kind, payload.eventId);
   }
 

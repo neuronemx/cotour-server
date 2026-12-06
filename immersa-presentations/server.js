@@ -63,6 +63,7 @@ const { createNonRecordingLifecycle } = require("./non-recording-lifecycle");
 const { ReactionRuntime } = require("./reaction-runtime");
 const { createBrandMentionHandlers } = require("./brand-mentions-api");
 const { BrandMentionRuntime } = require("./brand-mention-runtime");
+const { SPONSORS, createCommercialCapabilityResolver } = require("./auth/commercial-capabilities");
 const { createBetterAuthCompatibilityBridge } = require("./auth/better-auth-bridge");
 const { createProfileHandlers } = require("./profile-api");
 const { createResendEmailSender } = require("./auth/resend-email");
@@ -529,8 +530,25 @@ const eventBrandMentionHandlers = createBrandMentionHandlers({
   staticDecksDir: DATA_EVENT_HUBS_DIR,
   store: eventBrandMentionStore
 });
+const commercialCapabilities = createCommercialCapabilityResolver();
+function sponsorsAvailable(sourceId) {
+  const context = sourceId.startsWith("event:")
+    ? { eventWorkspaceId: sourceId.slice("event:".length) }
+    : { deckId: sourceId };
+  return commercialCapabilities.allows(SPONSORS, context, true);
+}
+function sponsorAccessDenied(res) {
+  return res.status(403).json({
+    error: "Los patrocinadores no están disponibles para esta presentación o evento.",
+    code: "SPONSORS_NOT_AVAILABLE"
+  });
+}
+function requireDeckSponsors(req, res, next) {
+  return sponsorsAvailable(req.params.deckId) ? next() : sponsorAccessDenied(res);
+}
 const brandMentionRuntime = new BrandMentionRuntime({
   recordEvent: (...args) => presentationMetricsRepository?.recordBannerEvent(...args),
+  sponsorsAvailable,
   io,
   store: {
     read: (sourceId) => {
@@ -1428,6 +1446,17 @@ app.get("/decks/:deckId/interactions.json", async (req, res, next) => {
     return next(error);
   }
 });
+app.use((req, res, next) => {
+  if (!commercialCapabilities.enforcing) return next();
+  let pathname;
+  try { pathname = path.posix.normalize(decodeURIComponent(req.path)); }
+  catch { return next(); }
+  const [, collection, deckId, resource] = pathname.split("/");
+  if (collection === "decks" && deckId && ["brand-mentions.json", "brand-assets"].includes(resource) && !sponsorsAvailable(deckId)) {
+    return res.sendStatus(404);
+  }
+  return next();
+});
 app.use("/decks", express.static(DATA_DECKS_DIR));
 app.use("/profile-images", express.static(DATA_PROFILES_DIR, { immutable: true, maxAge: "1y" }));
 app.get("/auth", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "auth", "index.html")));
@@ -1558,6 +1587,7 @@ app.get("/api/admin/event-hubs/:workspaceId", requireAccount, requireImmersaAdmi
   if (!eventHubRepository) return eventHubUnavailable(res);
   try {
     const hub = await eventHubRepository.getHub(req.params.workspaceId);
+    if (!sponsorsAvailable(`event:${req.params.workspaceId}`)) hub.sponsorsAvailable = false;
     return res.json(liveCameraEnabled && liveCameraSetup?.available(hub) ? { ...hub, liveCameraPilotAvailable: true } : hub);
   } catch (error) {
     return sendEventHubError(res, error);
@@ -1578,6 +1608,7 @@ function eventBrandRequest(handler) {
     try {
       if (!eventHubRepository) return eventHubUnavailable(res);
       await eventHubRepository.getHub(req.params.workspaceId);
+      if (!sponsorsAvailable(`event:${req.params.workspaceId}`)) return sponsorAccessDenied(res);
       req.params.deckId = req.params.workspaceId;
       return handler(req, res, next);
     } catch (error) { return sendEventHubError(res, error); }
@@ -1935,6 +1966,7 @@ app.get("/api/event/public/:publicId/brand-mentions", async (req, res) => {
   try {
     const qr = await eventHubRepository.getPublicQr(req.params.publicId);
     res.setHeader("Cache-Control", "no-store");
+    if (!sponsorsAvailable(`event:${qr.eventWorkspaceId}`)) return res.json({ brands: [] });
     return res.json(await eventBrandMentionStore.read(qr.eventWorkspaceId));
   } catch (error) { return sendEventHubError(res, error); }
 });
@@ -2136,6 +2168,9 @@ app.get("/api/decks", requireAccount, async (req, res) => {
     if (published) visibleDeckIds.push(DEMO_PUBLISHED_DECK_ID);
     if (isImmersaAdmin(req.accountContext)) visibleDeckIds.push(DEMO_MASTER_DECK_ID);
     const visibleDecks = await listDecks(visibleDeckIds);
+    for (const deck of visibleDecks) {
+      if (!sponsorsAvailable(deck.deckId)) deck.sponsorsAvailable = false;
+    }
     const publishedDeck = visibleDecks.find((deck) => deck.deckId === DEMO_PUBLISHED_DECK_ID);
     if (publishedDeck) publishedDeck.session_id = demoSessionIdForAccount(req.accountContext);
     if (isImmersaAdmin(req.accountContext) && !visibleDecks.some((deck) => deck.deckId === DEMO_MASTER_DECK_ID)) {
@@ -2245,11 +2280,11 @@ if (audienceRegistrationHandlers) {
   app.put("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireAccountAdjustmentCleared, audienceRegistrationHandlers.save);
 }
 app.post("/api/audience/:public_id/registration", accessLinkHandlers.registerPublicAudience);
-app.get("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, brandMentionHandlers.getConfig);
-app.post("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, requireAccountAdjustmentCleared, brandMentionHandlers.createBrand);
-app.put("/api/decks/:deckId/brand-mentions/order", ...requireDeckAccount, requireAccountAdjustmentCleared, brandMentionHandlers.reorderBrands);
-app.put("/api/decks/:deckId/brand-mentions/:brandId", ...requireDeckAccount, requireAccountAdjustmentCleared, brandMentionHandlers.updateBrand);
-app.delete("/api/decks/:deckId/brand-mentions/:brandId", ...requireDeckAccount, requireAccountAdjustmentCleared, brandMentionHandlers.deleteBrand);
+app.get("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, requireDeckSponsors, brandMentionHandlers.getConfig);
+app.post("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers.createBrand);
+app.put("/api/decks/:deckId/brand-mentions/order", ...requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers.reorderBrands);
+app.put("/api/decks/:deckId/brand-mentions/:brandId", ...requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers.updateBrand);
+app.delete("/api/decks/:deckId/brand-mentions/:brandId", ...requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers.deleteBrand);
 app.get("/api/decks/:deckId/qna/history", ...requireDeckAccount, requireDeckFeature(CAPABILITIES.METRICS_BASIC), qnaHistoryHandlers.listHistory);
 app.get("/api/decks/:deckId/knowledge-activities/history", ...requireDeckAccount, requireDeckFeature(CAPABILITIES.METRICS_EXPORT), knowledgeActivityHistoryHandlers.listHistory);
 if (sessionDataHandlers) {
@@ -2540,6 +2575,7 @@ app.get("/p_evt_:eventPublicId", async (req, res, next) => {
 });
 app.get("/event-hubs/:workspaceId/brand-assets/:fileName", async (req, res) => {
   if (!eventHubRepository) return res.sendStatus(404);
+  if (!sponsorsAvailable(`event:${req.params.workspaceId}`)) return res.sendStatus(404);
   try {
     await eventHubRepository.getHub(req.params.workspaceId);
     const asset = eventBrandMentionStore.assetPath(req.params.workspaceId, req.params.fileName);
@@ -2704,6 +2740,25 @@ io.on("connection", (socket) => {
         session.operationalLocale = resolveOperationalLocale(session.operationalLocale, currentFeatureAccess, manifest);
       } catch (_error) { session.operationalLocale = "es"; }
     }
+    let brandSourceId = joinedDeckId;
+    let brandSourceResolved = true;
+    if (role === "audience" || commercialCapabilities.active) {
+      try {
+        const liveEvent = await eventHubRepository?.getLiveEventForDeck(joinedDeckId);
+        if (liveEvent?.event_workspace_id) brandSourceId = `event:${liveEvent.event_workspace_id}`;
+      } catch (error) {
+        brandSourceResolved = !commercialCapabilities.enforcing;
+        console.error("Unable to resolve Event Hub brands", error);
+      }
+    }
+    if (commercialCapabilities.active) {
+      const allowed = brandSourceResolved && sponsorsAvailable(brandSourceId);
+      currentFeatureAccess = {
+        ...currentFeatureAccess,
+        capabilities: { ...currentFeatureAccess.capabilities, [SPONSORS]: allowed }
+      };
+      if (!allowed) brandMentionRuntime.stop(currentRoomKey);
+    }
     socket.emit("plan:features", currentFeatureAccess);
     if (currentFeatureAccess.adjustmentRequired) {
       socket.emit("plan:adjustment_required", {
@@ -2782,14 +2837,9 @@ io.on("connection", (socket) => {
       role: currentRole,
       sessionId: currentSessionId,
       deckId: currentDeckId,
-      audienceId: currentAudienceId
+      audienceId: currentAudienceId,
+      brandSourceId
     };
-    if (role === "audience") {
-      try {
-        const liveEvent = await eventHubRepository?.getLiveEventForDeck(currentDeckId);
-        if (liveEvent?.event_workspace_id) joinedContext.brandSourceId = `event:${liveEvent.event_workspace_id}`;
-      } catch (error) { console.error("Unable to resolve Event Hub brands", error); }
-    }
     if(role==="audience"&&deckSpeakersEnabled())socket.emit("speaker-profiles:changed",{deckId:joinedDeckId});
     emitState(currentRoomKey, session);
     socket.emit("audiovisual:state", session.audiovisual);
@@ -2844,7 +2894,7 @@ io.on("connection", (socket) => {
         });
       });
 
-    if (role === "audience") {
+    if (role === "audience" && brandSourceResolved) {
       void Promise.resolve(brandMentionRuntime.start(joinedContext))
         .then(() => brandMentionRuntime.sendCurrentState(socket, joinedContext))
         .catch((error) => console.error("[join] Unable to start brand mentions", error));
@@ -3123,7 +3173,9 @@ io.on("connection", (socket) => {
 
   socket.on("brand_mention:engagement", async (payload, acknowledge) => {
     const respond = typeof acknowledge === "function" ? acknowledge : () => {};
-    if (currentRole !== "audience" || !currentAudienceId) return respond({ ok: false });
+    if (currentRole !== "audience" || !currentAudienceId || currentFeatureAccess.capabilities?.[SPONSORS] === false) {
+      return respond({ ok: false });
+    }
     const session = getSessionByRoomKey(currentRoomKey);
     if (session?.audience.get(currentAudienceId)?.socketId !== socket.id) return respond({ ok: false });
     try {
