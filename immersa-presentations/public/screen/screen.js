@@ -779,6 +779,7 @@ socket.on("interaction:hide_results", hideInteractionResults);
 socket.on("interaction:closed", hideInteractionResults);
 socket.on("qna:screen", renderQnaScreen);
 makeQrPattern(activeAudienceUrl);
+socket.on("deck:commercial_access_changed", () => window.location.reload());
 socket.on("deck:slide_order_changed", ({ slideRevision } = {}) => {
   if (baseManifest && baseManifest.slideRevision !== slideRevision) window.location.reload();
 });

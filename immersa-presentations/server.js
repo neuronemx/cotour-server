@@ -30,7 +30,7 @@ const { RaffleStore, createRaffleSocketHandlers } = require("./raffle-store");
 const { ActiveInteractionCoordinator } = require("./active-interaction-coordinator");
 const { GameQueueStore } = require("./game-queue-store");
 const { createGameQueueSocketHandlers } = require("./game-queue-sockets");
-const { canRegisterAudience, registerAudience, unregisterAudience } = require("./audience-registry");
+const { businessAudienceInOtherRooms, canRegisterAudience, registerAudience, unregisterAudience } = require("./audience-registry");
 const { getPlanLimits } = require("./auth/plan-limits");
 const {
   resolveSessionInactivityMs,
@@ -390,10 +390,15 @@ async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) 
   const access = await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
   if (!businessBenefits || !deckId || access.adjustmentRequired) return access;
   const event = link?.commercialFull || await businessBenefits.activeEvent(deckId, { legacyOnly: live });
-  if (!event) return access;
-  return {
+  if (event) return {
     ...productFeatureAccess(event),
     commercialEvent: { plan: event.name, connections: event.conditions.connections, endsAt: event.endsAt }
+  };
+  const seat = await businessBenefits.activeSeat(deckId);
+  if (!seat) return access;
+  return {
+    ...productFeatureAccess(seat),
+    commercialBusiness: { plan: seat.name, connections: seat.conditions.connections, endsAt: seat.endsAt, licenseId: seat.seatId }
   };
 }
 
@@ -439,7 +444,7 @@ const accessLinkHandlers = createAccessLinkHandlers({
     : getStageFeatureAccess(deckId, link),
   resolveCommercialDemo: commercialRepository && ((token) => commercialRepository.resolveDemo(token)),
   resolveCommercialFull: businessBenefits && ((token) => businessBenefits.resolveFull(token)),
-  rolePageAssets: context => [
+  rolePageAssets: context => context.featureAccess?.commercialBusiness ? "" : [
     liveCameraPageAssets(liveCameraPilot, context) || liveCameraPageAssets(liveCameraDemo, context, isEventLiveCameraLink),
     liveGuests?.pageAssets(context)
   ].filter(Boolean).join(""),
@@ -460,7 +465,13 @@ function attachDeckLiveCamera(pilot) {
   if (!pilot) return;
   attachLiveCamera(io, {
     pilot,
-    accessLinks: accessLinkHandlers,
+    accessLinks: {
+      async resolveRoleLink(token, role) {
+        const result = await accessLinkHandlers.resolveRoleLink(token, role);
+        if (result && (await getStageFeatureAccess(result.deck.deckId, result.accessLink)).commercialBusiness) return null;
+        return result;
+      }
+    },
     getRtcConfiguration: cloudflareTurn || undefined,
     projection: liveProjection,
     eventHub: eventHubRepository,
@@ -527,10 +538,8 @@ liveGuests = createLiveGuests({
   authorizeRole: async (role, token) => {
     const resolved = await accessLinkHandlers.resolveRoleLink(token, role);
     if (!resolved || isSystemDemoDeckId(resolved.deck.deckId)) return null;
-    if (role === "stage") {
-      const access = await getStageFeatureAccess(resolved.deck.deckId);
-      if (access.capabilities?.[CAPABILITIES.ACCESS_BACKSTAGE] !== true) return null;
-    }
+    const access = await getStageFeatureAccess(resolved.deck.deckId, resolved.accessLink);
+    if (access.commercialBusiness || (role === "stage" && !canUseFeature(access, CAPABILITIES.ACCESS_BACKSTAGE))) return null;
     return resolved;
   },
   canProject: (sessionId, deckId) => {
@@ -567,7 +576,8 @@ function sponsorAccessDenied(res) {
 }
 async function deckSponsorsAvailable(deckId) {
   const event = await businessBenefits?.activeEvent(deckId);
-  return event ? event.capabilities[SPONSORS] === true : sponsorsAvailable(deckId);
+  const product = event || await businessBenefits?.activeSeat(deckId);
+  return product ? product.capabilities[SPONSORS] === true : sponsorsAvailable(deckId);
 }
 async function requireDeckSponsors(req, res, next) {
   try {
@@ -581,8 +591,12 @@ const brandMentionRuntime = new BrandMentionRuntime({
   sponsorsAvailable: (sourceId, context) => {
     const session = sessions.get(context?.roomKey);
     const event = session?.commercialEventAccess;
+    const business = session?.commercialBusinessAccess;
     if (event && event.commercialEvent.endsAt > Date.now() && sourceId === session.deckId) {
       return event.capabilities[SPONSORS] === true;
+    }
+    if (business && business.commercialBusiness.endsAt > Date.now() && sourceId === session.deckId) {
+      return business.capabilities[SPONSORS] === true;
     }
     return sponsorsAvailable(sourceId, session?.commercialDemo);
   },
@@ -1292,7 +1306,7 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
     await liveGuests?.endSession(context);
     context.finishReason = "INACTIVITY";
     const access = session.commercialDemo ? demoFeatureAccess(session.commercialDemo)
-      : session.commercialEventAccess || await getStageFeatureAccess(context.deckId);
+      : session.commercialEventAccess || session.commercialBusinessAccess || await getStageFeatureAccess(context.deckId);
     if (!canUseFeature(access, CAPABILITIES.METRICS_BASIC)) {
       const closed = await nonRecordingLifecycleRuntime.finishInactive(context);
       if (!closed) {
@@ -1570,6 +1584,21 @@ function publishFullSwitch(previous, current) {
   }
 }
 
+function invalidateBusinessDecks(ids) {
+  if (!ids.length) return;
+  const deckIds = new Set(ids);
+  for (const [roomKey, session] of sessions) {
+    if (!deckIds.has(session.deckId) || FULL_SESSION_ID.test(session.sessionId)
+      || session.commercialEventAccess?.commercialEvent.endsAt > Date.now()) continue;
+    session.businessAccessChanged = Symbol();
+    io.to(roomKey).emit("deck:commercial_access_changed");
+    io.in(roomKey).disconnectSockets();
+    brandMentionRuntime.stop(roomKey);
+    void liveGuests?.endSession({ roomKey, sessionId: session.sessionId, deckId: session.deckId })
+      .catch((error) => console.error("[business] Unable to close guest session", error));
+  }
+}
+
 if (commercialRepository) {
   app.use(createCommercialRouter({
     repository: commercialRepository,
@@ -1583,6 +1612,7 @@ if (commercialRepository) {
     fullRoomState,
     beforeFullSwitch,
     publishFullSwitch,
+    onBusinessSeatChange: invalidateBusinessDecks,
     prepareDeck: async (deckId) => {
       try {
         const manifest = await readManifest(deckId);
@@ -2386,10 +2416,13 @@ app.get("/api/decks/:deckId/participation-access", ...requireDeckAccount, async 
     const access = await getDeckFeatureAccess(req.params.deckId);
     const capabilities = [
       CAPABILITIES.POLLS_CONFIGURE, CAPABILITIES.TRIVIA_RUN,
-      CAPABILITIES.ASSESSMENTS_RUN, CAPABILITIES.MULTILANGUAGE_MANAGE
+      CAPABILITIES.ASSESSMENTS_RUN, CAPABILITIES.MULTILANGUAGE_MANAGE,
+      CAPABILITIES.ACCESS_BACKSTAGE, CAPABILITIES.METRICS_BASIC, CAPABILITIES.METRICS_EXPORT
     ];
+    const business = access.commercialBusiness;
     return res.set("Cache-Control", "no-store").json({
-      capabilities: Object.fromEntries(capabilities.map((key) => [key, canUseFeature(access, key)]))
+      capabilities: Object.fromEntries(capabilities.map((key) => [key, canUseFeature(access, key)])),
+      ...(business ? { business: { plan: business.plan, connections: business.connections } } : {})
     });
   } catch (error) {
     return next(error);
@@ -2737,6 +2770,7 @@ io.on("connection", (socket) => {
   let currentDeckId = null;
   let currentAudienceId = null;
   let currentFeatureAccess = featureAccessForPlan("FREE");
+  let currentBusinessAccessVersion;
   let currentCommercialDemo = null;
   let demoExpiryTimer = null;
   let eventExpiryTimer = null;
@@ -2749,9 +2783,13 @@ io.on("connection", (socket) => {
   }
 
   socket.use(([eventName], next) => {
-    if (currentFeatureAccess.commercialEvent?.endsAt <= Date.now()) return socket.disconnect(true);
+    const scoped = currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness;
+    if (scoped?.endsAt <= Date.now()) return socket.disconnect(true);
+    if (currentRoomKey && getSessionByRoomKey(currentRoomKey)?.businessAccessChanged !== currentBusinessAccessVersion) {
+      return socket.disconnect(true);
+    }
     if (getSessionByRoomKey(currentRoomKey)?.retiredFull) return socket.disconnect(true);
-    if ((currentCommercialDemo || currentFeatureAccess.commercialEvent) && eventName === "selfie:start" && !currentFeatureAccess.capabilities[PING]) {
+    if ((currentCommercialDemo || scoped) && eventName === "selfie:start" && !currentFeatureAccess.capabilities[PING]) {
       socket.emit("plan:feature_locked", { feature: PING, message: "Tarjetas PING no está disponible para este producto." });
       return;
     }
@@ -2850,6 +2888,7 @@ io.on("connection", (socket) => {
     const joinedSessionId = normalizeSessionId(sessionId);
     const joinedDeckId = normalizeDeckId(deckId);
     const joinedRoomKey = getRoomKey(joinedSessionId, joinedDeckId);
+    const businessAccessVersion = getSessionByRoomKey(joinedRoomKey)?.businessAccessChanged;
     const linkRole = role === "presenter" ? "speaker" : role;
     let fullLink;
     if (FULL_SESSION_ID.test(joinedSessionId)) {
@@ -2880,24 +2919,26 @@ io.on("connection", (socket) => {
       console.error("Unable to resolve live plan features", error);
     }
     if (fullLink && !access.commercialEvent) return socket.disconnect(true);
-    if (access.commercialEvent && !fullLink) {
+    const scoped = access.commercialEvent || access.commercialBusiness;
+    if (scoped && !fullLink) {
       const token = String(liveShopToken || "");
       const resolved = role === "audience" && token.startsWith("p_")
         ? await accessLinkHandlers.resolvePublicAudienceLink(token)
         : await accessLinkHandlers.resolveRoleLink(token, linkRole);
       if (resolved?.deck.deckId !== joinedDeckId || resolved?.accessLink.session_id !== joinedSessionId
-        || (currentRoomKey && currentRoomKey !== joinedRoomKey) || access.commercialEvent.endsAt <= Date.now()) {
+        || (currentRoomKey && currentRoomKey !== joinedRoomKey) || scoped.endsAt <= Date.now()) {
         return socket.disconnect(true);
       }
-    } else if (!access.commercialEvent && currentFeatureAccess.commercialEvent) {
+    } else if (!scoped && (currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness)) {
       return socket.disconnect(true);
     }
-    if (access.commercialEvent) {
+    if (scoped) {
       clearTimeout(eventExpiryTimer);
-      expireCommercialEvent(access.commercialEvent.endsAt);
+      expireCommercialEvent(scoped.endsAt);
     }
     if (!socket.connected) return;
     currentFeatureAccess = access;
+    currentBusinessAccessVersion = businessAccessVersion;
     currentRoomKey = joinedRoomKey;
     currentRole = role;
     currentSessionId = joinedSessionId;
@@ -2920,6 +2961,7 @@ io.on("connection", (socket) => {
     session = getSession(joinedSessionId, joinedDeckId);
     if (currentCommercialDemo) session.commercialDemo = currentCommercialDemo;
     if (currentFeatureAccess.commercialEvent) session.commercialEventAccess = currentFeatureAccess;
+    session.commercialBusinessAccess = currentFeatureAccess.commercialBusiness ? currentFeatureAccess : null;
     if (session.slideRevision !== slideRevision) {
       session.slideRevision = slideRevision;
       session.presenterSlideIndex = 0;
@@ -2954,7 +2996,7 @@ io.on("connection", (socket) => {
         console.error("Unable to resolve Event Hub brands", error);
       }
     }
-    if (!currentCommercialDemo && !currentFeatureAccess.commercialEvent && commercialCapabilities.active) {
+    if (!currentCommercialDemo && !scoped && commercialCapabilities.active) {
       const allowed = brandSourceResolved && sponsorsAvailable(brandSourceId);
       currentFeatureAccess = {
         ...currentFeatureAccess,
@@ -2996,7 +3038,7 @@ io.on("connection", (socket) => {
         return socket.disconnect(true);
       }
     }
-    if (!socket.connected || session.retiredFull) return socket.disconnect(true);
+    if (!socket.connected || session.retiredFull || session.businessAccessChanged !== businessAccessVersion) return socket.disconnect(true);
     socket.join(currentRoomKey);
     socket.join(getRoleRoomKey(currentRoomKey, role));
 
@@ -3015,15 +3057,18 @@ io.on("connection", (socket) => {
       } catch (error) {
         console.error("Unable to resolve Event Stage capacity", error);
       }
-      const audienceLimit = currentFeatureAccess.commercialEvent?.connections
+      if (!socket.connected || session.businessAccessChanged !== businessAccessVersion) return socket.disconnect(true);
+      const audienceLimit = scoped?.connections
         ?? (eventStageCapacity?.audienceCapacity || getPlanLimits(currentFeatureAccess.plan).audience);
-      if (!canRegisterAudience(session, requestedAudienceId, audienceLimit)) {
+      const business = currentFeatureAccess.commercialBusiness;
+      const inOtherRooms = business ? businessAudienceInOtherRooms(sessions.values(), session, business.licenseId) : 0;
+      if (!canRegisterAudience(session, requestedAudienceId, audienceLimit - inOtherRooms)) {
         socket.emit("plan:audience_limit", {
           code: "AUDIENCE_LIMIT_REACHED",
           limit: audienceLimit,
-          plan: eventStageCapacity ? null : currentFeatureAccess.plan,
+          plan: business?.plan || (eventStageCapacity ? null : currentFeatureAccess.plan),
           eventStageId: eventStageCapacity?.eventStageId || null,
-          message: "Esta presentación alcanzó el límite de Público simultáneo."
+          message: business ? "La licencia Business alcanzó su límite de Público simultáneo." : "Esta presentación alcanzó el límite de Público simultáneo."
         });
         return socket.disconnect(true);
       }
@@ -3140,7 +3185,7 @@ io.on("connection", (socket) => {
       const playlistItems = action === "select-playlist" && requestedType ? localPlaylistItems(session, payload.playlistId, requestedType) : [];
       const resource = playlistItems[0] || localResource || remoteResource;
       if (!resource) return;
-      if ((currentCommercialDemo || currentFeatureAccess.commercialEvent) && resource.type === "video") {
+      if ((currentCommercialDemo || currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness) && resource.type === "video") {
         const capability = isAudiovisualFx(resource) ? FX : FLOATING_VIDEO;
         if (!currentFeatureAccess.capabilities[capability]) return;
       }

@@ -247,6 +247,9 @@ function relatedRoleContext(req, accessLink, deck, relatedLinks = {}, featureAcc
     features: featureAccess.features || { interactions: false, metrics: false },
     ...(featureAccess.commercialDemo ? { commercialDemo: featureAccess.commercialDemo } : {}),
     ...(featureAccess.commercialEvent ? { commercialEvent: featureAccess.commercialEvent } : {}),
+    ...(featureAccess.commercialBusiness ? {
+      commercialBusiness: { plan: featureAccess.commercialBusiness.plan, connections: featureAccess.commercialBusiness.connections }
+    } : {}),
     ...(accessLink.commercialFull ? { commercialFull: { roomId: accessLink.commercialFull.roomId } } : {}),
     presentation_session_id: accessLink.presentation_session_id || relatedLinks.screen?.presentation_session_id || '',
     public_id: relatedLinks.audience?.public_id || '',
@@ -595,7 +598,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
           res.setHeader('Referrer-Policy', 'no-referrer');
           preloadFullFirstSlide(res, result.accessLink, deckResult);
           res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName(requiredRole), createRoleAccessValue({ accessLink: result.accessLink, deck, route }), req));
-          const assets = result.accessLink.commercialFull && rolePageAssets?.({ req, accessLink: result.accessLink, deck });
+          const assets = result.accessLink.commercialFull && rolePageAssets?.({ req, accessLink: result.accessLink, deck, featureAccess });
           const page = injectRoleContext(html, context);
           return res.type('html').send(assets ? page.replace('</body>', assets + '\n</body>') : page);
         }
@@ -616,7 +619,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
         };
         const html = await fs.promises.readFile(roleIndexPath(publicDir, route), 'utf8');
         const context = relatedRoleContext(req, activeAccessLink, deck, relatedLinks, featureAccess);
-        const assets = rolePageAssets?.({ req, accessLink: activeAccessLink, deck });
+        const assets = rolePageAssets?.({ req, accessLink: activeAccessLink, deck, featureAccess });
 
         res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName(requiredRole), createRoleAccessValue({ accessLink: activeAccessLink, deck, route }), req));
         const decorated = ["speaker", "audience"].includes(requiredRole) && !featureAccess.eventHubStage

@@ -4,7 +4,7 @@ const { availableDemos, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog")
 const { validRoomProof } = require("./full-room");
 
 function createCommercialRouter({ repository, businessBenefits, requireAccount, requirePage, requireAdmin, demoDeckAvailable,
-  listWorkspaceDeckIds, prepareDeck, beforeFullSwitch, publishFullSwitch, fullRoomState, describeFullDeck }) {
+  listWorkspaceDeckIds, prepareDeck, beforeFullSwitch, publishFullSwitch, fullRoomState, describeFullDeck, onBusinessSeatChange }) {
   const router = express.Router();
   const run = (handler) => async (req, res) => {
     try {
@@ -53,9 +53,29 @@ function createCommercialRouter({ repository, businessBenefits, requireAccount, 
     const route = "/api/admin/commercial/business/:workspaceId";
     router.get(route, ...admin, run(async (req, res) => {
       const { workspaceId } = req.params;
-      const terms = await businessBenefits.list(workspaceId);
-      const decks = await listWorkspaceDeckIds(workspaceId);
-      return res.json({ terms, decks: await Promise.all(decks.map(describeFullDeck)) });
+      const [terms, seats, deckIds] = await Promise.all([
+        businessBenefits.list(workspaceId), businessBenefits.listSeats(workspaceId), listWorkspaceDeckIds(workspaceId)
+      ]);
+      return res.json({ terms, seats, decks: await Promise.all(deckIds.map(describeFullDeck)) });
+    }));
+    router.get(route + "/decks", ...admin, run(async (req, res) => {
+      const ids = await listWorkspaceDeckIds(req.params.workspaceId);
+      return res.json({ decks: await Promise.all(ids.map(describeFullDeck)) });
+    }));
+    router.put(route + "/seat", ...admin, run(async (req, res) => {
+      const { seat, changedDecks } = await businessBenefits.assignSeat({
+        workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, assigneeWorkspaceId: req.body?.assigneeWorkspaceId,
+        deckIds: req.body?.deckIds, actor: req.accountContext.user.id
+      });
+      onBusinessSeatChange(changedDecks);
+      return res.json({ seat });
+    }));
+    router.delete(route + "/seat/:id", ...admin, run(async (req, res) => {
+      const { changedDecks } = await businessBenefits.releaseSeat({
+        workspaceId: req.params.workspaceId, id: req.params.id, actor: req.accountContext.user.id
+      });
+      onBusinessSeatChange(changedDecks);
+      return res.sendStatus(204);
     }));
     router.post(route, ...admin, run(async (req, res) => res.status(201).json(await businessBenefits.register({
       workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, licenseCount: req.body?.licenseCount,

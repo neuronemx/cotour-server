@@ -205,7 +205,7 @@ test("Home exposes plan, Deck, and storage usage while the server validates conv
   assert.match(server, /synchronizeWorkspaceStorageSizes/);
   assert.match(server, /onDeckCreateStart:[^\n]+reserveUploadedDeck/);
   assert.match(server, /onDeckCreateFinalized:[^\n]+replaceDeckSource/);
-  assert.match(server, /canRegisterAudience\(session, requestedAudienceId, audienceLimit\)/);
+  assert.match(server, /canRegisterAudience\(session, requestedAudienceId, audienceLimit - inOtherRooms\)/);
   assert.match(server, /AUDIENCE_LIMIT_REACHED/);
 });
 

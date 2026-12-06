@@ -27,12 +27,12 @@ test("Deck metrics renders Speaker session summaries and poll details", () => {
   assert.match(styles, /@media \(max-width: 700px\)/);
 });
 
-test("detailed histories remain a Speaker Pro capability", () => {
+test("detailed histories use the permissions of the selected Deck", () => {
   const home = read("public/home/home.js");
   const qna = read("public/home/qna-history.js");
   const knowledge = read("public/home/knowledge-activity-history.js");
 
-  assert.match(home, /capabilities: planUsage\?\.capabilities/);
+  assert.match(home, /capabilities: detailParticipationAccess \|\| planUsage\?\.capabilities/);
   assert.match(qna, /capabilities\?\.\["metrics\.export"\] === true/);
   assert.match(knowledge, /capabilities\?\.\["metrics\.export"\] === true/);
 });

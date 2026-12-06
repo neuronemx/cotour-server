@@ -19,7 +19,7 @@
       options.body = JSON.stringify(body);
     }
     const response = await fetch(endpoint + path, options);
-    const result = await response.json();
+    const result = response.status === 204 ? {} : await response.json();
     if (!response.ok) throw new Error(result.error || "No se pudo completar la operación.");
     return result;
   }
@@ -290,10 +290,97 @@
   const fullDeckChoices = byId("fullDeckChoices");
   const firstFullDeck = byId("firstFullDeck");
   const selectedDecks = [];
+  const seatPanel = byId("businessSeats");
+  const seatForm = byId("businessSeat");
+  const seatDeckChoices = byId("businessSeatDecks");
+  const seatList = byId("businessSeatList");
+  const selectedSeatDecks = new Set();
+  let businessAccounts = [];
+  let seatAssignments = [];
+  let seatDeckRequest = 0;
   const businessPath = () => "/business/" + encodeURIComponent(businessAccount.value);
   const formatTime = (value) => new Date(value).toLocaleString("es-MX");
 
-  function renderTerms({ terms, decks }) {
+  function accountLabel(account) {
+    return account.email ? [account.name, account.email].filter(Boolean).join(" · ") : account.workspaceId;
+  }
+
+  async function refreshSeatDecks() {
+    const fields = seatForm.elements;
+    const assignee = fields.assigneeWorkspaceId.value;
+    const startsOn = fields.startsOn.value;
+    const requestId = ++seatDeckRequest;
+    const submit = seatForm.querySelector("button");
+    submit.disabled = true;
+    selectedSeatDecks.clear();
+    seatDeckChoices.replaceChildren();
+    if (!assignee || !startsOn) return;
+    try {
+      const { decks } = await request("/business/" + encodeURIComponent(assignee) + "/decks");
+      if (requestId !== seatDeckRequest) return;
+      const existing = seatAssignments.find((seat) => seat.assigneeWorkspaceId === assignee && seat.startsOn === startsOn);
+      seatDeckChoices.replaceChildren(...decks.map(({ id, title }) => {
+        const checked = existing?.deckIds.includes(id) === true;
+        if (checked) selectedSeatDecks.add(id);
+        return checkbox(title, checked, (enabled) => {
+          if (enabled) selectedSeatDecks.add(id);
+          else selectedSeatDecks.delete(id);
+          submit.disabled = selectedSeatDecks.size === 0;
+        });
+      }));
+      if (!decks.length) seatDeckChoices.textContent = "La cuenta aún no tiene Decks propios.";
+      submit.disabled = selectedSeatDecks.size === 0;
+    } catch (error) {
+      if (requestId === seatDeckRequest) status("businessStatus", error.message, true);
+    }
+  }
+
+  function renderSeats(terms, seats) {
+    seatAssignments = seats;
+    const eligible = terms.filter((term) => new Date(term.endsOn) > new Date());
+    seatPanel.hidden = eligible.length === 0;
+    seatForm.elements.startsOn.replaceChildren(...eligible.map((term) => {
+      const used = seats.filter((seat) => seat.startsOn === term.startsOn).length;
+      return option(term.startsOn, term.startsOn + " · " + used + " de " + term.licenseCount + " asignadas");
+    }));
+    seatForm.elements.assigneeWorkspaceId.replaceChildren(option("", "Seleccionar cuenta"), ...businessAccounts.map((account) =>
+      option(account.workspaceId, accountLabel(account))));
+    const visible = seats.filter((seat) => eligible.some((term) => term.startsOn === seat.startsOn));
+    seatList.hidden = visible.length === 0;
+    seatList.replaceChildren(...visible.map((seat) => {
+      const account = businessAccounts.find((candidate) => candidate.workspaceId === seat.assigneeWorkspaceId);
+      const row = make("li", (account ? accountLabel(account) : seat.assigneeWorkspaceId)
+        + " · " + seat.deckIds.length + (seat.deckIds.length === 1 ? " Deck" : " Decks") + " · Desde " + seat.startsOn);
+      const edit = make("button", "Editar Decks");
+      edit.addEventListener("click", () => {
+        seatForm.elements.startsOn.value = seat.startsOn;
+        seatForm.elements.assigneeWorkspaceId.value = seat.assigneeWorkspaceId;
+        void refreshSeatDecks();
+      });
+      const release = make("button", "Liberar licencia");
+      release.addEventListener("click", async () => {
+        if (!window.confirm("¿Liberar esta licencia Business y retirar sus permisos de los Decks asignados?")) return;
+        const path = businessPath();
+        release.disabled = true;
+        try {
+          await request(path + "/seat/" + encodeURIComponent(seat.id), "DELETE");
+          const next = await request(path);
+          if (path !== businessPath()) return;
+          renderTerms(next);
+          status("businessStatus", "Licencia liberada.");
+        } catch (error) {
+          if (path === businessPath()) status("businessStatus", error.message, true);
+        } finally {
+          release.disabled = false;
+        }
+      });
+      row.append(edit, release);
+      return row;
+    }));
+    void refreshSeatDecks();
+  }
+
+  function renderTerms({ terms, decks, seats }) {
     const titles = new Map(decks.map(({ id, title }) => [id, title]));
     const titleFor = (id) => titles.get(id) || id;
     selectedDecks.length = 0;
@@ -330,12 +417,15 @@
     })));
     businessEvent.hidden = !(eligible.length && decks.length);
     businessContract.hidden = false;
+    renderSeats(terms, seats);
   }
 
   businessAccount.addEventListener("change", async () => {
     businessContract.hidden = true;
     businessEvent.hidden = true;
     businessTerms.hidden = true;
+    seatPanel.hidden = true;
+    seatDeckRequest += 1;
     status("businessStatus", "");
     if (!businessAccount.value) return;
     const path = businessPath();
@@ -347,7 +437,7 @@
     }
   });
 
-  function submitBusiness(form, route, values, message) {
+  function submitBusiness(form, route, values, message, method = "POST") {
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const button = form.querySelector("button");
@@ -355,7 +445,7 @@
       businessAccount.disabled = true;
       button.disabled = true;
       try {
-        await request(businessPath() + route, "POST", values(form.elements));
+        await request(businessPath() + route, method, values(form.elements));
         form.reset();
         renderTerms(await request(businessPath()));
         status("businessStatus", message);
@@ -363,7 +453,7 @@
         status("businessStatus", error.message, true);
       } finally {
         businessAccount.disabled = false;
-        button.disabled = false;
+        button.disabled = form === seatForm && selectedSeatDecks.size === 0;
       }
     });
   }
@@ -376,11 +466,18 @@
     startsAt: new Date(fields.startsAt.value).toISOString(), endsAt: new Date(fields.endsAt.value).toISOString()
   }), "Evento anual asignado. Usa los enlaces de esta sala a partir del horario reservado.");
 
+  seatForm.elements.startsOn.addEventListener("change", refreshSeatDecks);
+  seatForm.elements.assigneeWorkspaceId.addEventListener("change", refreshSeatDecks);
+  submitBusiness(seatForm, "/seat", (fields) => ({
+    startsOn: fields.startsOn.value, assigneeWorkspaceId: fields.assigneeWorkspaceId.value,
+    deckIds: [...selectedSeatDecks]
+  }), "Licencia Business asignada a los Decks seleccionados.", "PUT");
+
   fetch("/api/admin/accounts", { cache: "no-store" }).then(async (response) => {
     if (!response.ok) throw new Error("No se pudieron cargar las cuentas.");
     const { accounts } = await response.json();
-    businessAccount.replaceChildren(option("", "Seleccionar cuenta"), ...accounts.map((account) =>
-      option(account.workspaceId, account.email ? account.name + " · " + account.email : account.workspaceId)));
+    businessAccounts = accounts;
+    businessAccount.replaceChildren(option("", "Seleccionar cuenta"), ...accounts.map((account) => option(account.workspaceId, accountLabel(account))));
     businessAccount.disabled = false;
   }).catch((error) => status("businessStatus", error.message, true));
 
