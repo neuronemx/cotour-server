@@ -5,7 +5,7 @@
   if (!config || !/^\/p_[a-z0-9]+$/.test(config.path) || typeof dialog?.showModal !== "function") return;
   const registration = config.registration || { mode: "name", revision: 0 };
   const contacts = registration.mode !== "name";
-  const key = "immersa:audience-welcome:" + config.path;
+  const key = "immersa:audience-welcome:" + (context.commercialFull?.welcomeKey || config.path);
   const form = document.getElementById("audienceWelcomeForm");
   const nameField = document.getElementById("audienceWelcomeName");
   const status = document.getElementById("audienceWelcomeStatus");
@@ -14,7 +14,7 @@
   const submit = document.getElementById("audienceWelcomeEnter");
   let saved = null;
   let locale = "es";
-  try { locale = localStorage.getItem("immersa:locale:" + context.session) === "en" ? "en" : "es"; } catch (_) {}
+  try { locale = localStorage.getItem("immersa:locale:" + (context.commercialFull?.welcomeKey || context.session)) === "en" ? "en" : "es"; } catch (_) {}
   const say = (es, en) => locale === "en" ? en : es;
   function remember(record) {
     saved = record;

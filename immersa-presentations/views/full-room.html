@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>IMMERSA Full</title>
+  <link rel="stylesheet" href="/commercial/full-room.css?v=1">
+</head>
+<body>
+  <header id="fullControls" hidden>
+    <form id="fullDeckForm">
+      <label>Deck activo <select id="fullDeck" required></select></label>
+      <button type="submit">Cambiar Deck</button>
+    </form>
+    <a id="fullAudienceLink" target="_blank" rel="noopener noreferrer">Enlace de Público</a>
+  </header>
+  <p id="fullStatus" role="status">Conectando con el evento…</p>
+  <main id="fullPresentation"></main>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/commercial/full-room.js?v=1"></script>
+</body>
+</html>

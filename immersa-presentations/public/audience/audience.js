@@ -15,7 +15,7 @@ let baseManifest = null;
 let englishManifest = null;
 let currentLocale = 'es';
 let latestPresentationState = null;
-const localePreferenceKey = 'immersa:locale:' + sessionId;
+const localePreferenceKey = 'immersa:locale:' + (publicOpenContext.commercialFull?.welcomeKey || sessionId);
 const tr = (key) => window.ImmersaI18n?.t(key) || key;
 let currentSlideIndex = 0;
 let drawingOverlay = null;
@@ -163,7 +163,7 @@ async function returnToEventProgramIfClosed() {
   finally { eventLiveReturnChecking = false; }
 }
 function audiencePublicUrl() {
-  return publicOpenContext.public_url || window.location.href;
+  return new URL(publicOpenContext.public_url || window.location.href, window.location.href).href;
 }
 function ensureAudienceQr() {
   if (audienceQrReady || !audienceQrPattern) return;

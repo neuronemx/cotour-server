@@ -1,5 +1,7 @@
+const { randomBytes } = require("node:crypto");
 const { catalogError } = require("./catalog");
 const { isSystemDemoDeckId } = require("../system-demo-deck");
+const { ROOM_ID, FULL_ACCESS_TOKEN, FULL_PUBLIC_ID, fullRoomPaths, resolveFullRole, validRoomProof } = require("./full-room");
 
 const DAY_MS = 86_400_000;
 const fromJson = (value) => typeof value === "string" ? JSON.parse(value) : value;
@@ -50,8 +52,33 @@ function termView(row) {
     connectionsPerLicense: snapshot.business.conditions.connections,
     whiteLabel: snapshot.whiteLabel,
     annualPlan: snapshot.annual && { name: snapshot.annual.name, connections: snapshot.annual.conditions.connections },
-    event: row.assigned_at ? { deckId: row.event_deck_id, startsAt: row.event_starts_at, endsAt: row.event_ends_at } : null
+    event: row.assigned_at ? {
+      deckId: row.event_deck_id, startsAt: row.event_starts_at, endsAt: row.event_ends_at,
+      ...(row.event_room_id ? { deckIds: fromJson(row.event_deck_ids), links: fullRoomPaths(row) } : {})
+    } : null
   };
+}
+
+function validateDeckIds(value) {
+  if (!Array.isArray(value) || !value.length || new Set(value).size !== value.length
+    || value.some((id) => typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,190}$/i.test(id) || isSystemDemoDeckId(id))) {
+    throw catalogError("Selecciona los Decks de esta cuenta para el evento.");
+  }
+  return value;
+}
+
+async function requireEventDeck(connection, workspaceId, deckId, prepareDeck) {
+  const [decks] = await connection.execute(
+    "SELECT deck_id FROM decks WHERE deck_id = ? AND workspace_id = ? FOR UPDATE", [deckId, workspaceId]
+  );
+  if (decks[0]?.deck_id !== deckId) throw catalogError("El Deck no pertenece a esta cuenta.", 404);
+  const [activities] = await connection.execute(
+    `SELECT id FROM event_activities WHERE COALESCE(deck_id, pending_deck_id) = ?
+     AND status IN ('SCHEDULED', 'LIVE') LIMIT 1`,
+    [deckId]
+  );
+  if (activities.length) throw catalogError("Selecciona un Deck independiente del programa de Eventos.", 409);
+  await prepareDeck(deckId);
 }
 
 class BusinessBenefits {
@@ -118,13 +145,11 @@ class BusinessBenefits {
     });
   }
 
-  async assign({ workspaceId, startsOn, deckId, startsAt, endsAt, actor, prepareDeck }) {
+  async assign({ workspaceId, startsOn, deckId, deckIds, startsAt, endsAt, actor, prepareDeck }) {
     const { starts } = annualPeriod(startsOn);
     const eventStarts = eventTime(startsAt);
     const eventEnds = eventTime(endsAt);
-    if (typeof deckId !== "string" || !/^[a-z0-9][a-z0-9-]{0,190}$/i.test(deckId) || isSystemDemoDeckId(deckId)) {
-      throw catalogError("Selecciona un Deck de esta cuenta.");
-    }
+    const selected = validateDeckIds(deckIds === undefined ? [deckId] : deckIds);
     return this.workspaceTransaction(workspaceId, async (connection) => {
       const [rows] = await connection.execute(
         "SELECT * FROM commercial_business_terms WHERE workspace_id = ? AND starts_at = ? FOR UPDATE", [workspaceId, starts]
@@ -133,7 +158,8 @@ class BusinessBenefits {
       if (!term) throw catalogError("No existe ese contrato Business.", 404);
       const current = termView(term);
       if (current.event) {
-        if (current.event.deckId === deckId && current.event.startsAt.getTime() === eventStarts.getTime()
+        if (JSON.stringify(current.event.deckIds ?? [current.event.deckId]) === JSON.stringify(selected)
+          && current.event.startsAt.getTime() === eventStarts.getTime()
           && current.event.endsAt.getTime() === eventEnds.getTime()) return current;
         throw catalogError("Este contrato ya tiene asignado su evento anual.", 409);
       }
@@ -144,45 +170,91 @@ class BusinessBenefits {
         || (maxDays && eventEnds - eventStarts > maxDays * DAY_MS)) {
         throw catalogError("El evento debe quedar dentro de la vigencia del contrato y del plazo del plan incluido.");
       }
-      const [decks] = await connection.execute(
-        "SELECT deck_id FROM decks WHERE deck_id = ? AND workspace_id = ? FOR UPDATE", [deckId, workspaceId]
-      );
-      if (!decks.length) throw catalogError("El Deck no pertenece a esta cuenta.", 404);
-      const [activities] = await connection.execute(
-        `SELECT id FROM event_activities WHERE COALESCE(deck_id, pending_deck_id) = ?
-         AND status IN ('SCHEDULED', 'LIVE') LIMIT 1`,
-        [decks[0].deck_id]
-      );
-      if (activities.length) throw catalogError("Selecciona un Deck independiente del programa de Eventos.", 409);
-      await prepareDeck(decks[0].deck_id);
+      for (const id of selected) await requireEventDeck(connection, workspaceId, id, prepareDeck);
+      const roomId = deckIds === undefined ? null : randomBytes(16).toString("hex");
+      const roomSecret = roomId ? randomBytes(32).toString("hex") : null;
       await connection.execute(
         `UPDATE commercial_business_terms
-         SET event_deck_id = ?, event_starts_at = ?, event_ends_at = ?, assigned_by_user_id = ?, assigned_at = UTC_TIMESTAMP(3)
+         SET event_deck_id = ?, event_starts_at = ?, event_ends_at = ?, assigned_by_user_id = ?, assigned_at = UTC_TIMESTAMP(3),
+             event_deck_ids = ?, event_room_id = ?, event_room_secret = ?
          WHERE workspace_id = ? AND starts_at = ?`,
-        [decks[0].deck_id, eventStarts, eventEnds, actor, workspaceId, starts]
+        [selected[0], eventStarts, eventEnds, actor, roomId ? JSON.stringify(selected) : null, roomId, roomSecret, workspaceId, starts]
       );
-      return { ...current, event: { deckId: decks[0].deck_id, startsAt: eventStarts, endsAt: eventEnds } };
+      return termView({
+        ...term, assigned_at: new Date(), event_deck_id: selected[0], event_starts_at: eventStarts, event_ends_at: eventEnds,
+        event_deck_ids: selected, event_room_id: roomId, event_room_secret: roomSecret
+      });
     });
   }
 
-  async activeEvent(deckId) {
+  async activeEvent(deckId, { legacyOnly = false } = {}) {
     if (isSystemDemoDeckId(deckId)) return null;
     const [rows] = await this.pool.execute(
       `SELECT b.contract_snapshot, b.event_ends_at
        FROM commercial_business_terms b
-       INNER JOIN decks d ON d.deck_id = b.event_deck_id AND d.workspace_id = b.workspace_id
-       WHERE b.event_deck_id = ? AND b.event_starts_at <= UTC_TIMESTAMP(3) AND b.event_ends_at > UTC_TIMESTAMP(3)
+       INNER JOIN decks d ON d.deck_id = ? AND d.workspace_id = b.workspace_id
+       WHERE (b.event_room_id IS NULL AND b.event_deck_id = d.deck_id
+              OR NOT ? AND JSON_CONTAINS(b.event_deck_ids, JSON_QUOTE(d.deck_id)))
+         AND b.event_starts_at <= UTC_TIMESTAMP(3) AND b.event_ends_at > UTC_TIMESTAMP(3)
          AND NOT EXISTS (
            SELECT 1 FROM event_activities a WHERE COALESCE(a.deck_id, a.pending_deck_id) = d.deck_id
              AND a.status IN ('SCHEDULED', 'LIVE')
          )
        LIMIT 1`,
-      [deckId]
+      [deckId, legacyOnly]
     );
     if (!rows.length) return null;
     const { contract_snapshot: stored, event_ends_at: endsAt } = rows[0];
     const snapshot = fromJson(stored);
     return { ...snapshot.annual, endsAt: endsAt.getTime() };
+  }
+
+  async fullRoom(id, executor = this.pool, lock = false) {
+    if (typeof id !== "string" || !ROOM_ID.test(id)) return null;
+    const [rows] = await executor.execute(
+      "SELECT * FROM commercial_business_terms WHERE event_room_id = ?" + (lock ? " FOR UPDATE" : ""), [id]
+    );
+    const row = rows[0];
+    return row ? { ...row, event_deck_ids: fromJson(row.event_deck_ids) } : null;
+  }
+
+  async resolveFull(token) {
+    const match = FULL_ACCESS_TOKEN.exec(token) || FULL_PUBLIC_ID.exec(token);
+    if (!match) return null;
+    const room = await this.fullRoom(match[1]);
+    const now = Date.now();
+    if (!room || now < room.event_starts_at.getTime() || now >= room.event_ends_at.getTime()) return null;
+    const [eligible] = await this.pool.execute(
+      `SELECT d.deck_id FROM decks d WHERE d.deck_id = ? AND d.workspace_id = ?
+       AND NOT EXISTS (SELECT 1 FROM event_activities a WHERE COALESCE(a.deck_id, a.pending_deck_id) = d.deck_id
+                      AND a.status IN ('SCHEDULED', 'LIVE'))`,
+      [room.event_deck_id, room.workspace_id]
+    );
+    return eligible.length ? resolveFullRole(room, token) : null;
+  }
+
+  async switchFullDeck({ id, role, proof, revision, deckId, prepareDeck, beforeSwitch }) {
+    const room = await this.fullRoom(id);
+    const allowed = (row) => row && (role === "speaker" || role === "stage") && validRoomProof(row, role, proof);
+    if (!allowed(room)) throw catalogError("El enlace no permite cambiar el Deck.", 403);
+    return this.workspaceTransaction(room.workspace_id, async (connection) => {
+      const current = await this.fullRoom(id, connection, true);
+      if (!allowed(current)) throw catalogError("El enlace no permite cambiar el Deck.", 403);
+      const now = Date.now();
+      if (now < current.event_starts_at.getTime() || now >= current.event_ends_at.getTime()) {
+        throw catalogError("El evento está fuera de horario.", 409);
+      }
+      if (!current.event_deck_ids.includes(deckId)) throw catalogError("El Deck no está incluido en este evento.", 400);
+      if (deckId === current.event_deck_id) return { current, previous: null };
+      if (revision !== current.event_room_revision) throw catalogError("El Deck activo cambió. Vuelve a seleccionar.", 409);
+      await requireEventDeck(connection, current.workspace_id, deckId, prepareDeck);
+      beforeSwitch(current);
+      await connection.execute(
+        "UPDATE commercial_business_terms SET event_deck_id = ?, event_room_revision = event_room_revision + 1 WHERE event_room_id = ?",
+        [deckId, id]
+      );
+      return { previous: current, current: { ...current, event_deck_id: deckId, event_room_revision: current.event_room_revision + 1 } };
+    });
   }
 }
 

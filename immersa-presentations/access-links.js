@@ -3,9 +3,10 @@ const fs = require('fs');
 const path = require('path');
 const { readDeckSlideOrder } = require('./deck-slide-order');
 const { DEMO_ACCESS_TOKEN, DEMO_PUBLIC_ID } = require('./commercial/repository');
+const { FULL_ACCESS_TOKEN, FULL_PUBLIC_ID } = require('./commercial/full-room');
 
 const ACCESS_TOKEN_PATTERN = /^a_[a-z0-9]{10}$/;
-const isAccessToken = (token) => ACCESS_TOKEN_PATTERN.test(token) || DEMO_ACCESS_TOKEN.test(token);
+const isAccessToken = (token) => ACCESS_TOKEN_PATTERN.test(token) || DEMO_ACCESS_TOKEN.test(token) || FULL_ACCESS_TOKEN.test(token);
 const PUBLIC_ID_PATTERN = /^p_[a-z0-9]+$/;
 const TOKEN_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const VALID_ROLES = new Set(['speaker', 'stage', 'audience', 'screen', 'viewer']);
@@ -229,9 +230,11 @@ function absoluteUrl(req, pathname) {
 }
 
 function relatedRoleContext(req, accessLink, deck, relatedLinks = {}, featureAccess = {}) {
-  const publicPath = relatedLinks.audience?.public_id ? '/' + relatedLinks.audience.public_id : '';
-  const screenPath = relatedLinks.screen?.access_token ? '/screen/' + relatedLinks.screen.access_token : '';
-  const stagePath = relatedLinks.stage?.access_token ? '/stage/' + relatedLinks.stage.access_token : '';
+  const paths = accessLink.commercialFull?.roomPaths;
+  const publicPath = paths?.audience
+    || (relatedLinks.audience?.public_id ? '/' + relatedLinks.audience.public_id : '');
+  const screenPath = paths?.screen || (relatedLinks.screen?.access_token ? '/screen/' + relatedLinks.screen.access_token : '');
+  const stagePath = paths?.stage || (relatedLinks.stage?.access_token ? '/stage/' + relatedLinks.stage.access_token : '');
   return {
     access_token: accessLink.access_token,
     session: accessLink.session_id,
@@ -346,6 +349,10 @@ function injectPublicAudienceContext(html, accessLink, deck, presentationSession
     deck: deck.deckId,
     presentation_session_id: presentationSessionId,
     ...(accessLink.commercialDemo ? { commercialDemo: { product: accessLink.commercialDemo.id, name: accessLink.commercialDemo.name } } : {}),
+    ...(accessLink.commercialFull ? {
+      public_url: accessLink.commercialFull.roomPaths.audience,
+      commercialFull: { welcomeKey: accessLink.commercialFull.welcomeKey }
+    } : {}),
     ...(welcome ? { welcome: { title: deck.title, path: '/' + accessLink.public_id, registration } } : {})
   }).replace(/</g, '\\u003c');
   const script = '<script>window.IMMERSA_PUBLIC_OPEN = ' + context + ';</script>';
@@ -353,7 +360,7 @@ function injectPublicAudienceContext(html, accessLink, deck, presentationSession
   return script + '\n' + html;
 }
 
-function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publicDir, startScreenExecution = null, resolveDeckFeatureAccess = null, rolePageAssets = null, privateRoleTokens = null, audienceWelcome = false, audienceRegistration = null, decorateReferralPage = null, resolveCommercialDemo = null }) {
+function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publicDir, startScreenExecution = null, resolveDeckFeatureAccess = null, rolePageAssets = null, privateRoleTokens = null, audienceWelcome = false, audienceRegistration = null, decorateReferralPage = null, resolveCommercialDemo = null, resolveCommercialFull = null }) {
   const storePath = path.join(dataDir, 'access-links.json');
   const deckDirs = [dataDecksDir, staticDecksDir];
   const audienceIndexPath = publicDir ? path.join(publicDir, 'audience', 'index.html') : null;
@@ -393,6 +400,9 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     if (DEMO_ACCESS_TOKEN.test(accessToken)) {
       return await resolveCommercialDemo?.(accessToken) || { status: 404, error: 'Demo link expired or not found' };
     }
+    if (FULL_ACCESS_TOKEN.test(accessToken)) {
+      return await resolveCommercialFull?.(accessToken) || { status: 404, error: 'Full link expired or not found' };
+    }
     if (!ACCESS_TOKEN_PATTERN.test(accessToken)) return { status: 404, error: 'Access link not found' };
 
     const accessLinks = await loadAccessLinks(storePath);
@@ -413,6 +423,9 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     if (!PUBLIC_ID_PATTERN.test(publicId)) return { status: 404, error: 'Public link not found' };
     if (DEMO_PUBLIC_ID.test(publicId)) {
       return await resolveCommercialDemo?.(publicId) || { status: 404, error: 'Demo link expired or not found' };
+    }
+    if (FULL_PUBLIC_ID.test(publicId)) {
+      return await resolveCommercialFull?.(publicId) || { status: 404, error: 'Full link expired or not found' };
     }
 
     const accessLinks = await loadAccessLinks(storePath);
@@ -557,14 +570,22 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
           });
         }
 
-        const commercialDemo = Boolean(result.accessLink.commercialDemo);
-        if (commercialDemo) {
+        if (result.accessLink.commercialDemo || result.accessLink.commercialFull) {
           const html = await fs.promises.readFile(roleIndexPath(publicDir, route), 'utf8');
+          if (result.accessLink.commercialFull && requiredRole === 'screen' && startScreenExecution
+            && featureAccess.capabilities?.['metrics.basic'] === true) {
+            const execution = await startScreenExecution({
+              deckId: deck.deckId, sourceSessionId: result.accessLink.session_id, screenLinkId: result.accessLink.access_token
+            });
+            result.accessLink.presentation_session_id = execution?.presentationSessionId;
+          }
           const context = relatedRoleContext(req, result.accessLink, deck, result.relatedLinks, featureAccess);
           res.setHeader('Cache-Control', 'no-store');
           res.setHeader('Referrer-Policy', 'no-referrer');
           res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName(requiredRole), createRoleAccessValue({ accessLink: result.accessLink, deck, route }), req));
-          return res.type('html').send(injectRoleContext(html, context));
+          const assets = result.accessLink.commercialFull && rolePageAssets?.({ req, accessLink: result.accessLink, deck });
+          const page = injectRoleContext(html, context);
+          return res.type('html').send(assets ? page.replace('</body>', assets + '\n</body>') : page);
         }
         const accessLinks = await loadAccessLinks(storePath);
         const activeAccessLink = await bindScreenExecution(result.accessLink, deck, accessLinks);
@@ -612,7 +633,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
       if (result.accessLink.commercialDemo) return res.sendStatus(404);
       const deck = await findDeckForAccessLink(result.accessLink, deckDirs);
       if (!deck) return res.status(404).json({ error: 'Presentación no encontrada.' });
-      return res.json(await audienceRegistration.register(deck.deckId, req.body || {}));
+      return res.json(await audienceRegistration.register(result.accessLink.commercialFull?.registrationDeckId || deck.deckId, req.body || {}));
     } catch (error) {
       if (!error.statusCode) console.error('Unable to register audience', error);
       return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'No se pudo guardar el registro.' });
@@ -631,12 +652,14 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
       if (!deck) return res.status(404).json({ error: 'Presentation not found' });
       if (!audienceIndexPath) return res.status(500).json({ error: 'Audience experience is not configured' });
 
-      if (result.accessLink.commercialDemo) {
+      if (result.accessLink.commercialDemo || result.accessLink.commercialFull) {
         const html = await fs.promises.readFile(audienceIndexPath, 'utf8');
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Referrer-Policy', 'no-referrer');
         res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName('audience'), createRoleAccessValue({ accessLink: result.accessLink, deck, route: 'audience' }), req));
-        return res.type('html').send(injectPublicAudienceContext(html, result.accessLink, deck));
+        const full = result.accessLink.commercialFull;
+        const registration = full && await audienceRegistration?.config(full.registrationDeckId);
+        return res.type('html').send(injectPublicAudienceContext(html, result.accessLink, deck, '', Boolean(full && audienceWelcome), registration));
       }
       const accessLinks = await loadAccessLinks(storePath);
       const presentationSessionId = latestPresentationSessionId(accessLinks, result.accessLink.session_id);

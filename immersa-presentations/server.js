@@ -68,6 +68,7 @@ const { commercialEnabled, catalogError, demoFeatureAccess, productFeatureAccess
 const { BusinessBenefits } = require("./commercial/business-benefits");
 const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
 const { createCommercialRouter } = require("./commercial/http");
+const { FULL_SESSION_ID, ROLE_CODES, fullSessionId, validRoomProof, roomState } = require("./commercial/full-room");
 const { createBetterAuthCompatibilityBridge } = require("./auth/better-auth-bridge");
 const { createProfileHandlers } = require("./profile-api");
 const { createResendEmailSender } = require("./auth/resend-email");
@@ -384,11 +385,11 @@ const presentationLifecycleRuntime = lifecyclePool
         socket.emit("presentation:lifecycle:state", { available: false, mode: "test" });
       }
     };
-async function getDeckFeatureAccess(deckId) {
+async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) {
   if (isSystemDemoDeckId(deckId)) return featureAccessForPlan("SPEAKER_PRO");
   const access = await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
   if (!businessBenefits || !deckId || access.adjustmentRequired) return access;
-  const event = await businessBenefits.activeEvent(deckId);
+  const event = link?.commercialFull || await businessBenefits.activeEvent(deckId, { legacyOnly: live });
   if (!event) return access;
   return {
     ...productFeatureAccess(event),
@@ -396,8 +397,9 @@ async function getDeckFeatureAccess(deckId) {
   };
 }
 
-async function getStageFeatureAccess(deckId) {
-  const access = await getDeckFeatureAccess(deckId);
+async function getStageFeatureAccess(deckId, link = null) {
+  const access = await getDeckFeatureAccess(deckId, { live: true, link });
+  if (link?.commercialFull) return access;
   const stageControl = await eventHubRepository?.getStageControlForDeck(deckId);
   if (!stageControl) return access;
   return {
@@ -434,8 +436,9 @@ const accessLinkHandlers = createAccessLinkHandlers({
   startScreenExecution: qnaRuntime.startScreenExecution,
   resolveDeckFeatureAccess: (deckId, link) => link?.commercialDemo
     ? demoFeatureAccess(link.commercialDemo)
-    : getStageFeatureAccess(deckId),
+    : getStageFeatureAccess(deckId, link),
   resolveCommercialDemo: commercialRepository && ((token) => commercialRepository.resolveDemo(token)),
+  resolveCommercialFull: businessBenefits && ((token) => businessBenefits.resolveFull(token)),
   rolePageAssets: context => [
     liveCameraPageAssets(liveCameraPilot, context) || liveCameraPageAssets(liveCameraDemo, context, isEventLiveCameraLink),
     liveGuests?.pageAssets(context)
@@ -1288,7 +1291,8 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
   const shutdown = (async () => {
     await liveGuests?.endSession(context);
     context.finishReason = "INACTIVITY";
-    const access = session.commercialDemo ? demoFeatureAccess(session.commercialDemo) : await getStageFeatureAccess(context.deckId);
+    const access = session.commercialDemo ? demoFeatureAccess(session.commercialDemo)
+      : session.commercialEventAccess || await getStageFeatureAccess(context.deckId);
     if (!canUseFeature(access, CAPABILITIES.METRICS_BASIC)) {
       const closed = await nonRecordingLifecycleRuntime.finishInactive(context);
       if (!closed) {
@@ -1531,6 +1535,40 @@ app.get("/presentacion-finalizada", (_req, res) => res.sendFile(path.join(PUBLIC
 app.get("/operacion-finalizada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "backstage.html")));
 
 const requireAccount = betterAuthCompatibilityBridge.requireApiAuth();
+async function describeFullDeck(id) {
+  const manifest = await readManifest(id).catch(() => null);
+  return { id, title: manifest?.title || id };
+}
+
+async function fullRoomState(row, role) {
+  const state = roomState(row, role);
+  if (state.deckIds) state.deckIds = await Promise.all(state.deckIds.map(describeFullDeck));
+  return state;
+}
+
+function fullWatcherRoom(id, role) {
+  return "full-watch:" + id + ":" + role;
+}
+
+function beforeFullSwitch(row) {
+  if (activeInteractionCoordinator.hasAnyActive(fullSessionId(row))) {
+    throw catalogError("Cierra la actividad antes de cambiar el Deck.", 409);
+  }
+}
+
+function publishFullSwitch(previous, current) {
+  const old = getSession(fullSessionId(previous), previous.event_deck_id);
+  const oldRoom = getRoomKey(old.sessionId, old.deckId);
+  old.retiredFull = true;
+  io.in(oldRoom).disconnectSockets();
+  void shutdownInactiveSession(oldRoom, old).catch((error) => console.error("[full] No se pudo cerrar el Deck anterior", error));
+  for (const role of Object.keys(ROLE_CODES)) {
+    void fullRoomState(current, role).then((state) => {
+      io.to(fullWatcherRoom(current.event_room_id, role)).emit("full:state", state);
+    }).catch((error) => console.error("[full] No se pudo sincronizar el evento", error));
+  }
+}
+
 if (commercialRepository) {
   app.use(createCommercialRouter({
     repository: commercialRepository,
@@ -1540,6 +1578,10 @@ if (commercialRepository) {
     requireAdmin: requireImmersaAdmin,
     demoDeckAvailable: () => readSystemDemoManifest(DATA_DECKS_DIR, DEMO_PUBLISHED_DECK_ID),
     listWorkspaceDeckIds: betterAuthCompatibilityBridge.listWorkspaceDeckIds,
+    describeFullDeck,
+    fullRoomState,
+    beforeFullSwitch,
+    publishFullSwitch,
     prepareDeck: async (deckId) => {
       try {
         const manifest = await readManifest(deckId);
@@ -2135,7 +2177,7 @@ function requireDeckFeature(feature) {
     try {
       const deckId = req.immersaAccess?.deck?.deckId || req.params?.deckId;
       const demo = req.immersaAccess?.accessLink?.commercialDemo;
-      const access = demo ? demoFeatureAccess(demo) : await getDeckFeatureAccess(deckId);
+      const access = demo ? demoFeatureAccess(demo) : await getDeckFeatureAccess(deckId, { link: req.immersaAccess?.accessLink });
       if (!canUseFeature(access, feature)) {
         return res.status(403).json({ error: "Disponible en planes de pago", code: "PLAN_FEATURE_LOCKED", feature });
       }
@@ -2670,6 +2712,24 @@ app.use(express.static(PUBLIC_DIR));
 io.use(betterAuthCompatibilityBridge.socketMiddleware);
 io.on("connection", (socket) => {
   eventHubAdminInteractions?.attach(socket);
+  let fullWatchRoom = null;
+  if (businessBenefits) socket.on("full:watch", async (input = {}) => {
+    const { id, role, proof } = input || {};
+    try {
+      const row = await businessBenefits.fullRoom(id);
+      if (!row || !validRoomProof(row, role, proof)) return socket.emit("full:unavailable");
+      const room = fullWatcherRoom(id, role);
+      if (fullWatchRoom && fullWatchRoom !== room) return socket.emit("full:unavailable");
+      fullWatchRoom = room;
+      await socket.join(room);
+      // Read after subscribing so a switch racing the initial join is visible.
+      const current = await businessBenefits.fullRoom(id);
+      if (current) socket.emit("full:state", await fullRoomState(current, role));
+    } catch (error) {
+      console.error("[full] No se pudo abrir el evento", error);
+      socket.emit("full:unavailable");
+    }
+  });
   let currentRoomKey = null;
   let currentRole = null;
   let currentSessionId = null;
@@ -2689,6 +2749,7 @@ io.on("connection", (socket) => {
 
   socket.use(([eventName], next) => {
     if (currentFeatureAccess.commercialEvent?.endsAt <= Date.now()) return socket.disconnect(true);
+    if (getSessionByRoomKey(currentRoomKey)?.retiredFull) return socket.disconnect(true);
     if ((currentCommercialDemo || currentFeatureAccess.commercialEvent) && eventName === "selfie:start" && !currentFeatureAccess.capabilities[PING]) {
       socket.emit("plan:feature_locked", { feature: PING, message: "Tarjetas PING no está disponible para este producto." });
       return;
@@ -2789,6 +2850,12 @@ io.on("connection", (socket) => {
     const joinedDeckId = normalizeDeckId(deckId);
     const joinedRoomKey = getRoomKey(joinedSessionId, joinedDeckId);
     const linkRole = role === "presenter" ? "speaker" : role;
+    let fullLink;
+    if (FULL_SESSION_ID.test(joinedSessionId)) {
+      fullLink = (await businessBenefits?.resolveFull(String(liveShopToken || "")))?.accessLink;
+      if (fullLink?.role !== linkRole || fullLink?.session_id !== joinedSessionId || fullLink?.deck_id !== joinedDeckId
+        || (currentRoomKey && currentRoomKey !== joinedRoomKey)) return socket.disconnect(true);
+    }
     if (DEMO_SESSION_ID.test(joinedSessionId)) {
       const demo = await commercialRepository?.resolveDemo(String(liveShopToken || ""));
       const link = demo?.accessLink;
@@ -2806,12 +2873,13 @@ io.on("connection", (socket) => {
     }
     let access;
     try {
-      access = currentCommercialDemo ? demoFeatureAccess(currentCommercialDemo) : await getStageFeatureAccess(joinedDeckId);
+      access = currentCommercialDemo ? demoFeatureAccess(currentCommercialDemo) : await getStageFeatureAccess(joinedDeckId, fullLink);
     } catch (error) {
       access = featureAccessForPlan("FREE");
       console.error("Unable to resolve live plan features", error);
     }
-    if (access.commercialEvent) {
+    if (fullLink && !access.commercialEvent) return socket.disconnect(true);
+    if (access.commercialEvent && !fullLink) {
       const token = String(liveShopToken || "");
       const resolved = role === "audience" && token.startsWith("p_")
         ? await accessLinkHandlers.resolvePublicAudienceLink(token)
@@ -2820,10 +2888,12 @@ io.on("connection", (socket) => {
         || (currentRoomKey && currentRoomKey !== joinedRoomKey) || access.commercialEvent.endsAt <= Date.now()) {
         return socket.disconnect(true);
       }
+    } else if (!access.commercialEvent && currentFeatureAccess.commercialEvent) {
+      return socket.disconnect(true);
+    }
+    if (access.commercialEvent) {
       clearTimeout(eventExpiryTimer);
       expireCommercialEvent(access.commercialEvent.endsAt);
-    } else if (currentFeatureAccess.commercialEvent) {
-      return socket.disconnect(true);
     }
     if (!socket.connected) return;
     currentFeatureAccess = access;
@@ -2912,8 +2982,9 @@ io.on("connection", (socket) => {
     let registration = null;
     if (role === "audience" && audienceRegistrationRepository && !currentCommercialDemo) {
       try {
-        const config = await audienceRegistrationRepository.config(joinedDeckId);
-        registration = await audienceRegistrationRepository.verify(joinedDeckId, audienceId, registrationToken);
+        const registrationDeck = fullLink?.commercialFull.registrationDeckId || joinedDeckId;
+        const config = await audienceRegistrationRepository.config(registrationDeck);
+        registration = await audienceRegistrationRepository.verify(registrationDeck, audienceId, registrationToken);
         if (config.mode === "required" && !registration) {
           socket.emit("audience:registration_required", { message: "Completa el registro para entrar a esta presentación." });
           return socket.disconnect(true);
@@ -2924,6 +2995,7 @@ io.on("connection", (socket) => {
         return socket.disconnect(true);
       }
     }
+    if (!socket.connected || session.retiredFull) return socket.disconnect(true);
     socket.join(currentRoomKey);
     socket.join(getRoleRoomKey(currentRoomKey, role));
 
