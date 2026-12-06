@@ -367,16 +367,18 @@ function attachImageZoom(surface, image, { onChange, doubleTapScale = 1 } = {}) 
     setTransform(1);
   };
 }
-function fullscreenElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+const fullAudienceViewport = window.ImmersaFullViewport;
+const audienceFullscreenDocument = fullAudienceViewport?.ownerDocument || document;
+function fullscreenElement() { return audienceFullscreenDocument.fullscreenElement || audienceFullscreenDocument.webkitFullscreenElement || null; }
 async function toggleFullscreen() {
   try {
     const active = fullscreenElement();
     if (active) {
-      const exit = document.exitFullscreen || document.webkitExitFullscreen;
-      if (exit) await Promise.resolve(exit.call(document));
+      const exit = audienceFullscreenDocument.exitFullscreen || audienceFullscreenDocument.webkitExitFullscreen;
+      if (exit) await Promise.resolve(exit.call(audienceFullscreenDocument));
       return;
     }
-    const target = document.documentElement;
+    const target = fullAudienceViewport || document.documentElement;
     const request = target?.requestFullscreen || target?.webkitRequestFullscreen;
     if (request) await Promise.resolve(request.call(target));
   } catch (_error) {}
@@ -496,6 +498,13 @@ document.addEventListener("keydown", (event) => {
 });
 document.addEventListener("fullscreenchange", updateFullscreenButton);
 document.addEventListener("webkitfullscreenchange", updateFullscreenButton);
+if (fullAudienceViewport) {
+  window.addEventListener("message", (event) => {
+    if (event.origin === location.origin && event.source === window.parent
+      && event.data === "immersa:full-fullscreen-change") updateFullscreenButton();
+  });
+  updateFullscreenButton();
+}
 socket.on("audience:registration_required", payload => {
   window.ImmersaAudienceWelcome?.clear();
   connectionNotice.textContent = payload.message;
@@ -515,7 +524,12 @@ socket.on("plan:audience_limit", (payload = {}) => {
   audienceAccessMessage = tr('audience.connection.limit');
   setConnectionNotice(true);
 });
-socket.on("disconnect", () => setConnectionNotice(true));
+let replacingFullDeck = false;
+socket.on("full:deck-replaced", () => {
+  replacingFullDeck = true;
+  setConnectionNotice(false);
+});
+socket.on("disconnect", () => { if (!replacingFullDeck) setConnectionNotice(true); });
 socket.io?.on?.("reconnect_error", () => setConnectionNotice(true));
 socket.io?.on?.("reconnect_failed", () => setConnectionNotice(true));
 returnToEventProgramIfClosed();

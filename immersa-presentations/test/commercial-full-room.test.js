@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const vm = require("node:vm");
 const { randomUUID } = require("node:crypto");
 const { BusinessBenefits } = require("../commercial/business-benefits");
 const { baseCatalog, commercialEnabled } = require("../commercial/catalog");
@@ -30,6 +31,62 @@ test("Full keeps one signed audience room and replaces all operational links on 
   assert.equal(links.audience.commercialFull.conditions.connections, 300);
   assert.equal(roomState(next, "audience", now).deckIds, undefined);
   assert.equal(roomState(next, "audience", now + 60_000).path, null);
+});
+
+test("Full keeps the previous frame visible during slow and superseded Deck loads", async () => {
+  const source = await fs.readFile(path.join(__dirname, "../public/commercial/full-room.js"), "utf8");
+  const origin = "https://beta.immersalive.com";
+  const frames = [];
+  const windowEvents = {};
+  const socketEvents = {};
+  function element() {
+    const classes = new Set();
+    return {
+      dataset: {}, contentWindow: {}, hidden: false,
+      classList: { add: (value) => classes.add(value), remove: (value) => classes.delete(value), contains: (value) => classes.has(value) },
+      addEventListener() {}, setAttribute() {}, removeAttribute() {},
+      remove() { frames.splice(frames.indexOf(this), 1); },
+      querySelector: element
+    };
+  }
+  const retry = element();
+  const nodes = {
+    fullControls: element(), fullDeckForm: element(), fullStatus: element(), fullSwitchRetry: retry,
+    fullPresentation: { prepend: (frame) => frames.unshift(frame) }
+  };
+  vm.runInNewContext(source, {
+    document: { getElementById: (id) => nodes[id], createElement: element, addEventListener() {} },
+    location: { pathname: "/full/event/audience/proof", origin },
+    io: () => ({ emit() {}, on: (event, handler) => { socketEvents[event] = handler; } }),
+    window: { addEventListener: (event, handler) => { windowEvents[event] = handler; } },
+    setTimeout: () => 1, clearTimeout() {}
+  });
+  const change = (revision, path) => socketEvents["full:state"]({
+    status: path ? "live" : "ended", revision, serverNow: revision, endsAt: 10_000, path
+  });
+  const report = (frame, data, fromOrigin = origin) => windowEvents.message({ source: frame.contentWindow, data, origin: fromOrigin });
+  change(0, "/p_open");
+  const initial = frames[0];
+  report(initial, "immersa:full-slide-ready");
+  change(1, "/p_wait");
+  const slow = frames[0];
+  assert.equal(slow.classList.contains("full-frame-preparing"), true);
+  assert.equal(initial.classList.contains("full-frame-preparing"), false);
+  assert.equal(frames.length, 2);
+  change(2, "/p_latest");
+  const latest = frames[0];
+  report(slow, "immersa:full-slide-ready");
+  report(latest, "immersa:full-slide-ready", "https://other.example");
+  assert.equal(latest.classList.contains("full-frame-preparing"), true);
+  report(latest, "immersa:full-slide-error");
+  assert.equal(retry.hidden, false);
+  assert.equal(frames[1], initial);
+  report(latest, "immersa:full-slide-ready");
+  assert.deepEqual(frames, [latest]);
+  assert.equal(latest.inert, false);
+  assert.equal(retry.hidden, true);
+  change(3, null);
+  assert.equal(frames.length, 0);
 });
 
 test("Beta switches the same audience watcher from one Deck to the next", {
@@ -90,6 +147,7 @@ test("Beta switches the same audience watcher from one Deck to the next", {
     assert.equal(second.revision, 1);
     const closing = await fetch(root + second.path);
     assert.equal(closing.status, 200);
+    assert.equal(closing.headers.get("link"), "</decks/" + deckIds[1] + "/slides/test.png>; rel=preload; as=image");
     assert.match(await closing.text(), new RegExp('"deck":"' + deckIds[1] + '"'));
     assert.equal((await fetch(root + first.path)).status, 404);
   } finally {

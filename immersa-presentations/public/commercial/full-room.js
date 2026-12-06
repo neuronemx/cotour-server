@@ -7,10 +7,78 @@
   const audienceLink = document.getElementById("fullAudienceLink");
   const status = document.getElementById("fullStatus");
   const presentation = document.getElementById("fullPresentation");
+  const retry = document.getElementById("fullSwitchRetry");
+  let visibleFrame = null;
+  let pendingFrame = null;
+  let pendingTimeout;
   let state;
   let timer;
   let busy = false;
   const subscribe = () => socket.emit("full:watch", { id, role, proof });
+
+  function cancelPending() {
+    clearTimeout(pendingTimeout);
+    pendingFrame?.remove();
+    pendingFrame = null;
+    retry.hidden = true;
+  }
+
+  function showFrame(frame) {
+    visibleFrame?.remove();
+    frame.classList.remove("full-frame-preparing");
+    frame.removeAttribute("aria-hidden");
+    frame.inert = false;
+    visibleFrame = frame;
+  }
+
+  function openFrame(path) {
+    cancelPending();
+    if (!path) {
+      visibleFrame?.remove();
+      visibleFrame = null;
+      return;
+    }
+    const frame = document.createElement("iframe");
+    frame.title = role === "audience" ? "Presentación de IMMERSA Full" : "Controles de IMMERSA Full";
+    frame.allow = "autoplay; fullscreen; camera; microphone";
+    frame.allowFullscreen = true;
+    frame.src = path;
+    if (visibleFrame?.dataset.slideReady === "true") {
+      visibleFrame.inert = true;
+      visibleFrame.contentDocument?.querySelectorAll("audio, video").forEach((media) => media.pause());
+      frame.classList.add("full-frame-preparing");
+      frame.setAttribute("aria-hidden", "true");
+      frame.inert = true;
+      pendingFrame = frame;
+      pendingTimeout = setTimeout(() => { retry.hidden = false; }, 15000);
+    } else {
+      showFrame(frame);
+    }
+    presentation.prepend(frame);
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.origin !== location.origin) return;
+    if (event.source === visibleFrame?.contentWindow && event.data === "immersa:full-slide-ready") {
+      visibleFrame.dataset.slideReady = "true";
+    }
+    if (!pendingFrame || event.source !== pendingFrame.contentWindow) return;
+    if (event.data === "immersa:full-slide-error") {
+      retry.hidden = false;
+    } else if (event.data === "immersa:full-slide-ready") {
+      clearTimeout(pendingTimeout);
+      pendingFrame.dataset.slideReady = "true";
+      showFrame(pendingFrame);
+      pendingFrame = null;
+      retry.hidden = true;
+    }
+  });
+  retry.querySelector("button").addEventListener("click", () => openFrame(state?.path));
+  function notifyFullscreen() {
+    visibleFrame?.contentWindow.postMessage("immersa:full-fullscreen-change", location.origin);
+  }
+  document.addEventListener("fullscreenchange", notifyFullscreen);
+  document.addEventListener("webkitfullscreenchange", notifyFullscreen);
 
   function apply(next) {
     if (state && (next.revision < state.revision
@@ -26,15 +94,7 @@
       deck.replaceChildren(...next.deckIds.map(({ id, title }) => new Option(title, id)));
       deck.value = next.deckId;
     }
-    if (!next.path) presentation.replaceChildren();
-    else if (state?.path !== next.path) {
-      const frame = document.createElement("iframe");
-      frame.title = role === "audience" ? "Presentación de IMMERSA Full" : "Controles de IMMERSA Full";
-      frame.allow = "autoplay; fullscreen; camera; microphone";
-      frame.allowFullscreen = true;
-      frame.src = next.path;
-      presentation.replaceChildren(frame);
-    }
+    if (state?.path !== next.path) openFrame(next.path);
     state = next;
     status.textContent = next.status === "scheduled" ? "El evento empieza el " + new Date(next.startsAt).toLocaleString("es-MX") + "."
       : next.status === "ended" ? "El evento terminó." : "";

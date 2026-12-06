@@ -268,6 +268,15 @@ function injectRoleContext(html, context) {
   return script + '\n' + html;
 }
 
+function preloadFullFirstSlide(res, accessLink, deckResult) {
+  if (!accessLink.commercialFull) return;
+  const source = deckResult.manifest.slides?.[0]?.src;
+  if (typeof source !== 'string' || !/^[a-z0-9][a-z0-9_./-]*\.(?:jpe?g|png|webp|svg)(?:\?[a-z0-9&=_.%+-]+)?$/i.test(source)
+    || source.split('/').includes('..')) return;
+  const deckPath = '/decks/' + encodeURIComponent(deckResult.deck.deckId) + '/';
+  res.append('Link', '<' + deckPath + source + '>; rel=preload; as=image');
+}
+
 function base64UrlEncode(value) {
   return Buffer.from(value).toString('base64url');
 }
@@ -558,7 +567,8 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
         if (result.error) return res.status(result.status).json({ error: result.error });
         if (result.accessLink.role !== requiredRole) return res.status(403).json({ error: 'Role not allowed for this experience' });
 
-        const deck = await findDeckForAccessLink(result.accessLink, deckDirs);
+        const deckResult = await findDeckManifestForAccessLink(result.accessLink, deckDirs);
+        const deck = deckResult?.deck;
         if (!deck) return res.status(404).json({ error: 'Presentation not found' });
         const featureAccess = typeof resolveDeckFeatureAccess === 'function'
           ? await resolveDeckFeatureAccess(deck.deckId, result.accessLink)
@@ -583,6 +593,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
           const context = relatedRoleContext(req, result.accessLink, deck, result.relatedLinks, featureAccess);
           res.setHeader('Cache-Control', 'no-store');
           res.setHeader('Referrer-Policy', 'no-referrer');
+          preloadFullFirstSlide(res, result.accessLink, deckResult);
           res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName(requiredRole), createRoleAccessValue({ accessLink: result.accessLink, deck, route }), req));
           const assets = result.accessLink.commercialFull && rolePageAssets?.({ req, accessLink: result.accessLink, deck });
           const page = injectRoleContext(html, context);
@@ -649,7 +660,8 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
       const result = await findActivePublicAudienceLink(publicId);
       if (result.error) return res.status(result.status).json({ error: result.error });
 
-      const deck = await findDeckForAccessLink(result.accessLink, deckDirs);
+      const deckResult = await findDeckManifestForAccessLink(result.accessLink, deckDirs);
+      const deck = deckResult?.deck;
       if (!deck) return res.status(404).json({ error: 'Presentation not found' });
       if (!audienceIndexPath) return res.status(500).json({ error: 'Audience experience is not configured' });
 
@@ -657,6 +669,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
         const html = await fs.promises.readFile(audienceIndexPath, 'utf8');
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Referrer-Policy', 'no-referrer');
+        preloadFullFirstSlide(res, result.accessLink, deckResult);
         res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName('audience'), createRoleAccessValue({ accessLink: result.accessLink, deck, route: 'audience' }), req));
         const full = result.accessLink.commercialFull;
         const registration = full && await audienceRegistration?.config(full.registrationDeckId);

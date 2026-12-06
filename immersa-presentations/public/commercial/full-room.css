@@ -8,4 +8,8 @@ button { background: #6636dd; border: 1px solid #8258ee; color: #fff; cursor: po
 button:disabled { opacity: 0.55; cursor: default; }
 main { position: relative; flex: 1; }
 iframe { position: absolute; inset: 0; border: 0; width: 100%; height: 100%; }
+.full-frame-preparing { visibility: hidden; }
+#fullPresentation:fullscreen { width: 100%; height: 100%; background: #101124; }
+#fullPresentation:-webkit-full-screen { width: 100%; height: 100%; background: #101124; }
+#fullSwitchRetry { position: absolute; z-index: 1; right: 12px; bottom: 12px; padding: 8px 10px; border-radius: 8px; background: #101124; }
 p { padding: 0 16px; }
