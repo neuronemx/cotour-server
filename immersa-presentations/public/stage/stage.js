@@ -760,7 +760,7 @@ socket.on("interaction:closed", () => { activeInteraction = null; interactionRes
 socket.on("deck:slide_order_changed", () => window.location.reload());
 function getPresentationJoinPayload() {
   if (!baseManifest) return {};
-  return { session: sessionId, deck: deckId, role: "stage", slideRevision: baseManifest.slideRevision };
+  return { session: sessionId, deck: deckId, role: "stage", liveShopToken: roleOpenContext.access_token, slideRevision: baseManifest.slideRevision };
 }
 
 syncStageThumbsMode();

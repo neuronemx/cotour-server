@@ -103,7 +103,7 @@ test("Audio React state is independently synchronized and controlled", () => {
   assert.match(server, /reaction: nextReaction/);
   assert.match(server, /emit\("audio-react:state", session\.audioReact\)/);
   assert.doesNotMatch(server, /allowed\.has\(String\(resource\.id\)\)/);
-  assert.match(presenter, /audioReactState\.available \? \["audio", "video", "fx", "react"\] : \["audio", "video", "fx"\]/);
+  assert.match(presenter, /audioReactState\.available \? \["react"\] : \[\]/);
   assert.doesNotMatch(presenter, /data-react-next/);
   assert.doesNotMatch(presenter, /data-react-toggle/);
   assert.match(presenter, /Medio corriendo/);

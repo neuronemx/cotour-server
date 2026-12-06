@@ -410,8 +410,8 @@ test("el acceso FREE de un ponente invitado se limita al Event Stage de su Deck 
   assert.match(server, /async function getStageFeatureAccess\(deckId\)/);
   assert.match(server, /eventHubRepository\?\.getStageControlForDeck\(deckId\)/);
   assert.match(server, /\[CAPABILITIES\.ACCESS_BACKSTAGE\]: true/);
-  assert.match(server, /resolveDeckFeatureAccess: getStageFeatureAccess/);
-  assert.match(server, /currentFeatureAccess = await getStageFeatureAccess\(joinedDeckId\)/);
+  assert.match(server, /resolveDeckFeatureAccess: \(deckId, link\) => link\?\.commercialDemo\s*\? demoFeatureAccess\(link\.commercialDemo\)\s*: getStageFeatureAccess\(deckId\)/);
+  assert.match(server, /currentFeatureAccess = currentCommercialDemo \? demoFeatureAccess\(currentCommercialDemo\) : await getStageFeatureAccess\(joinedDeckId\)/);
   assert.match(admin, /Quitar Deck/);
   assert.match(admin, /El Deck no se borrará de la cuenta del ponente/);
 });

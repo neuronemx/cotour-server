@@ -157,6 +157,6 @@ test("Beta serves the FX runtime before Screen and preserves the FX category alo
   const fxScript = html.indexOf('/shared/audiovisual-fx.js?v=1');
   const screenScript = html.indexOf('/screen/screen.js?v=');
   assert.ok(fxScript >= 0 && screenScript > fxScript);
-  assert.match(presenter, /\["audio", "video", "fx"\]/);
+  assert.match(presenter, /\["audio", \.\.\.\(videoAllowed \? \["video"\] : \[\]\), \.\.\.\(fxAllowed \? \["fx"\] : \[\]\)/);
   assert.match(read("public/presenter/presenter.css"), /grid-template-columns:repeat\(auto-fit,minmax\(0,1fr\)\)/);
 });

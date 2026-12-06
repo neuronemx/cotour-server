@@ -1,0 +1,177 @@
+const { CAPABILITIES, featureAccessForPlan } = require("../auth/plan-features");
+const { BETA_ENVIRONMENT_ID, SPONSORS } = require("../auth/commercial-capabilities");
+
+const FLOATING_VIDEO = "floating-video";
+const FX = "fx";
+const PING = "cards.ping";
+const BETA_MODE = "beta";
+const DEMO_FEATURES = Object.freeze({
+  [SPONSORS]: "Patrocinadores",
+  [FLOATING_VIDEO]: "Videos Flotantes",
+  [FX]: "FX",
+  [CAPABILITIES.POLLS_RUN]: "Encuestas",
+  [CAPABILITIES.QNA_RUN]: "Q&A",
+  [CAPABILITIES.TRIVIA_RUN]: "Trivias y evaluaciones",
+  [CAPABILITIES.RAFFLES_RUN]: "Sorteos",
+  [CAPABILITIES.MULTILANGUAGE_MANAGE]: "Multilenguaje",
+  [CAPABILITIES.GAMES_RUN]: "Juegos",
+  [PING]: "Tarjetas PING"
+});
+
+const plan = (id, name, conditions = {}) => ({ id, name, active: true, conditions });
+const product = (id, name, plans, capabilities, options = {}) => ({
+  id, name, plans, capabilities, active: true, demo: true, ...options
+});
+const baseCatalog = {
+  products: [
+    product("individual", "Individual", [
+      plan("free", "Free", { connections: 25, monthlyMXN: 0, annualMXN: 0 }),
+      plan("speaker", "Speaker", { connections: 75, monthlyMXN: 999, annualMXN: 9990 }),
+      plan("speaker-pro", "Speaker Pro", { connections: 150, monthlyMXN: 2499, annualMXN: 24990 })
+    ], {}),
+    product("business", "Business", [plan("business", "Business", { connections: 50 })], { [FLOATING_VIDEO]: true, [FX]: true },
+      { benefit: { minimumLicenses: 3, whiteLabel: true, annualProduct: "full", annualPlan: "full-300" } }),
+    product("full", "Full", [
+      plan("full-300", "Full 300", { connections: 300, eventMXN: 18000, validityDays: 30 }),
+      plan("full-500", "Full 500", { connections: 500, eventMXN: 30000, validityDays: 30 }),
+      plan("custom", "Full a medida", { validityDays: 30 })
+    ], { [SPONSORS]: true, [FLOATING_VIDEO]: true, [FX]: true }),
+    product("events", "Eventos", [
+      plan("events-5k", "Eventos 5K", { impacts: 5000, annualMXN: 70000 }),
+      plan("events-20k", "Eventos 20K", { impacts: 20000, annualMXN: 240000 }),
+      plan("events-50k", "Eventos 50K", { impacts: 50000, annualMXN: 500000 })
+    ], { [SPONSORS]: true, [FLOATING_VIDEO]: true, [FX]: true }, { demo: false })
+  ]
+};
+const CONDITION_FIELDS = [
+  "connections", "decks", "storageMiB", "impacts", "validityDays", "monthlyMXN", "annualMXN", "eventMXN"
+];
+const DEMO_BETA_CAPABILITIES = Object.fromEntries(Object.keys(DEMO_FEATURES).map((key) => [key, true]));
+const PRO_CAPABILITIES = featureAccessForPlan("SPEAKER_PRO").capabilities;
+const DEFAULT_PRODUCT_CAPABILITIES = Object.fromEntries(Object.keys(DEMO_FEATURES).map((key) => [key, PRO_CAPABILITIES[key] === true]));
+
+function commercialEnabled(env = process.env) {
+  return env.RAILWAY_ENVIRONMENT_ID === BETA_ENVIRONMENT_ID;
+}
+
+function catalogError(message, statusCode = 400) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+function record(value) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function identifier(value) {
+  if (typeof value !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(value)) {
+    throw catalogError("Usa un identificador de hasta 40 caracteres con letras minúsculas, números y guiones.");
+  }
+  return value;
+}
+
+function textLabel(value) {
+  if (typeof value !== "string" || !value.trim() || value.trim().length > 80) {
+    throw catalogError("El nombre debe tener entre 1 y 80 caracteres.");
+  }
+  return value.trim();
+}
+
+function validatedCapabilities(value) {
+  if (!record(value) || Object.entries(value).some(([key, enabled]) => !Object.hasOwn(DEMO_FEATURES, key) || typeof enabled !== "boolean")) {
+    throw catalogError("La configuración de capacidades no es válida.");
+  }
+  return { ...value };
+}
+
+function validatedConditions(value) {
+  if (!record(value)) throw catalogError("Las condiciones del plan no son válidas.");
+  return Object.fromEntries(Object.entries(value).map(([key, amount]) => {
+    if (!CONDITION_FIELDS.includes(key) || !Number.isSafeInteger(amount) || amount < 0 || amount > 1000000000) {
+      throw catalogError("Revisa los importes y límites del plan.");
+    }
+    return [key, amount];
+  }));
+}
+
+function validateCatalog(input) {
+  if (!Array.isArray(input?.products) || !input.products.length || input.products.length > 50) {
+    throw catalogError("El catálogo debe contener entre 1 y 50 productos.");
+  }
+  const products = input.products.map((entry) => {
+    if (!record(entry) || typeof entry.active !== "boolean" || typeof entry.demo !== "boolean" || !Array.isArray(entry.plans) || entry.plans.length > 50) {
+      throw catalogError("La configuración del producto no es válida.");
+    }
+    const id = identifier(entry.id);
+    if (id === BETA_MODE) throw catalogError("Beta está reservado para el modo experimental.");
+    const plans = entry.plans.map((item) => {
+      if (!record(item) || typeof item.active !== "boolean") throw catalogError("La configuración del plan no es válida.");
+      return {
+        id: identifier(item.id), name: textLabel(item.name), active: item.active,
+        conditions: validatedConditions(item.conditions ?? {}),
+        capabilities: validatedCapabilities(item.capabilities ?? {})
+      };
+    });
+    if (new Set(plans.map((item) => item.id)).size !== plans.length) throw catalogError("Los identificadores de plan deben ser únicos por producto.");
+    const benefit = entry.benefit ?? null;
+    if (benefit && (!record(benefit) || !Number.isSafeInteger(benefit.minimumLicenses) || benefit.minimumLicenses < 1
+      || typeof benefit.whiteLabel !== "boolean")) throw catalogError("El beneficio comercial no es válido.");
+    return {
+      id, name: textLabel(entry.name), active: entry.active, demo: entry.demo && id !== "events",
+      capabilities: { ...DEFAULT_PRODUCT_CAPABILITIES, ...validatedCapabilities(entry.capabilities ?? {}) }, plans,
+      benefit: benefit ? {
+        minimumLicenses: benefit.minimumLicenses, whiteLabel: benefit.whiteLabel,
+        annualProduct: identifier(benefit.annualProduct), annualPlan: identifier(benefit.annualPlan)
+      } : null
+    };
+  });
+  if (new Set(products.map((entry) => entry.id)).size !== products.length) throw catalogError("Los identificadores de producto deben ser únicos.");
+  for (const product of products) {
+    const b = product.benefit;
+    if (b && !products.find((item) => item.id === b.annualProduct)?.plans.some((item) => item.id === b.annualPlan)) {
+      throw catalogError("El plan anual del beneficio debe existir en el catálogo.");
+    }
+  }
+  return { products };
+}
+
+function availableDemos({ products }) {
+  return [{ id: BETA_MODE, name: "Beta" }, ...products
+    .filter((entry) => entry.active && entry.demo && entry.id !== "events")
+    .map(({ id, name }) => ({ id, name }))];
+}
+
+function demoSnapshot(catalog, id) {
+  const choice = availableDemos(catalog).find((entry) => entry.id === id);
+  if (!choice) throw catalogError("El producto no está disponible para demostración.", 404);
+  const entry = catalog.products.find((item) => item.id === id);
+  const plan = id === "individual" ? entry.plans.find((item) => item.id === "speaker-pro") : null;
+  return {
+    ...choice,
+    capabilities: id === BETA_MODE ? DEMO_BETA_CAPABILITIES : { ...entry.capabilities, ...plan?.capabilities }
+  };
+}
+
+function demoFeatureAccess(snapshot) {
+  const { capabilities } = featureAccessForPlan("SPEAKER_PRO");
+  Object.assign(capabilities, { [SPONSORS]: false, [FLOATING_VIDEO]: false, [FX]: false }, snapshot.capabilities);
+  capabilities[CAPABILITIES.POLLS_CONFIGURE] = capabilities[CAPABILITIES.POLLS_RUN];
+  capabilities[CAPABILITIES.ASSESSMENTS_RUN] = capabilities[CAPABILITIES.TRIVIA_RUN];
+  capabilities[CAPABILITIES.METRICS_BASIC] = false;
+  capabilities[CAPABILITIES.METRICS_EXPORT] = false;
+  return {
+    plan: "SPEAKER_PRO",
+    capabilities,
+    features: {
+      ...capabilities,
+      interactions: [CAPABILITIES.POLLS_RUN, CAPABILITIES.QNA_RUN, CAPABILITIES.TRIVIA_RUN, CAPABILITIES.RAFFLES_RUN]
+        .some((key) => capabilities[key]),
+      metrics: false
+    },
+    commercialDemo: { product: snapshot.id, name: snapshot.name }
+  };
+}
+
+module.exports = {
+  baseCatalog: validateCatalog(baseCatalog), availableDemos, catalogError, commercialEnabled,
+  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, validateCatalog
+};

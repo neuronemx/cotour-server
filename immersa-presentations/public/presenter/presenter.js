@@ -420,6 +420,9 @@ function renderAudiovisualPanel(force = false) {
   if (!force && audiovisualRevealResourceId) return;
   ensureAudiovisualUi();
   if (audiovisualTab === "react") audiovisualTab = "audio";
+  const videoAllowed = !roleOpenContext.commercialDemo || planCapabilities["floating-video"] === true;
+  const fxAllowed = !roleOpenContext.commercialDemo || planCapabilities.fx === true;
+  if ((audiovisualTab === "video" && !videoAllowed) || (audiovisualTab === "fx" && !fxAllowed)) audiovisualTab = "audio";
   const isFxTab = audiovisualTab === "fx";
   const type = audiovisualTab === "video" || isFxTab ? "video" : "audio";
   const state = audiovisualChannel(type);
@@ -429,7 +432,7 @@ function renderAudiovisualPanel(force = false) {
   const playlists = isFxTab ? [] : buildLocalPlaylistCards(localItems);
   const localSingles = localItems.filter((item) => !item.playlist?.id);
   const remote = audiovisualResources.filter(matchesTab);
-  const tabTypes = audioReactState.available ? ["audio", "video", "fx", "react"] : ["audio", "video", "fx"];
+  const tabTypes = ["audio", ...(videoAllowed ? ["video"] : []), ...(fxAllowed ? ["fx"] : []), ...(audioReactState.available ? ["react"] : [])];
   const tabs = tabTypes.map((tab) => { const isReact = tab === "react"; const label = tab === "audio" ? "Audio" : tab === "video" ? "Video" : tab === "fx" ? "FX" : "React"; const channel = audiovisualChannel(tab === "fx" ? "video" : tab); const live = !isReact && ["playing", "fading"].includes(channel.status) && (channel.resource?.category === "fx") === (tab === "fx"); const selected = audiovisualTab === tab && (!isReact || audioReactState.enabled); return '<button class="audiovisual-tab ' + (selected ? 'is-selected' : '') + (live ? ' is-playing' : '') + (isReact && audioReactState.enabled ? ' is-reacting' : '') + '" data-av-tab="' + tab + '" title="' + label + '">' + audiovisualTabIcon(tab) + '<span>' + label + '</span>' + (isReact ? '<b class="audio-react-tab-status">' + (audioReactState.enabled ? "On" : "Off") + '</b>' : "") + '</button>'; }).join("");
   let body = "";
   if (audiovisualTab === "react") {
@@ -809,7 +812,7 @@ function ensureInteractionsShell() {
   interactionShell = window.ImmersaInteractionsShell.create({
     root: interactionShellMount,
     categoryEnabled: {
-      selfie: planAllows("polls.run"),
+      selfie: planAllows("polls.run") && (!roleOpenContext.commercialDemo || planCapabilities["cards.ping"] === true),
       polls: planAllows("polls.run"),
       qna: planAllows("qna.run"),
       assessments: planAllows("assessments.run"),

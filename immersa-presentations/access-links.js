@@ -2,8 +2,10 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { readDeckSlideOrder } = require('./deck-slide-order');
+const { DEMO_ACCESS_TOKEN, DEMO_PUBLIC_ID } = require('./commercial/repository');
 
 const ACCESS_TOKEN_PATTERN = /^a_[a-z0-9]{10}$/;
+const isAccessToken = (token) => ACCESS_TOKEN_PATTERN.test(token) || DEMO_ACCESS_TOKEN.test(token);
 const PUBLIC_ID_PATTERN = /^p_[a-z0-9]+$/;
 const TOKEN_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const VALID_ROLES = new Set(['speaker', 'stage', 'audience', 'screen', 'viewer']);
@@ -240,6 +242,7 @@ function relatedRoleContext(req, accessLink, deck, relatedLinks = {}, featureAcc
     demo_role: deck?.systemDemo?.role || "",
     plan: featureAccess.plan || "FREE",
     features: featureAccess.features || { interactions: false, metrics: false },
+    ...(featureAccess.commercialDemo ? { commercialDemo: featureAccess.commercialDemo } : {}),
     presentation_session_id: accessLink.presentation_session_id || relatedLinks.screen?.presentation_session_id || '',
     public_id: relatedLinks.audience?.public_id || '',
     public_url: publicPath ? absoluteUrl(req, publicPath) : '',
@@ -341,6 +344,7 @@ function injectPublicAudienceContext(html, accessLink, deck, presentationSession
     session: accessLink.session_id,
     deck: deck.deckId,
     presentation_session_id: presentationSessionId,
+    ...(accessLink.commercialDemo ? { commercialDemo: { product: accessLink.commercialDemo.id, name: accessLink.commercialDemo.name } } : {}),
     ...(welcome ? { welcome: { title: deck.title, path: '/' + accessLink.public_id, registration } } : {})
   }).replace(/</g, '\\u003c');
   const script = '<script>window.IMMERSA_PUBLIC_OPEN = ' + context + ';</script>';
@@ -348,7 +352,7 @@ function injectPublicAudienceContext(html, accessLink, deck, presentationSession
   return script + '\n' + html;
 }
 
-function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publicDir, startScreenExecution = null, resolveDeckFeatureAccess = null, rolePageAssets = null, privateRoleTokens = null, audienceWelcome = false, audienceRegistration = null, decorateReferralPage = null }) {
+function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publicDir, startScreenExecution = null, resolveDeckFeatureAccess = null, rolePageAssets = null, privateRoleTokens = null, audienceWelcome = false, audienceRegistration = null, decorateReferralPage = null, resolveCommercialDemo = null }) {
   const storePath = path.join(dataDir, 'access-links.json');
   const deckDirs = [dataDecksDir, staticDecksDir];
   const audienceIndexPath = publicDir ? path.join(publicDir, 'audience', 'index.html') : null;
@@ -385,6 +389,9 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
   }
 
   async function findActiveAccessLink(accessToken) {
+    if (DEMO_ACCESS_TOKEN.test(accessToken)) {
+      return await resolveCommercialDemo?.(accessToken) || { status: 404, error: 'Demo link expired or not found' };
+    }
     if (!ACCESS_TOKEN_PATTERN.test(accessToken)) return { status: 404, error: 'Access link not found' };
 
     const accessLinks = await loadAccessLinks(storePath);
@@ -403,6 +410,9 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
 
   async function findActivePublicAudienceLink(publicId) {
     if (!PUBLIC_ID_PATTERN.test(publicId)) return { status: 404, error: 'Public link not found' };
+    if (DEMO_PUBLIC_ID.test(publicId)) {
+      return await resolveCommercialDemo?.(publicId) || { status: 404, error: 'Demo link expired or not found' };
+    }
 
     const accessLinks = await loadAccessLinks(storePath);
     const accessLink = accessLinks.find((link) => link.public_id === publicId);
@@ -526,7 +536,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
   function openRole(requiredRole, route) {
     return async (req, res, next) => {
       const accessToken = String(req.params.access_token || '').trim();
-      if (!ACCESS_TOKEN_PATTERN.test(accessToken)) return next();
+      if (!isAccessToken(accessToken)) return next();
 
       try {
         const result = await findActiveAccessLink(accessToken);
@@ -536,7 +546,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
         const deck = await findDeckForAccessLink(result.accessLink, deckDirs);
         if (!deck) return res.status(404).json({ error: 'Presentation not found' });
         const featureAccess = typeof resolveDeckFeatureAccess === 'function'
-          ? await resolveDeckFeatureAccess(deck.deckId)
+          ? await resolveDeckFeatureAccess(deck.deckId, result.accessLink)
           : { plan: 'DEMO', capabilities: { 'access.backstage': true }, features: { interactions: true, metrics: true } };
         if (requiredRole === 'stage' && featureAccess.capabilities?.['access.backstage'] !== true) {
           return res.status(403).json({
@@ -546,6 +556,15 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
           });
         }
 
+        const commercialDemo = Boolean(result.accessLink.commercialDemo);
+        if (commercialDemo) {
+          const html = await fs.promises.readFile(roleIndexPath(publicDir, route), 'utf8');
+          const context = relatedRoleContext(req, result.accessLink, deck, result.relatedLinks, featureAccess);
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Referrer-Policy', 'no-referrer');
+          res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName(requiredRole), createRoleAccessValue({ accessLink: result.accessLink, deck, route }), req));
+          return res.type('html').send(injectRoleContext(html, context));
+        }
         const accessLinks = await loadAccessLinks(storePath);
         const activeAccessLink = await bindScreenExecution(result.accessLink, deck, accessLinks);
         const audienceResult = ensureAudienceAccessLink(accessLinks, result.accessLink.session_id);
@@ -589,6 +608,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     try {
       const result = await findActivePublicAudienceLink(publicId);
       if (result.error) return res.status(result.status).json({ error: result.error });
+      if (result.accessLink.commercialDemo) return res.sendStatus(404);
       const deck = await findDeckForAccessLink(result.accessLink, deckDirs);
       if (!deck) return res.status(404).json({ error: 'Presentación no encontrada.' });
       return res.json(await audienceRegistration.register(deck.deckId, req.body || {}));
@@ -610,6 +630,13 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
       if (!deck) return res.status(404).json({ error: 'Presentation not found' });
       if (!audienceIndexPath) return res.status(500).json({ error: 'Audience experience is not configured' });
 
+      if (result.accessLink.commercialDemo) {
+        const html = await fs.promises.readFile(audienceIndexPath, 'utf8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName('audience'), createRoleAccessValue({ accessLink: result.accessLink, deck, route: 'audience' }), req));
+        return res.type('html').send(injectPublicAudienceContext(html, result.accessLink, deck));
+      }
       const accessLinks = await loadAccessLinks(storePath);
       const presentationSessionId = latestPresentationSessionId(accessLinks, result.accessLink.session_id);
       const registration = await audienceRegistration?.config(deck.deckId);
@@ -659,7 +686,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     const roles = new Set(allowedRoles.map((role) => String(role || '').trim()).filter(Boolean));
     return async (req, res, next) => {
       const accessToken = String(req.params?.access_token || '').trim();
-      if (!ACCESS_TOKEN_PATTERN.test(accessToken)) return res.status(404).json({ error: 'Access link not found' });
+      if (!isAccessToken(accessToken)) return res.status(404).json({ error: 'Access link not found' });
 
       try {
         const result = await findActiveAccessLink(accessToken);
@@ -682,7 +709,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     return async (req, res, next) => {
       const deckId = String(req.params?.[deckParam] || '').trim();
       const headerToken = String(req.headers['x-immersa-access-token'] || '').trim();
-      if (ACCESS_TOKEN_PATTERN.test(headerToken)) {
+      if (isAccessToken(headerToken)) {
         try {
           const result = await findActiveAccessLink(headerToken);
           if (!result.error && roles.includes(result.accessLink.role)) {

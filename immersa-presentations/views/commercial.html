@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comercial · IMMERSA Beta</title>
+  <link rel="stylesheet" href="/admin/accounts.css?v=3">
+  <link rel="stylesheet" href="/admin/commercial.css?v=1">
+</head>
+<body>
+  <header class="admin-header">
+    <a class="brand" href="/home">IMMERSA</a>
+    <h1>Comercial</h1>
+    <nav class="admin-nav" aria-label="Administración">
+      <a href="/admin/accounts">Cuentas</a>
+      <a href="/home">Volver a Home</a>
+    </nav>
+  </header>
+  <main>
+    <section class="commercial-card" aria-labelledby="demoTitle">
+      <h2 id="demoTitle">Demostración en Beta</h2>
+      <p>Abre el Deck Demo con las capacidades del producto. Comparte los enlaces de esa sesión con los demás roles.</p>
+      <form id="demoForm" class="commercial-row">
+        <label>Producto <select id="demoProduct" required></select></label>
+        <button class="primary" type="submit" disabled>Crear sesión demo</button>
+      </form>
+      <div id="demoLinks" class="role-links" hidden></div>
+      <p id="demoStatus" role="status"></p>
+    </section>
+    <section class="commercial-card" aria-labelledby="catalogTitle">
+      <div class="commercial-header">
+        <h2 id="catalogTitle">Catálogo comercial</h2>
+        <button id="saveCatalog" class="primary" disabled>Guardar cambios</button>
+      </div>
+      <p id="catalogStatus" role="status"></p>
+      <div class="commercial-row">
+        <label>Producto <select id="catalogProduct"></select></label>
+        <button id="addProduct" disabled>Nuevo producto</button>
+        <button id="copyProduct" disabled>Duplicar producto</button>
+      </div>
+      <div id="productDetails"></div>
+      <div id="planDetails"></div>
+      <details id="history" hidden>
+        <summary>Historial del catálogo</summary>
+        <form id="restoreForm" class="commercial-row">
+          <label>Revisión <select id="revisions"></select></label>
+          <button type="submit">Restaurar como nueva revisión</button>
+        </form>
+      </details>
+    </section>
+  </main>
+  <script src="/admin/commercial.js?v=1"></script>
+</body>
+</html>
