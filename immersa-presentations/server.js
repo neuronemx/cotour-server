@@ -2338,6 +2338,20 @@ app.use(createSelfieCollectionHttp({ store: selfieCollectionStore,
 app.get("/api/demo-session/decks/:deckId/slide-visibility", requireControllerDeck, handleDemoSessionSlideVisibility);
 app.put("/api/demo-session/decks/:deckId/slide-visibility", requireControllerDeck, handleDemoSessionSlideVisibility);
 app.get("/api/decks/:deckId/interactions", deckInteractionHandlers.getInteractions);
+app.get("/api/decks/:deckId/participation-access", ...requireDeckAccount, async (req, res, next) => {
+  try {
+    const access = await getDeckFeatureAccess(req.params.deckId);
+    const capabilities = [
+      CAPABILITIES.POLLS_CONFIGURE, CAPABILITIES.TRIVIA_RUN,
+      CAPABILITIES.ASSESSMENTS_RUN, CAPABILITIES.MULTILANGUAGE_MANAGE
+    ];
+    return res.set("Cache-Control", "no-store").json({
+      capabilities: Object.fromEntries(capabilities.map((key) => [key, canUseFeature(access, key)]))
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
 app.get("/api/decks/:deckId/audiovisual-library", deckInteractionHandlers.getDeckAudiovisualLibrary);
 app.put("/api/decks/:deckId/interactions", requireAccountOrControllerDeck, requireAccountAdjustmentCleared, requireDeckConfigurationWrite, deckInteractionHandlers.putInteractions);
 app.get("/api/audiovisual-library", (_req, res) => res.json({ resources: listAudiovisualResources() }));

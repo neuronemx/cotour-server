@@ -182,7 +182,6 @@ test("the packaged Demo seed contains every referenced asset", async () => {
 
 test("Home and every live surface render Demo plan metadata outside slide artwork", () => {
   const home = fs.readFileSync(path.join(appDir, "public", "home", "home.js"), "utf8");
-  const homeShell = fs.readFileSync(path.join(appDir, "public", "home", "deck-management-shell.js"), "utf8");
   const html = fs.readFileSync(path.join(appDir, "public", "home", "index.html"), "utf8");
   const badge = fs.readFileSync(path.join(appDir, "public", "shared", "demo-plan-badge.js"), "utf8");
   const badgeCss = fs.readFileSync(path.join(appDir, "public", "shared", "demo-plan-badge.css"), "utf8");
@@ -203,8 +202,8 @@ test("Home and every live surface render Demo plan metadata outside slide artwor
     assert.match(source, /demo-plan-badge\.css\?v=4/);
     assert.match(source, /demo-plan-badge\.js\?v=3/);
   }
-  assert.match(homeShell, /deck\?\.demoRole === "master" && !deck\?\.missing/);
-  assert.match(homeShell, /participationTab\.disabled = !enabled/);
+  assert.match(home, /detailDeck\?\.demoRole === "master" && !detailDeck\.missing/);
+  assert.match(home, /deckTabParticipation\.disabled = !enabled/);
   assert.match(server, /featureAccessForPlan\("SPEAKER_PRO"\)/);
   assert.match(server, /\/api\/demo-session\/decks\/:deckId\/slide-visibility/);
   assert.match(server, /demoSessionVisibilityStore\.set/);

@@ -9,7 +9,6 @@
   const content = modal?.querySelector(".deck-detail-content");
   const previewToggle = document.getElementById("deckPreviewToggle");
   const fileMenu = document.getElementById("deckFileMenu");
-  const participationTab = tabs.find((tab) => tab.dataset.deckTab === "participation");
   const brandsTab = tabs.find((tab) => tab.dataset.deckTab === "brands");
   if (!modal || !shell || !actionSource || !launchers || !tabs.length || !panels.length) return;
 
@@ -95,20 +94,6 @@
     document.dispatchEvent(new CustomEvent("immersa:deck-panel-visible", {detail:{panel:activePanel}}));
   }
 
-  function syncDemoMasterTabs(deck) {
-    if (!participationTab) return;
-    const demoMasterEnabled = deck?.demoRole === "master" && !deck?.missing;
-    const planEnabled = participationTab.dataset.planEnabled === "true";
-    const enabled = planEnabled || demoMasterEnabled;
-    participationTab.disabled = !enabled;
-    participationTab.setAttribute("aria-disabled", String(!enabled));
-    participationTab.title = demoMasterEnabled
-      ? "Crear o editar interacciones del Deck Demo Maestro"
-      : planEnabled
-        ? "Crear o editar interacciones"
-        : "Disponible en otros planes";
-  }
-
   function restoreEditor(definition) {
     const editor = document.querySelector(definition.editor);
     const backdrop = document.querySelector(definition.backdrop);
@@ -191,11 +176,10 @@
     });
   });
 
-  document.addEventListener("immersa:deck-detail-open", (event) => {
+  document.addEventListener("immersa:deck-detail-open", () => {
     setPreviewExpanded(false);
     fileMenu.open = false;
     fileMenu.hidden = !Array.from(fileMenu.querySelectorAll(".deck-file-action")).some((button) => !button.hidden);
-    syncDemoMasterTabs(event.detail?.deck);
     activateTab("links");
   });
   document.addEventListener("immersa:deck-detail-close", restoreEditors);
