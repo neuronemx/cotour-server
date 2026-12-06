@@ -27,6 +27,26 @@
       <div id="demoLinks" class="role-links" hidden></div>
       <p id="demoStatus" role="status"></p>
     </section>
+    <section class="commercial-card" aria-labelledby="businessTitle">
+      <h2 id="businessTitle">Licencias Business y evento anual</h2>
+      <div class="commercial-row">
+        <label>Cuenta <select id="businessAccount" disabled></select></label>
+      </div>
+      <form id="businessContract" class="commercial-row" hidden>
+        <label>Inicio del contrato anual (UTC) <input name="startsOn" type="date" required></label>
+        <label>Licencias contratadas <input name="licenseCount" type="number" min="1" max="4294967295" required></label>
+        <button type="submit">Registrar contrato</button>
+      </form>
+      <form id="businessEvent" class="commercial-row" hidden>
+        <label>Vigencia del contrato <select name="startsOn" required></select></label>
+        <label>Deck del evento <select name="deckId" required></select></label>
+        <label>Inicio (hora local) <input name="startsAt" type="datetime-local" required></label>
+        <label>Fin (hora local) <input name="endsAt" type="datetime-local" required></label>
+        <button type="submit">Asignar evento anual</button>
+      </form>
+      <ul id="businessTerms" hidden></ul>
+      <p id="businessStatus" role="status"></p>
+    </section>
     <section class="commercial-card" aria-labelledby="catalogTitle">
       <div class="commercial-header">
         <h2 id="catalogTitle">Catálogo comercial</h2>
@@ -49,6 +69,6 @@
       </details>
     </section>
   </main>
-  <script src="/admin/commercial.js?v=1"></script>
+  <script src="/admin/commercial.js?v=2"></script>
 </body>
 </html>

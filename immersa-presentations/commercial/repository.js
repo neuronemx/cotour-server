@@ -36,10 +36,10 @@ class CommercialRepository {
     this.pool = pool;
   }
 
-  async readCatalog(revision = null) {
+  async readCatalog(revision = null, executor = this.pool) {
     const [rows] = revision === null
-      ? await this.pool.execute("SELECT revision, catalog FROM commercial_catalog_revisions ORDER BY revision DESC LIMIT 1")
-      : await this.pool.execute("SELECT revision, catalog FROM commercial_catalog_revisions WHERE revision = ?", [revision]);
+      ? await executor.execute("SELECT revision, catalog FROM commercial_catalog_revisions ORDER BY revision DESC LIMIT 1")
+      : await executor.execute("SELECT revision, catalog FROM commercial_catalog_revisions WHERE revision = ?", [revision]);
     if (!rows[0]) {
       if (revision !== null && revision !== 0) throw catalogError("No existe esa revisión.", 404);
       return { revision: 0, catalog: baseCatalog };

@@ -282,6 +282,84 @@
       button.disabled = false;
     }
   });
+
+  const businessAccount = byId("businessAccount");
+  const businessContract = byId("businessContract");
+  const businessEvent = byId("businessEvent");
+  const businessTerms = byId("businessTerms");
+  const businessPath = () => "/business/" + encodeURIComponent(businessAccount.value);
+  const formatTime = (value) => new Date(value).toLocaleString("es-MX");
+
+  function renderTerms({ terms, decks }) {
+    businessTerms.hidden = !terms.length;
+    businessTerms.replaceChildren(...terms.map((term) => {
+      const full = term.annualPlan ? term.annualPlan.name + " · " + term.annualPlan.connections + " conexiones" : "Sin evento anual incluido";
+      const assignment = term.event
+        ? " · Asignado a " + term.event.deckId + " del " + formatTime(term.event.startsAt) + " al " + formatTime(term.event.endsAt)
+        : term.annualPlan ? " · Disponible para asignar" : "";
+      return make("li", term.startsOn + " a " + term.endsOn + " · " + term.licenseCount + " licencias · "
+        + term.connectionsPerLicense + " conexiones por licencia" + (term.whiteLabel ? " · White Label incluido" : "")
+        + " · " + full + assignment);
+    }));
+    const eligible = terms.filter((term) => term.annualPlan && !term.event && new Date(term.endsOn) > new Date());
+    businessEvent.elements.startsOn.replaceChildren(...eligible.map((term) => option(term.startsOn, term.startsOn)));
+    businessEvent.elements.deckId.replaceChildren(...decks.map((deck) => option(deck, deck)));
+    businessEvent.hidden = !(eligible.length && decks.length);
+    businessContract.hidden = false;
+  }
+
+  businessAccount.addEventListener("change", async () => {
+    businessContract.hidden = true;
+    businessEvent.hidden = true;
+    businessTerms.hidden = true;
+    status("businessStatus", "");
+    if (!businessAccount.value) return;
+    const path = businessPath();
+    try {
+      const result = await request(path);
+      if (businessPath() === path) renderTerms(result);
+    } catch (error) {
+      if (businessPath() === path) status("businessStatus", error.message, true);
+    }
+  });
+
+  function submitBusiness(form, route, values, message) {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = form.querySelector("button");
+      if (button.disabled || !businessAccount.value) return;
+      businessAccount.disabled = true;
+      button.disabled = true;
+      try {
+        await request(businessPath() + route, "POST", values(form.elements));
+        form.reset();
+        renderTerms(await request(businessPath()));
+        status("businessStatus", message);
+      } catch (error) {
+        status("businessStatus", error.message, true);
+      } finally {
+        businessAccount.disabled = false;
+        button.disabled = false;
+      }
+    });
+  }
+
+  submitBusiness(businessContract, "", (fields) => ({
+    startsOn: fields.startsOn.value, licenseCount: fields.licenseCount.valueAsNumber
+  }), "Contrato registrado.");
+  submitBusiness(businessEvent, "/event", (fields) => ({
+    startsOn: fields.startsOn.value, deckId: fields.deckId.value,
+    startsAt: new Date(fields.startsAt.value).toISOString(), endsAt: new Date(fields.endsAt.value).toISOString()
+  }), "Evento anual asignado. Abre los enlaces del Deck desde el inicio del horario reservado.");
+
+  fetch("/api/admin/accounts", { cache: "no-store" }).then(async (response) => {
+    if (!response.ok) throw new Error("No se pudieron cargar las cuentas.");
+    const { accounts } = await response.json();
+    businessAccount.replaceChildren(option("", "Seleccionar cuenta"), ...accounts.map((account) =>
+      option(account.workspaceId, account.email ? account.name + " · " + account.email : account.workspaceId)));
+    businessAccount.disabled = false;
+  }).catch((error) => status("businessStatus", error.message, true));
+
   request().then((result) => {
     data = result;
     renderCatalog();

@@ -151,13 +151,11 @@ function demoSnapshot(catalog, id) {
   };
 }
 
-function demoFeatureAccess(snapshot) {
+function productFeatureAccess(snapshot) {
   const { capabilities } = featureAccessForPlan("SPEAKER_PRO");
   Object.assign(capabilities, { [SPONSORS]: false, [FLOATING_VIDEO]: false, [FX]: false }, snapshot.capabilities);
   capabilities[CAPABILITIES.POLLS_CONFIGURE] = capabilities[CAPABILITIES.POLLS_RUN];
   capabilities[CAPABILITIES.ASSESSMENTS_RUN] = capabilities[CAPABILITIES.TRIVIA_RUN];
-  capabilities[CAPABILITIES.METRICS_BASIC] = false;
-  capabilities[CAPABILITIES.METRICS_EXPORT] = false;
   return {
     plan: "SPEAKER_PRO",
     capabilities,
@@ -165,13 +163,20 @@ function demoFeatureAccess(snapshot) {
       ...capabilities,
       interactions: [CAPABILITIES.POLLS_RUN, CAPABILITIES.QNA_RUN, CAPABILITIES.TRIVIA_RUN, CAPABILITIES.RAFFLES_RUN]
         .some((key) => capabilities[key]),
-      metrics: false
-    },
+      metrics: capabilities[CAPABILITIES.METRICS_BASIC]
+    }
+  };
+}
+
+function demoFeatureAccess(snapshot) {
+  const capabilities = { ...snapshot.capabilities, [CAPABILITIES.METRICS_BASIC]: false, [CAPABILITIES.METRICS_EXPORT]: false };
+  return {
+    ...productFeatureAccess({ ...snapshot, capabilities }),
     commercialDemo: { product: snapshot.id, name: snapshot.name }
   };
 }
 
 module.exports = {
   baseCatalog: validateCatalog(baseCatalog), availableDemos, catalogError, commercialEnabled,
-  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, validateCatalog
+  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, productFeatureAccess, validateCatalog
 };
