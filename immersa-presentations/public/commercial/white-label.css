@@ -1,0 +1,51 @@
+[data-business-brand] .brand-lockup {
+  width: auto;
+  min-width: 36px;
+  padding-inline: 6px;
+  border-color: var(--brand-accent);
+}
+
+[data-business-brand] .brand-lockup [data-business-brand-mark] {
+  width: auto;
+  max-width: clamp(50px, 17vw, 112px);
+  height: 100%;
+  border-radius: 0;
+  object-fit: contain;
+}
+
+[data-business-brand] :is(.stage-brand, .audience-welcome header) [data-business-brand-mark] {
+  width: auto;
+  max-width: clamp(50px, 15vw, 112px);
+  border-radius: 0;
+}
+
+[data-business-brand] .stage-toolbar {
+  border-bottom-color: var(--brand-accent);
+}
+
+[data-business-brand] .audience-welcome,
+[data-business-brand] .qr {
+  border: 2px solid var(--brand-accent);
+}
+
+[data-business-brand] :is(#audienceWelcomeEnter, .qna-submit, .raffle-public-enter) {
+  color: var(--brand-on-primary);
+  background: var(--brand-primary);
+}
+
+[data-business-brand] .qr > .business-brand-qr-logo {
+  display: block;
+  width: auto;
+  max-width: 70%;
+  height: 44px;
+  justify-self: center;
+  object-fit: contain;
+}
+
+[data-business-brand] .qr > [data-business-brand-name] {
+  color: var(--brand-on-primary);
+  background: var(--brand-primary);
+  border-radius: 6px;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}

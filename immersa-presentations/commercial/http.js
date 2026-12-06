@@ -1,4 +1,6 @@
 const express = require("express");
+const multer = require("multer");
+const { constants: { MAX_LOGO_BYTES } } = require("../brand-mentions-api");
 const path = require("path");
 const { availableDemos, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
 const { validRoomProof } = require("./full-room");
@@ -57,6 +59,24 @@ function createCommercialRouter({ repository, businessBenefits, requireAccount, 
         businessBenefits.list(workspaceId), businessBenefits.listSeats(workspaceId), listWorkspaceDeckIds(workspaceId)
       ]);
       return res.json({ terms, seats, decks: await Promise.all(deckIds.map(describeFullDeck)) });
+    }));
+    const whiteLabelPath = route + "/white-label";
+    const uploadLogo = multer({
+      storage: multer.memoryStorage(), limits: { files: 1, fileSize: MAX_LOGO_BYTES, fields: 6, fieldSize: 1024 }
+    }).single("logo");
+    router.get(whiteLabelPath, ...admin, run(async (req, res) =>
+      res.json(await businessBenefits.whiteLabelConfig(req.params.workspaceId))));
+    router.put(whiteLabelPath, ...admin, (req, res, next) => uploadLogo(req, res, (error) => {
+      if (!error) return next();
+      res.status(error.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: "Selecciona un solo logo de hasta 5 MB." });
+    }), run(async (req, res) => {
+      const input = req.body || {};
+      await businessBenefits.saveWhiteLabel({
+        workspaceId: req.params.workspaceId, mode: input.mode,
+        revision: typeof input.revision === "string" && /^\d+$/.test(input.revision) ? Number(input.revision) : input.revision,
+        restoreRevision: input.restoreRevision, input, file: req.file, actor: req.accountContext.user.id
+      });
+      return res.json(await businessBenefits.whiteLabelConfig(req.params.workspaceId));
     }));
     router.get(route + "/decks", ...admin, run(async (req, res) => {
       const ids = await listWorkspaceDeckIds(req.params.workspaceId);

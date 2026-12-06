@@ -398,6 +398,7 @@ async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) 
   if (!seat) return access;
   return {
     ...productFeatureAccess(seat),
+    whiteLabelWorkspaceId: seat.whiteLabelWorkspaceId,
     commercialBusiness: { plan: seat.name, connections: seat.conditions.connections, endsAt: seat.endsAt, licenseId: seat.seatId }
   };
 }
@@ -442,6 +443,7 @@ const accessLinkHandlers = createAccessLinkHandlers({
   resolveDeckFeatureAccess: (deckId, link) => link?.commercialDemo
     ? demoFeatureAccess(link.commercialDemo)
     : getStageFeatureAccess(deckId, link),
+  resolveBusinessBrand: businessBenefits && ((access) => businessBenefits.whiteLabelForDeckAccess(access?.whiteLabelWorkspaceId)),
   resolveCommercialDemo: commercialRepository && ((token) => commercialRepository.resolveDemo(token)),
   resolveCommercialFull: businessBenefits && ((token) => businessBenefits.resolveFull(token)),
   rolePageAssets: context => context.featureAccess?.commercialBusiness ? "" : [
