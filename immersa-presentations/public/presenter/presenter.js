@@ -9,6 +9,7 @@ if (deckHomeLink) deckHomeLink.href = "/home?deck=" + encodeURIComponent(deckId)
 const interactionsFeatureEnabled = roleOpenContext.features?.interactions !== false;
 const planCapabilities = roleOpenContext.capabilities || roleOpenContext.features || {};
 const planAllows = (capability) => planCapabilities[capability] === true;
+const usesCommercialCapabilities = Boolean(roleOpenContext.commercialDemo || roleOpenContext.commercialEvent);
 const socket = io();
 window.ImmersaLiveShopSpeaker?.(socket);
 window.ImmersaReferrals?.speaker(socket);
@@ -420,8 +421,8 @@ function renderAudiovisualPanel(force = false) {
   if (!force && audiovisualRevealResourceId) return;
   ensureAudiovisualUi();
   if (audiovisualTab === "react") audiovisualTab = "audio";
-  const videoAllowed = !roleOpenContext.commercialDemo || planCapabilities["floating-video"] === true;
-  const fxAllowed = !roleOpenContext.commercialDemo || planCapabilities.fx === true;
+  const videoAllowed = !usesCommercialCapabilities || planCapabilities["floating-video"] === true;
+  const fxAllowed = !usesCommercialCapabilities || planCapabilities.fx === true;
   if ((audiovisualTab === "video" && !videoAllowed) || (audiovisualTab === "fx" && !fxAllowed)) audiovisualTab = "audio";
   const isFxTab = audiovisualTab === "fx";
   const type = audiovisualTab === "video" || isFxTab ? "video" : "audio";
@@ -812,7 +813,7 @@ function ensureInteractionsShell() {
   interactionShell = window.ImmersaInteractionsShell.create({
     root: interactionShellMount,
     categoryEnabled: {
-      selfie: planAllows("polls.run") && (!roleOpenContext.commercialDemo || planCapabilities["cards.ping"] === true),
+      selfie: planAllows("polls.run") && (!usesCommercialCapabilities || planCapabilities["cards.ping"] === true),
       polls: planAllows("polls.run"),
       qna: planAllows("qna.run"),
       assessments: planAllows("assessments.run"),

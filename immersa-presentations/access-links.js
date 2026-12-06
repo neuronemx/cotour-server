@@ -243,6 +243,7 @@ function relatedRoleContext(req, accessLink, deck, relatedLinks = {}, featureAcc
     plan: featureAccess.plan || "FREE",
     features: featureAccess.features || { interactions: false, metrics: false },
     ...(featureAccess.commercialDemo ? { commercialDemo: featureAccess.commercialDemo } : {}),
+    ...(featureAccess.commercialEvent ? { commercialEvent: featureAccess.commercialEvent } : {}),
     presentation_session_id: accessLink.presentation_session_id || relatedLinks.screen?.presentation_session_id || '',
     public_id: relatedLinks.audience?.public_id || '',
     public_url: publicPath ? absoluteUrl(req, publicPath) : '',

@@ -2,7 +2,8 @@ const express = require("express");
 const path = require("path");
 const { availableDemos, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
 
-function createCommercialRouter({ repository, requireAccount, requirePage, requireAdmin, demoDeckAvailable }) {
+function createCommercialRouter({ repository, businessBenefits, requireAccount, requirePage, requireAdmin, demoDeckAvailable,
+  listWorkspaceDeckIds, prepareDeck }) {
   const router = express.Router();
   const run = (handler) => async (req, res) => {
     try {
@@ -47,6 +48,23 @@ function createCommercialRouter({ repository, requireAccount, requirePage, requi
       product: req.body?.product, actor: req.accountContext.user.id
     }));
   }));
+  if (businessBenefits) {
+    const route = "/api/admin/commercial/business/:workspaceId";
+    router.get(route, ...admin, run(async (req, res) => {
+      const { workspaceId } = req.params;
+      const terms = await businessBenefits.list(workspaceId);
+      const decks = await listWorkspaceDeckIds(workspaceId);
+      return res.json({ terms, decks });
+    }));
+    router.post(route, ...admin, run(async (req, res) => res.status(201).json(await businessBenefits.register({
+      workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, licenseCount: req.body?.licenseCount,
+      actor: req.accountContext.user.id
+    }))));
+    router.post(route + "/event", ...admin, run(async (req, res) => res.json(await businessBenefits.assign({
+      workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, deckId: req.body?.deckId,
+      startsAt: req.body?.startsAt, endsAt: req.body?.endsAt, actor: req.accountContext.user.id, prepareDeck
+    }))));
+  }
   return router;
 }
 
