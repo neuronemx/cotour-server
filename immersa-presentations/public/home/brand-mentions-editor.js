@@ -432,7 +432,7 @@
   }
 
   function openModal(deck) {
-    if (!deck?.deckId) return;
+    if (!deck?.deckId || deck.sponsorsAvailable === false) return;
     ensureModal();
     currentDeck = deck;
     config = null;
@@ -464,7 +464,7 @@
 
   function appendBrandsButton(deck) {
     const actions = document.getElementById("detailActions");
-    if (!actions || actions.querySelector(".role-brand-mentions")) return;
+    if (!actions || deck?.sponsorsAvailable === false || actions.querySelector(".role-brand-mentions")) return;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "detail-role-action role-brand-mentions";

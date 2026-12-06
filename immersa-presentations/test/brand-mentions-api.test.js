@@ -238,9 +238,9 @@ test("HTTP API returns a controlled error for an unexpected upload field", async
 
 test("server exposes only deck administration routes and does not add Screen or QR runtime", async () => {
   const server = await fs.promises.readFile(path.join(__dirname, "..", "server.js"), "utf8");
-  assert.match(server, /app\.get\("\/api\/decks\/:deckId\/brand-mentions", \.\.\.requireDeckAccount, brandMentionHandlers\.getConfig\)/);
-  assert.match(server, /app\.post\("\/api\/decks\/:deckId\/brand-mentions", \.\.\.requireDeckAccount, requireAccountAdjustmentCleared, brandMentionHandlers\.createBrand\)/);
-  assert.match(server, /app\.put\("\/api\/decks\/:deckId\/brand-mentions\/order", \.\.\.requireDeckAccount, requireAccountAdjustmentCleared, brandMentionHandlers\.reorderBrands\)/);
+  assert.match(server, /app\.get\("\/api\/decks\/:deckId\/brand-mentions", \.\.\.requireDeckAccount, requireDeckSponsors, brandMentionHandlers\.getConfig\)/);
+  assert.match(server, /app\.post\("\/api\/decks\/:deckId\/brand-mentions", \.\.\.requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers\.createBrand\)/);
+  assert.match(server, /app\.put\("\/api\/decks\/:deckId\/brand-mentions\/order", \.\.\.requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers\.reorderBrands\)/);
   assert.doesNotMatch(server, /brand_mention:state/);
   assert.match(server, /api\/admin\/event-hubs\/:workspaceId\/brand-mentions/);
   assert.match(server, /api\/event\/public\/:publicId\/brand-mentions/);
