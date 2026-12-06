@@ -107,7 +107,7 @@ class BrandMentionRuntime {
     const source = String(context?.brandSourceId || context?.deckId || "");
     const existing = this.sessions.get(String(context?.roomKey || ""));
     if (existing && existing.brandSourceId !== source) this.stop(context.roomKey);
-    if (!this.sponsorsAvailable(source)) {
+    if (!this.sponsorsAvailable(source, context)) {
       this.stop(context?.roomKey);
       return false;
     }
@@ -148,7 +148,7 @@ class BrandMentionRuntime {
   async showNext(state) {
     this.clearTimer(state, "nextTimer");
     if (!state.running) return false;
-    if (!this.sponsorsAvailable(state.brandSourceId)) {
+    if (!this.sponsorsAvailable(state.brandSourceId, state)) {
       this.stop(state.roomKey);
       return false;
     }
@@ -160,7 +160,7 @@ class BrandMentionRuntime {
       this.schedule(state);
       return false;
     }
-    if (!state.running || !this.sponsorsAvailable(state.brandSourceId)) return false;
+    if (!state.running || !this.sponsorsAvailable(state.brandSourceId, state)) return false;
     if (!brands.length) {
       this.schedule(state);
       return false;
@@ -183,7 +183,7 @@ class BrandMentionRuntime {
   sendCurrentState(socket, context) {
     if (context?.role !== "audience") return false;
     const state = this.sessions.get(String(context.roomKey || ""));
-    if (!state?.mention || !this.sponsorsAvailable(state.brandSourceId) || state.mention.visible_until <= this.now()) return false;
+    if (!state?.mention || !this.sponsorsAvailable(state.brandSourceId, state) || state.mention.visible_until <= this.now()) return false;
     socket.emit("brand_mention:show", state.mention);
     return true;
   }
@@ -193,7 +193,7 @@ class BrandMentionRuntime {
     if (!["view", "click"].includes(payload?.kind) || !/^[a-f0-9-]{36}$/i.test(String(payload?.eventId || ""))) return false;
     const state = this.sessions.get(context.roomKey);
     const mention = state?.recent.get(payload.displayId);
-    if (!mention || !this.sponsorsAvailable(state.brandSourceId) || this.now() > mention.visible_until + 120000) return false;
+    if (!mention || !this.sponsorsAvailable(state.brandSourceId, state) || this.now() > mention.visible_until + 120000) return false;
     return this.recordEvent(context, mention, payload.kind, payload.eventId);
   }
 

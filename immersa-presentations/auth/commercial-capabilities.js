@@ -47,7 +47,8 @@ function createCommercialCapabilityResolver({ env = process.env, logger = consol
   return {
     active: Boolean(pilot),
     enforcing: pilot?.mode === "enforce",
-    allows(capability, { deckId, eventWorkspaceId } = {}, legacyAllowed = false) {
+    allows(capability, { deckId, eventWorkspaceId, demo } = {}, legacyAllowed = false) {
+      if (demo) return demo.capabilities[capability] === true;
       const product = eventWorkspaceId ? pilot?.events.get(eventWorkspaceId) : pilot?.decks.get(deckId);
       if (!product || !Object.hasOwn(PRODUCT_CAPABILITIES[product], capability)) return legacyAllowed;
 
@@ -63,4 +64,4 @@ function createCommercialCapabilityResolver({ env = process.env, logger = consol
   };
 }
 
-module.exports = { SPONSORS, createCommercialCapabilityResolver };
+module.exports = { BETA_ENVIRONMENT_ID, SPONSORS, createCommercialCapabilityResolver };

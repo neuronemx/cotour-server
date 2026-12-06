@@ -5,7 +5,8 @@
     if (!root) return;
     let badge = root.querySelector(":scope > .immersa-demo-plan-badge");
     const isPublishedDemo = manifest?.systemDemo?.role === "published";
-    const label = labels[String(slide?.planLevel || "")];
+    const mode = (global.IMMERSA_ROLE_OPEN || global.IMMERSA_PUBLIC_OPEN)?.commercialDemo;
+    const label = mode ? "Demo · " + mode.name : labels[String(slide?.planLevel || "")];
     if (!isPublishedDemo || !label) {
       badge?.remove();
       return;
@@ -17,7 +18,12 @@
       root.appendChild(badge);
     }
     badge.textContent = label;
-    badge.dataset.plan = String(slide.planLevel);
+    if (mode) {
+      badge.setAttribute("aria-label", label);
+      delete badge.dataset.plan;
+    } else {
+      badge.dataset.plan = String(slide.planLevel);
+    }
   }
 
   global.ImmersaDemoPlanBadge = { update };

@@ -201,7 +201,7 @@ test("Home and every live surface render Demo plan metadata outside slide artwor
   for (const target of ["presenter/index.html", "stage/index.html", "screen/index.html", "audience/index.html"]) {
     const source = fs.readFileSync(path.join(appDir, "public", target), "utf8");
     assert.match(source, /demo-plan-badge\.css\?v=4/);
-    assert.match(source, /demo-plan-badge\.js\?v=2/);
+    assert.match(source, /demo-plan-badge\.js\?v=3/);
   }
   assert.match(homeShell, /deck\?\.demoRole === "master" && !deck\?\.missing/);
   assert.match(homeShell, /participationTab\.disabled = !enabled/);
