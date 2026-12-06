@@ -576,7 +576,9 @@ function applyImmersaTime(next = {}) {
 document.getElementById("audienceUrl").textContent = activeAudienceUrl;
 function normalizeOverlayState(next = {}) { const showReactions = next.showReactions ?? next.reactionsOnScreen ?? true; const showAudienceQr = next.showAudienceQr ?? next.qrVisible ?? false; return { ...next, showReactions, reactionsOnScreen: showReactions, showAudienceQr, qrVisible: showAudienceQr, audienceUrl: next.audienceUrl || activeAudienceUrl || audienceUrl, messageVisible: Boolean(next.messageVisible), messageText: next.messageText || "" }; }
 
-function getFullscreenElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+const fullScreenViewport = window.ImmersaFullViewport;
+const screenFullscreenDocument = fullScreenViewport?.ownerDocument || document;
+function getFullscreenElement() { return screenFullscreenDocument.fullscreenElement || screenFullscreenDocument.webkitFullscreenElement || null; }
 function updateFullscreenButton() {
   const active = Boolean(getFullscreenElement());
   if (!fullscreenToggle) return;
@@ -594,14 +596,15 @@ function showScreenUi() {
   }, 2200);
 }
 async function toggleFullscreen() {
+  const target = fullScreenViewport || screenRoot;
   try {
     if (getFullscreenElement()) {
-      if (document.exitFullscreen) await document.exitFullscreen();
-      else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
-    } else if (screenRoot.requestFullscreen) {
-      await screenRoot.requestFullscreen();
-    } else if (screenRoot.webkitRequestFullscreen) {
-      await screenRoot.webkitRequestFullscreen();
+      if (screenFullscreenDocument.exitFullscreen) await screenFullscreenDocument.exitFullscreen();
+      else if (screenFullscreenDocument.webkitExitFullscreen) await screenFullscreenDocument.webkitExitFullscreen();
+    } else if (target.requestFullscreen) {
+      await target.requestFullscreen();
+    } else if (target.webkitRequestFullscreen) {
+      await target.webkitRequestFullscreen();
     }
   } catch (error) {
     console.warn("Fullscreen request failed", error);
@@ -734,6 +737,13 @@ if (fullscreenToggle) fullscreenToggle.addEventListener("click", toggleFullscree
 if (localLibraryPicker) localLibraryPicker.addEventListener("click", chooseLocalLibraryFolder);
 document.addEventListener("fullscreenchange", updateFullscreenButton);
 document.addEventListener("webkitfullscreenchange", updateFullscreenButton);
+if (fullScreenViewport) {
+  window.addEventListener("message", (event) => {
+    if (event.origin === location.origin && event.source === window.parent
+      && event.data === "immersa:full-fullscreen-change") updateFullscreenButton();
+  });
+  updateFullscreenButton();
+}
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
   const tagName = String(event.target?.tagName || "").toLowerCase();

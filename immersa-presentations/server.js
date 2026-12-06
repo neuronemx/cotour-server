@@ -1560,6 +1560,7 @@ function publishFullSwitch(previous, current) {
   const old = getSession(fullSessionId(previous), previous.event_deck_id);
   const oldRoom = getRoomKey(old.sessionId, old.deckId);
   old.retiredFull = true;
+  io.to(oldRoom).emit("full:deck-replaced");
   io.in(oldRoom).disconnectSockets();
   void shutdownInactiveSession(oldRoom, old).catch((error) => console.error("[full] No se pudo cerrar el Deck anterior", error));
   for (const role of Object.keys(ROLE_CODES)) {
