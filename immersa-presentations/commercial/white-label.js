@@ -50,7 +50,7 @@ function applyBusinessBrand(html, brand) {
   if (!brand) return html;
   const { primary, accent, logoSrc } = brand;
   const name = escapeHtml(brand.name);
-  const stylesheet = '<link rel="stylesheet" href="/commercial/white-label.css?v=2">'
+  const stylesheet = '<link rel="stylesheet" href="/commercial/white-label.css?v=3">'
     + `<style>:root{--brand-primary:${primary};--brand-on-primary:${readableText(primary)};--brand-accent:${accent};}</style>`;
   return html
     .replace("</head>", () => `${stylesheet}\n</head>`)

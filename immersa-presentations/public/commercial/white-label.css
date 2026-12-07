@@ -97,8 +97,8 @@
 }
 
 [data-business-brand] .speaker-profile-tab {
-  background: var(--brand-primary);
-  color: var(--brand-on-primary);
+  background: var(--brand-panel-raised);
+  color: var(--brand-ink);
 }
 
 [data-business-brand] .speaker-profile-tab span { color: inherit; }
