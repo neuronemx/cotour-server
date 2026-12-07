@@ -30,14 +30,16 @@
     <p id="deckNotice" class="deck-notice" hidden data-i18n="live.notReady">Esta presentación aún no ha sido convertida. Verás una pantalla provisional.</p>
 
     <section class="stream-area">
-      <a id="deckHomeLink" class="brand-lockup" href="/home" aria-label="Ir al Home de esta presentación" title="Ir al Home de esta presentación">
-        <img data-business-brand-mark class="brand-mark" src="/presenter/immersa-mark.png" alt="Immersa">
-      </a>
-      <div class="speaker-timer-stack">
-        <button id="speakerTimer" class="speaker-timer" type="button" title="Iniciar sesión" aria-label="Iniciar sesión"><img src="/presenter/timer.svg" alt=""><span id="speakerTimerValue">Iniciar</span></button>
-        <div id="speakerTimerActions" class="speaker-timer-actions" hidden>
-          <button id="speakerTimerResume" type="button">Continuar</button>
-          <button id="speakerTimerFinish" class="speaker-timer-finish" type="button">Finalizar</button>
+      <div class="speaker-brand-row">
+        <a id="deckHomeLink" class="brand-lockup" href="/home" aria-label="Ir al Home de esta presentación" title="Ir al Home de esta presentación">
+          <img data-business-brand-mark class="brand-mark" src="/presenter/immersa-mark.png" alt="Immersa">
+        </a>
+        <div class="speaker-timer-stack">
+          <button id="speakerTimer" class="speaker-timer" type="button" title="Iniciar sesión" aria-label="Iniciar sesión"><img src="/presenter/timer.svg" alt=""><span id="speakerTimerValue">Iniciar</span></button>
+          <div id="speakerTimerActions" class="speaker-timer-actions" hidden>
+            <button id="speakerTimerResume" type="button">Continuar</button>
+            <button id="speakerTimerFinish" class="speaker-timer-finish" type="button">Finalizar</button>
+          </div>
         </div>
       </div>
       <div class="top-actions" aria-label="Estado y vista">

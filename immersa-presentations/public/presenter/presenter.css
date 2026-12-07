@@ -1033,6 +1033,7 @@ button { border: 0; border-radius: 12px; cursor: pointer; font-family: inherit; 
 
 
 /* IMMERSA TIME refinement — private header control and centered Screen tools. */
+.speaker-brand-row { display: contents; }
 .speaker-timer-stack {
   position: absolute;
   z-index: 9;

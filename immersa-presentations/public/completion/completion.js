@@ -14,7 +14,29 @@
   const seconds = duration % 60;
   const values = { duration: minutes ? `${minutes} min${seconds ? ` ${seconds} s` : ""}` : `${seconds} s`, attendance: number(summary.attendance), activity: number(summary.activityCount) };
   document.querySelectorAll("[data-value]").forEach((node) => { if (values[node.dataset.value] !== undefined) node.textContent = values[node.dataset.value]; });
-  if (eventReturn?.returnPath) {
+  const brand = record.role === "audience" ? record.brand : null;
+  const branded = document.body.hasAttribute("data-audience-completion") && brand
+    && (location.hash === "#marca" || location.hash.startsWith("#referencia="))
+    && Date.now() - record.savedAt < 3_600_000
+    && typeof brand.name === "string"
+    && /^data:image\/webp;base64,[a-z0-9+/]+=*$/i.test(brand.logoSrc)
+    && /^#[a-f0-9]{6}$/i.test(brand.primary) && /^#[a-f0-9]{6}$/i.test(brand.accent);
+  if (branded) {
+    document.body.dataset.businessBrand = "";
+    document.body.classList.add("business-completion");
+    document.body.style.setProperty("--brand-primary", brand.primary);
+    document.body.style.setProperty("--brand-accent", brand.accent);
+    const logo = document.querySelector(".completion .brand-logo");
+    logo.src = brand.logoSrc;
+    logo.alt = brand.name;
+    document.title = "Gracias por participar · " + brand.name;
+    document.querySelector(".completion .eyebrow").textContent = brand.name;
+    document.querySelector(".completion h1").textContent = "Gracias por participar";
+    document.querySelector(".completion .lead").textContent = "La presentación ha terminado.";
+    document.querySelector(".completion .actions").hidden = true;
+    document.querySelector(".completion .hint").hidden = true;
+  }
+  if (eventReturn?.returnPath && !branded) {
     try { sessionStorage.removeItem(eventReturnKey); localStorage.removeItem("immersa:event-completion"); } catch (_error) {}
     const eyebrow = document.querySelector(".eyebrow");
     const heading = document.querySelector("h1");
