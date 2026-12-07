@@ -11,8 +11,9 @@
   <header id="fullControls" hidden>
     <form id="fullDeckForm">
       <label>Deck activo <select id="fullDeck" required></select></label>
-      <button type="submit">Cambiar Deck</button>
+      <button id="fullDeckAction" type="submit">Cambiar Deck</button>
     </form>
+    <a id="fullHomeLink" href="/home#homeFullEvents" target="_blank" rel="noopener noreferrer">Preparar Decks en Home</a>
     <a id="fullAudienceLink" target="_blank" rel="noopener noreferrer">Enlace de Público</a>
   </header>
   <p id="fullStatus" role="status">Conectando con el evento…</p>
@@ -23,6 +24,6 @@
     </div>
   </main>
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/commercial/full-room.js?v=2"></script>
+  <script src="/commercial/full-room.js?v=3"></script>
 </body>
 </html>

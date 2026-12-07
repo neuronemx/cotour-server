@@ -44,6 +44,24 @@ test("Full keeps one signed audience room and replaces all operational links on 
   assert.equal(roomState(next, "audience", now + 60_000).path, null);
 });
 
+test("a reserved Full room has fixed links while waiting for a Deck", () => {
+  const now = Date.now();
+  const room = {
+    event_room_id: "1".repeat(32), event_room_secret: "2".repeat(64), event_room_revision: 0,
+    event_starts_at: new Date(now), event_ends_at: new Date(now + 60_000),
+    event_deck_ids: [], event_deck_id: null, event_plan: { conditions: { connections: 500 } }
+  };
+  assert.equal(roomState(room, "audience", now - 1).status, "scheduled");
+  assert.equal(roomState(room, "audience", now).status, "waiting");
+  assert.equal(roomState(room, "audience", now).path, null);
+  assert.equal(roomState(room, "screen", now).path, null);
+  assert.deepEqual(roomState(room, "speaker", now).deckIds, []);
+  const opened = { ...room, event_deck_ids: ["next", "intro"], event_deck_id: "intro", event_registration_deck_id: "intro", event_room_revision: 1 };
+  assert.equal(roomState(opened, "audience", now).status, "live");
+  assert.deepEqual(fullRoomPaths(opened), fullRoomPaths(room));
+  assert.equal(fullRoleLinks(opened).audience.commercialFull.registrationDeckId, "intro");
+});
+
 test("Full keeps the previous frame visible during slow and superseded Deck loads", async () => {
   const source = await fs.readFile(path.join(__dirname, "../public/commercial/full-room.js"), "utf8");
   const origin = "https://beta.immersalive.com";
@@ -109,6 +127,7 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
   const workspaceId = randomUUID();
   const actor = "full-qa-" + workspaceId;
   const deckIds = ["opening", "closing"].map((suffix) => actor + "-" + suffix);
+  const otherWorkspace = randomUUID();
   const decksRoot = path.join(process.env.IMMERSA_DATA_DIR || path.join(__dirname, "..", "data"), "decks");
   const root = "http://127.0.0.1:" + process.env.PORT;
   const clientPath = path.join(path.dirname(require.resolve("socket.io")), "../client-dist/socket.io.js");
@@ -121,7 +140,8 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
     watcher.once("full:state", (entry) => { clearTimeout(timer); resolve(entry); });
   });
   try {
-    await pool.execute("INSERT INTO workspaces (id, personal_owner_user_id) VALUES (?, ?)", [workspaceId, actor]);
+    await pool.execute("INSERT INTO workspaces (id, personal_owner_user_id) VALUES (?, ?), (?, ?)",
+      [workspaceId, actor, otherWorkspace, actor + "-other"]);
     for (const deckId of deckIds) {
       const dir = path.join(decksRoot, deckId);
       await fs.mkdir(dir);
@@ -131,7 +151,7 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
       await pool.execute("INSERT INTO decks (deck_id, workspace_id, session_id, created_by_user_id) VALUES (?, ?, ?, ?)", [deckId, workspaceId, deckId, actor]);
     }
     const booking = {
-      workspaceId, deckIds, actor, prepareDeck: async () => {},
+      workspaceId, deckIds: [], actor, prepareDeck: async () => {},
       startsAt: new Date(now - 1000).toISOString(), endsAt: new Date(now + 300_000).toISOString()
     };
     let event;
@@ -140,7 +160,7 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
       await benefits.register({ workspaceId, startsOn, licenseCount: 3, actor });
       ({ event } = await benefits.assign({ ...booking, startsOn }));
       connections = 300;
-      await assert.rejects(benefits.registerFullEvent({ ...booking, name: "Evento", planId: "full-500" }), { statusCode: 409 });
+
     } else {
       const standalone = { ...booking, name: "Evento puntual de prueba", planId: "full-500" };
       await assert.rejects(benefits.registerFullEvent({ ...standalone, planId: "custom" }), { statusCode: 409 });
@@ -152,43 +172,82 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
       assert.deepEqual(await benefits.list(workspaceId), []);
       assert.equal((await benefits.registerFullEvent(standalone)).id, event.id);
       assert.equal((await benefits.listFullEvents(workspaceId)).length, 1);
-      await assert.rejects(benefits.registerFullEvent({ ...standalone, name: "Otra sala" }), { statusCode: 409 });
-      await benefits.register({ workspaceId, startsOn, licenseCount: 3, actor });
-      await assert.rejects(benefits.assign({ ...booking, startsOn }), { statusCode: 409 });
+
       connections = 500;
     }
-    assert.equal((await benefits.activeEvent(deckIds[1])).conditions.connections, connections);
-    assert.equal(await benefits.activeEvent(deckIds[1], { legacyOnly: true }), null);
+    assert.equal(await benefits.activeEvent(deckIds[1]), null);
+    assert.equal((await benefits.listFullPreparations(workspaceId)).length, 1);
+    assert.deepEqual(await benefits.listFullPreparations(otherWorkspace), []);
     assert.equal((await fetch(root + event.links.audience)).status, 200);
     const [, , id, role, proof] = event.links.audience.split("/");
     watcher = io(root, { transports: ["websocket"], reconnection: false });
     const firstState = nextState();
     watcher.on("connect", () => watcher.emit("full:watch", { id, role, proof }));
-    const first = await firstState;
+    const waiting = await firstState;
+    assert.equal(waiting.status, "waiting");
+    assert.equal(waiting.path, null);
     const connectionId = watcher.id;
+    const prepare = { workspaceId, id, deckIds, revision: 0, prepareDeck: booking.prepareDeck };
+    await assert.rejects(benefits.prepareFullRoom({ ...prepare, workspaceId: otherWorkspace }), { statusCode: 404 });
+    await assert.rejects(benefits.prepareFullRoom({ ...prepare, deckIds: [actor + "-missing"] }), { statusCode: 404 });
+    const { preparation } = await benefits.prepareFullRoom(prepare);
+    assert.equal(preparation.deckId, null);
+    assert.deepEqual(preparation.links, event.links);
+    await assert.rejects(benefits.prepareFullRoom(prepare), { statusCode: 409 });
+    assert.equal((await benefits.activeEvent(deckIds[1])).conditions.connections, connections);
+    assert.equal(await benefits.activeEvent(deckIds[1], { legacyOnly: true }), null);
+    if (source === "annual") {
+      await assert.rejects(benefits.registerFullEvent({ ...booking, deckIds, name: "Evento", planId: "full-500" }), { statusCode: 409 });
+    } else {
+      await assert.rejects(benefits.registerFullEvent({ ...booking, deckIds, name: "Otra sala", planId: "full-500" }), { statusCode: 409 });
+      await benefits.register({ workspaceId, startsOn, licenseCount: 3, actor });
+      await assert.rejects(benefits.assign({ ...booking, deckIds, startsOn }), { statusCode: 409 });
+    }
+    const switchDeck = (url, nextDeckId, revision) => fetch(root + "/api" + url + "/deck", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deckId: nextDeckId, revision })
+    });
+    assert.equal((await switchDeck(event.links.audience, deckIds[0], 0)).status, 403);
+    const opened = nextState();
+    assert.equal((await switchDeck(event.links.speaker, deckIds[0], 0)).status, 200);
+    const first = await opened;
+    assert.equal(first.status, "live");
+    assert.equal(first.revision, 1);
+    await assert.rejects(benefits.prepareFullRoom({ ...prepare, deckIds: [deckIds[1]], revision: 1 }), { statusCode: 409 });
     const opening = await fetch(root + first.path);
     assert.equal(opening.status, 200);
     assert.match(await opening.text(), new RegExp('"deck":"' + deckIds[0] + '"'));
-    const switchDeck = (url) => fetch(root + "/api" + url + "/deck", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deckId: deckIds[1], revision: 0 })
-    });
-    assert.equal((await switchDeck(event.links.audience)).status, 403);
     const changed = nextState();
-    assert.equal((await switchDeck(event.links.speaker)).status, 200);
+    assert.equal((await switchDeck(event.links.stage, deckIds[1], 1)).status, 200);
     const second = await changed;
     assert.equal(watcher.id, connectionId);
-    assert.equal(second.revision, 1);
+    assert.equal(second.revision, 2);
     const closing = await fetch(root + second.path);
     assert.equal(closing.status, 200);
     assert.equal(closing.headers.get("link"), "</decks/" + deckIds[1] + "/slides/test.png>; rel=preload; as=image");
     assert.match(await closing.text(), new RegExp('"deck":"' + deckIds[1] + '"'));
     assert.equal((await fetch(root + first.path)).status, 404);
+    if (source === "standalone") {
+      const future = await benefits.registerFullEvent({
+        ...booking, name: "Full reservado para después", planId: "full-500",
+        startsAt: new Date(now + 600_000).toISOString(), endsAt: new Date(now + 900_000).toISOString()
+      });
+      const scheduled = await benefits.prepareFullRoom({
+        workspaceId, id: future.id, deckIds, initialDeckId: deckIds[1], revision: 0, prepareDeck: booking.prepareDeck
+      });
+      assert.equal(scheduled.preparation.started, false);
+      assert.equal(scheduled.preparation.deckId, deckIds[1]);
+      assert.equal(scheduled.preparation.deckIds[0], deckIds[1]);
+      assert.deepEqual(scheduled.preparation.links, future.links);
+      assert.equal(roomState(scheduled.current, "audience").path, null);
+      assert.equal(roomState(scheduled.current, "audience", now + 600_000).status, "live");
+    }
   } finally {
     watcher?.disconnect();
     try {
       await pool.execute("DELETE FROM commercial_full_events WHERE workspace_id = ?", [workspaceId]);
       await pool.execute("DELETE FROM commercial_business_terms WHERE workspace_id = ?", [workspaceId]);
-      await pool.execute("DELETE FROM workspaces WHERE id = ? AND personal_owner_user_id = ?", [workspaceId, actor]);
+      await pool.execute("DELETE FROM workspaces WHERE id IN (?, ?) AND personal_owner_user_id IN (?, ?)",
+        [workspaceId, otherWorkspace, actor, actor + "-other"]);
     } finally {
       await Promise.all(deckIds.map((id) => fs.rm(path.join(decksRoot, id), { force: true, recursive: true })));
       await pool.end();

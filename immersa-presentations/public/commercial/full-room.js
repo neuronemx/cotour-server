@@ -4,6 +4,8 @@
   const controls = document.getElementById("fullControls");
   const deck = document.getElementById("fullDeck");
   const form = document.getElementById("fullDeckForm");
+  const homeLink = document.getElementById("fullHomeLink");
+  const deckAction = document.getElementById("fullDeckAction");
   const audienceLink = document.getElementById("fullAudienceLink");
   const status = document.getElementById("fullStatus");
   const presentation = document.getElementById("fullPresentation");
@@ -31,7 +33,7 @@
     visibleFrame = frame;
   }
 
-  function openFrame(path) {
+  function openFrame(path, waitForFirstSlide = false) {
     cancelPending();
     if (!path) {
       visibleFrame?.remove();
@@ -43,9 +45,11 @@
     frame.allow = "autoplay; fullscreen; camera; microphone";
     frame.allowFullscreen = true;
     frame.src = path;
-    if (visibleFrame?.dataset.slideReady === "true") {
-      visibleFrame.inert = true;
-      visibleFrame.contentDocument?.querySelectorAll("audio, video").forEach((media) => media.pause());
+    if (visibleFrame?.dataset.slideReady === "true" || waitForFirstSlide) {
+      if (visibleFrame) {
+        visibleFrame.inert = true;
+        visibleFrame.contentDocument?.querySelectorAll("audio, video").forEach((media) => media.pause());
+      }
       frame.classList.add("full-frame-preparing");
       frame.setAttribute("aria-hidden", "true");
       frame.inert = true;
@@ -71,9 +75,10 @@
       showFrame(pendingFrame);
       pendingFrame = null;
       retry.hidden = true;
+      if (state?.status === "live") status.hidden = true;
     }
   });
-  retry.querySelector("button").addEventListener("click", () => openFrame(state?.path));
+  retry.querySelector("button").addEventListener("click", () => openFrame(state?.path, Boolean(state?.path && !visibleFrame)));
   function notifyFullscreen() {
     visibleFrame?.contentWindow.postMessage("immersa:full-fullscreen-change", location.origin);
   }
@@ -81,23 +86,47 @@
   document.addEventListener("webkitfullscreenchange", notifyFullscreen);
 
   function apply(next) {
-    if (state && (next.revision < state.revision
-      || (next.revision === state.revision && next.serverNow < state.serverNow))) return;
+    const listRevision = next.deckListRevision ?? 0;
+    const previousListRevision = state?.deckListRevision ?? 0;
+    if (state && (next.revision < state.revision || listRevision < previousListRevision
+      || (next.revision === state.revision && listRevision === previousListRevision && next.serverNow < state.serverNow))) return;
     clearTimeout(timer);
     const boundary = next.status === "scheduled" ? next.startsAt : next.endsAt;
     if (next.status !== "ended") {
       timer = setTimeout(subscribe, Math.min(Math.max(250, boundary - next.serverNow + 250), 2_147_483_647));
     }
-    controls.hidden = !(next.path && next.deckIds?.length > 1);
-    if (!controls.hidden) {
+    const control = Array.isArray(next.deckIds);
+    controls.hidden = !control || next.status === "ended" || (!!next.path && next.deckIds.length < 2);
+    if (control) {
       audienceLink.href = next.audiencePath;
-      deck.replaceChildren(...next.deckIds.map(({ id, title }) => new Option(title, id)));
-      deck.value = next.deckId;
+      form.hidden = next.status === "scheduled" || !next.deckIds.length || (next.path && next.deckIds.length < 2);
+      const options = next.deckIds.map(({ id, title }) => new Option(title, id));
+      if (!next.deckId && options.length) {
+        const placeholder = new Option("Seleccionar Deck", "");
+        placeholder.disabled = true;
+        options.unshift(placeholder);
+      }
+      deck.replaceChildren(...options);
+      deck.value = next.deckId || "";
+      if (deckAction) deckAction.textContent = next.deckId ? "Cambiar Deck" : "Activar Deck";
+      if (homeLink) homeLink.hidden = !!next.path && next.deckIds.length > 1;
     }
-    if (state?.path !== next.path) openFrame(next.path);
+    if (state?.path !== next.path) {
+      const waitForFirstSlide = state?.status === "waiting" || (!visibleFrame && !!pendingFrame);
+      openFrame(next.path, waitForFirstSlide);
+    }
     state = next;
-    status.textContent = next.status === "scheduled" ? "El evento empieza el " + new Date(next.startsAt).toLocaleString("es-MX") + "."
-      : next.status === "ended" ? "El evento terminó." : "";
+    if (next.status === "scheduled") {
+      status.textContent = "El evento empieza el " + new Date(next.startsAt).toLocaleString("es-MX") + ".";
+    } else if (next.status === "ended") {
+      status.textContent = "El evento terminó.";
+    } else if ((next.status === "waiting" || pendingFrame) && !visibleFrame) {
+      status.textContent = control
+        ? (next.deckIds.length ? "Activa un Deck para comenzar." : "Agrega los Decks del evento desde Home.")
+        : "La presentación está por comenzar.";
+    } else {
+      status.textContent = "";
+    }
     status.hidden = !status.textContent;
   }
 
@@ -109,7 +138,7 @@
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (busy || deck.value === state?.deckId) return;
+    if (busy || !deck.value || deck.value === state?.deckId) return;
     const button = form.querySelector("button");
     busy = button.disabled = true;
     try {
