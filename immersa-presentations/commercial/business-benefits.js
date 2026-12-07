@@ -5,6 +5,7 @@ const { isSystemDemoDeckId } = require("../system-demo-deck");
 const { ROOM_ID, FULL_ACCESS_TOKEN, FULL_PUBLIC_ID, fullRoomPaths, resolveFullRole, validRoomProof } = require("./full-room");
 
 const DAY_MS = 86_400_000;
+const DEFAULT_FULL_VALIDITY_DAYS = 30;
 const WORKSPACE_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const fromJson = (value) => typeof value === "string" ? JSON.parse(value) : value;
 
@@ -388,29 +389,33 @@ class BusinessBenefits {
     if (!eventName || eventName.length > 100) throw catalogError("Escribe un nombre para el evento.");
     const selected = validateDeckIds(deckIds, { allowEmpty: true });
     const starts = eventTime(startsAt);
-    const ends = eventTime(endsAt);
-    if (ends <= starts || ends <= new Date()) throw catalogError("Indica una hora de fin posterior al inicio y a la hora actual.");
+    const requestedEnd = endsAt === undefined ? null : eventTime(endsAt);
+    if (requestedEnd && (requestedEnd <= starts || requestedEnd <= new Date())) {
+      throw catalogError("Indica una hora de fin posterior al inicio y a la hora actual.");
+    }
     return this.workspaceTransaction(workspaceId, async (connection) => {
-      const reserved = await this.standaloneFullInPeriod(connection, workspaceId, starts, ends);
-      const existing = reserved.find((row) => row.event_name === eventName && fromJson(row.event_plan).id === planId
-        && row.event_starts_at.getTime() === starts.getTime() && row.event_ends_at.getTime() === ends.getTime()
-        && (!selected.length || JSON.stringify(fromJson(row.event_deck_ids)) === JSON.stringify(selected)));
-      if (existing) return fullEventView(existing);
-      const [annual] = await connection.execute(
-        `SELECT event_deck_id, event_deck_ids FROM commercial_business_terms WHERE workspace_id = ?
-         AND event_starts_at < ? AND event_ends_at > ?`, [workspaceId, ends, starts]
+      const [bookings] = await connection.execute(
+        `SELECT * FROM commercial_full_events WHERE workspace_id = ? AND event_starts_at = ? AND event_name = ?
+         AND event_ends_at > UTC_TIMESTAMP(3)`, [workspaceId, starts, eventName]
       );
-      if (reserved.some((row) => includesDeck(row, selected)) || annual.some((row) => includesDeck(row, selected))) {
-        throw catalogError("Algún Deck ya está reservado para un evento Full en ese horario.", 409);
-      }
+      const existing = bookings.find((row) => {
+        const plan = fromJson(row.event_plan);
+        const endMs = requestedEnd?.getTime() ?? starts.getTime() + plan.conditions.validityDays * DAY_MS;
+        return row.event_name === eventName && plan.id === planId && row.event_ends_at.getTime() === endMs
+          && (!selected.length || JSON.stringify(fromJson(row.event_deck_ids)) === JSON.stringify(selected));
+      });
+      if (existing) return fullEventView(existing);
       const { revision, catalog } = await this.catalog.readCatalog(null, connection);
       if (!availableFullPlans(catalog).some((plan) => plan.id === planId)) {
         throw catalogError("Selecciona un plan Full activo con capacidad y vigencia configuradas.", 409);
       }
       const plan = activePlan(catalog, "full", planId);
+      const ends = requestedEnd ?? new Date(starts.getTime() + plan.conditions.validityDays * DAY_MS);
+      if (ends <= new Date()) throw catalogError("Elige una fecha de inicio cuya vigencia todavía esté activa.");
       if (ends - starts > plan.conditions.validityDays * DAY_MS) {
         throw catalogError("El evento supera la vigencia de " + plan.conditions.validityDays + " días del plan Full.");
       }
+      await this.requireFullDecksAvailable(connection, workspaceId, starts, ends, selected);
       for (const id of selected) await requireEventDeck(connection, workspaceId, id, prepareDeck);
       const roomId = randomBytes(16).toString("hex");
       const roomSecret = randomBytes(32).toString("hex");
@@ -431,7 +436,7 @@ class BusinessBenefits {
   async assign({ workspaceId, startsOn, deckId, deckIds, startsAt, endsAt, actor, prepareDeck }) {
     const { starts } = annualPeriod(startsOn);
     const eventStarts = eventTime(startsAt);
-    const eventEnds = eventTime(endsAt);
+    const requestedEnd = endsAt === undefined ? null : eventTime(endsAt);
     const legacy = deckIds === undefined && deckId !== undefined;
     const selected = validateDeckIds(legacy ? [deckId] : (deckIds ?? []), { allowEmpty: !legacy });
     return this.workspaceTransaction(workspaceId, async (connection) => {
@@ -441,15 +446,18 @@ class BusinessBenefits {
       const term = rows[0];
       if (!term) throw catalogError("No existe ese contrato Business.", 404);
       const current = termView(term);
+      if (!current.annualPlan) throw catalogError("El contrato no alcanza el mínimo de licencias del beneficio anual.", 409);
+      const snapshot = fromJson(term.contract_snapshot);
+      const maxDays = snapshot.annual.conditions.validityDays;
+      const eventEnds = requestedEnd ?? new Date(Math.min(
+        eventStarts.getTime() + (maxDays || DEFAULT_FULL_VALIDITY_DAYS) * DAY_MS, term.ends_at.getTime()
+      ));
       if (current.event) {
         if (JSON.stringify(current.event.deckIds ?? [current.event.deckId]) === JSON.stringify(selected)
           && current.event.startsAt.getTime() === eventStarts.getTime()
           && current.event.endsAt.getTime() === eventEnds.getTime()) return current;
         throw catalogError("Este contrato ya tiene asignado su evento anual.", 409);
       }
-      if (!current.annualPlan) throw catalogError("El contrato no alcanza el mínimo de licencias del beneficio anual.", 409);
-      const snapshot = fromJson(term.contract_snapshot);
-      const maxDays = snapshot.annual.conditions.validityDays;
       if (eventEnds <= eventStarts || eventEnds <= new Date() || eventStarts < term.starts_at || eventEnds > term.ends_at
         || (maxDays && eventEnds - eventStarts > maxDays * DAY_MS)) {
         throw catalogError("El evento debe quedar dentro de la vigencia del contrato y del plazo del plan incluido.");

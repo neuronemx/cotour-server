@@ -314,6 +314,7 @@
   let seatDeckRequest = 0;
   const businessPath = () => "/business/" + encodeURIComponent(businessAccount.value);
   const formatTime = (value) => new Date(value).toLocaleString("es-MX");
+  const startOfEventDate = (value) => new Date(value + "T00:00:00").toISOString();
 
   function accountLabel(account) {
     return account.email ? [account.name, account.email].filter(Boolean).join(" · ") : account.workspaceId;
@@ -547,7 +548,7 @@
     submit.disabled = standaloneSubmitting;
     const titleById = new Map(decks.map(({ id, title }) => [id, title]));
     standaloneForm.elements.planId.replaceChildren(...fullPlans.map(({ id, name, connections, validityDays }) =>
-      option(id, name + " · " + connections + " conexiones · Hasta " + validityDays + " días")));
+      option(id, name + " · " + connections + " conexiones · " + validityDays + " días")));
     byId("standaloneFullDecks").replaceChildren(...decks.map(({ id, title }) => checkbox(title, false, (checked) => {
       if (checked) standaloneDecks.push(id);
       else standaloneDecks.splice(standaloneDecks.indexOf(id), 1);
@@ -579,7 +580,7 @@
       const name = fields.name.value;
       await request("/full/" + encodeURIComponent(workspaceId), "POST", {
         name, planId: fields.planId.value, deckIds: [...standaloneDecks],
-        startsAt: new Date(fields.startsAt.value).toISOString(), endsAt: new Date(fields.endsAt.value).toISOString()
+        startsAt: startOfEventDate(fields.eventDate.value)
       });
       standaloneForm.reset();
       renderStandalone(await request(businessPath()));
@@ -680,7 +681,7 @@
   }), "Contrato registrado.");
   submitBusiness(businessEvent, "/event", (fields) => ({
     startsOn: fields.startsOn.value, deckIds: selectedDecks,
-    startsAt: new Date(fields.startsAt.value).toISOString(), endsAt: new Date(fields.endsAt.value).toISOString()
+    startsAt: startOfEventDate(fields.eventDate.value)
   }), "Evento anual reservado. La cuenta puede preparar sus Decks desde Home.");
 
   seatForm.elements.startsOn.addEventListener("change", refreshSeatDecks);

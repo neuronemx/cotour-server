@@ -44,8 +44,7 @@
           <div id="fullDeckChoices"></div>
           <p id="firstFullDeck"></p>
         </fieldset>
-        <label>Inicio (hora local) <input name="startsAt" type="datetime-local" required></label>
-        <label>Fin (hora local) <input name="endsAt" type="datetime-local" required></label>
+        <label>Fecha de inicio <input name="eventDate" type="date" required></label>
         <button type="submit">Asignar evento anual</button>
       </form>
       <ul id="businessTerms" hidden></ul>
@@ -91,8 +90,7 @@
             <div id="standaloneFullDecks" class="commercial-deck-choices"></div>
             <p id="standaloneFullFirst"></p>
           </fieldset>
-          <label>Inicio (hora local) <input name="startsAt" type="datetime-local" required></label>
-          <label>Fin (hora local) <input name="endsAt" type="datetime-local" required></label>
+          <label>Fecha de inicio <input name="eventDate" type="date" required></label>
           <button type="submit" class="primary">Registrar evento</button>
         </form>
         <ul id="standaloneFullList" hidden></ul>
@@ -121,6 +119,6 @@
       </details>
     </section>
   </main>
-  <script src="/admin/commercial.js?v=8"></script>
+  <script src="/admin/commercial.js?v=9"></script>
 </body>
 </html>
