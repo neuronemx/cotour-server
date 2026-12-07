@@ -181,7 +181,8 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
     assert.deepEqual(await benefits.listFullPreparations(otherWorkspace), []);
     const schedule = (reservation, start, end) => ({
       workspaceId, id: reservation.id, expectedStartsAt: reservation.startsAt.toISOString(),
-      expectedEndsAt: reservation.endsAt.toISOString(), startsAt: new Date(start).toISOString(), endsAt: new Date(end).toISOString()
+      expectedEndsAt: reservation.endsAt.toISOString(), startsAt: new Date(start).toISOString(),
+      ...(end === undefined ? {} : { endsAt: new Date(end).toISOString() })
     });
     await assert.rejects(benefits.rescheduleFullRoom(schedule(event, now + 600_000, now + 900_000)), { statusCode: 409 });
     assert.equal((await fetch(root + event.links.audience)).status, 200);
@@ -298,6 +299,10 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
       assert.equal(roomState(movedRoom, "audience", now + 600_000).status, "scheduled");
       assert.equal(roomState(movedRoom, "audience", now + 1_800_000).status, "live");
       assert.equal((await fetch(root + moved.links.audience)).status, 200);
+      const sameStart = await benefits.rescheduleFullRoom(schedule({
+        id: moved.id, startsAt: moved.startsAt, endsAt: moved.endsAt
+      }, moved.startsAt));
+      assert.equal(sameStart.event_ends_at.getTime(), moved.endsAt.getTime());
 
       const dayMs = 86_400_000;
       const startDay = new Date(now + dayMs);
@@ -311,6 +316,11 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
       assert.equal(full.endsAt - full.startsAt, 30 * dayMs);
       catalog.products.find(({ id }) => id === "full").plans.find(({ id }) => id === "full-500").conditions.validityDays = 20;
       assert.deepEqual(await benefits.registerFullEvent(dateOnly), full);
+      const newDate = new Date(startDay.getTime() + dayMs);
+      const dateChange = await benefits.rescheduleFullRoom(schedule(full, newDate));
+      assert.equal(dateChange.event_starts_at.getTime(), newDate.getTime());
+      assert.equal(dateChange.event_ends_at - dateChange.event_starts_at, 30 * dayMs);
+      assert.deepEqual(fullRoomPaths(dateChange), full.links);
       const shorter = await benefits.registerFullEvent({ ...dateOnly, name: "Full con nueva vigencia" });
       assert.equal(shorter.endsAt - shorter.startsAt, 20 * dayMs);
       await assert.rejects(benefits.registerFullEvent({
@@ -326,6 +336,13 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
     const assigned = await benefits.assign(onlyStart);
     assert.equal(assigned.event.endsAt.getTime(), Math.min(benefitStart.getTime() + 30 * dayMs, benefitEnd.getTime()));
     assert.deepEqual(await benefits.assign(onlyStart), assigned);
+    const newBenefitStart = new Date(benefitEnd.getTime() - (source === "annual" ? 5 : 40) * dayMs);
+    const movedBenefit = await benefits.rescheduleFullRoom({
+      ...schedule(assigned.event, newBenefitStart), workspaceId: otherWorkspace
+    });
+    assert.equal(movedBenefit.event_starts_at.getTime(), newBenefitStart.getTime());
+    assert.equal(movedBenefit.event_ends_at.getTime(), Math.min(newBenefitStart.getTime() + 30 * dayMs, benefitEnd.getTime()));
+    assert.deepEqual(fullRoomPaths(movedBenefit), assigned.event.links);
   } finally {
     watcher?.disconnect();
     try {

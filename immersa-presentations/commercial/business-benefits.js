@@ -34,6 +34,11 @@ function eventTime(value) {
   return date;
 }
 
+function fullValidityEnd(starts, validityDays, contractEnd) {
+  const planEnd = starts.getTime() + (validityDays || DEFAULT_FULL_VALIDITY_DAYS) * DAY_MS;
+  return new Date(Math.min(planEnd, contractEnd?.getTime() ?? Infinity));
+}
+
 function activePlan(catalog, productId, planId) {
   const product = catalog.products.find((item) => item.id === productId && item.active);
   const plan = product?.plans.find((item) => item.id === planId && item.active);
@@ -400,8 +405,8 @@ class BusinessBenefits {
       );
       const existing = bookings.find((row) => {
         const plan = fromJson(row.event_plan);
-        const endMs = requestedEnd?.getTime() ?? starts.getTime() + plan.conditions.validityDays * DAY_MS;
-        return row.event_name === eventName && plan.id === planId && row.event_ends_at.getTime() === endMs
+        const ends = requestedEnd ?? fullValidityEnd(starts, plan.conditions.validityDays);
+        return row.event_name === eventName && plan.id === planId && row.event_ends_at.getTime() === ends.getTime()
           && (!selected.length || JSON.stringify(fromJson(row.event_deck_ids)) === JSON.stringify(selected));
       });
       if (existing) return fullEventView(existing);
@@ -410,7 +415,7 @@ class BusinessBenefits {
         throw catalogError("Selecciona un plan Full activo con capacidad y vigencia configuradas.", 409);
       }
       const plan = activePlan(catalog, "full", planId);
-      const ends = requestedEnd ?? new Date(starts.getTime() + plan.conditions.validityDays * DAY_MS);
+      const ends = requestedEnd ?? fullValidityEnd(starts, plan.conditions.validityDays);
       if (ends <= new Date()) throw catalogError("Elige una fecha de inicio cuya vigencia todavía esté activa.");
       if (ends - starts > plan.conditions.validityDays * DAY_MS) {
         throw catalogError("El evento supera la vigencia de " + plan.conditions.validityDays + " días del plan Full.");
@@ -449,9 +454,7 @@ class BusinessBenefits {
       if (!current.annualPlan) throw catalogError("El contrato no alcanza el mínimo de licencias del beneficio anual.", 409);
       const snapshot = fromJson(term.contract_snapshot);
       const maxDays = snapshot.annual.conditions.validityDays;
-      const eventEnds = requestedEnd ?? new Date(Math.min(
-        eventStarts.getTime() + (maxDays || DEFAULT_FULL_VALIDITY_DAYS) * DAY_MS, term.ends_at.getTime()
-      ));
+      const eventEnds = requestedEnd ?? fullValidityEnd(eventStarts, maxDays, term.ends_at);
       if (current.event) {
         if (JSON.stringify(current.event.deckIds ?? [current.event.deckId]) === JSON.stringify(selected)
           && current.event.startsAt.getTime() === eventStarts.getTime()
@@ -564,7 +567,7 @@ class BusinessBenefits {
 
   async rescheduleFullRoom({ workspaceId, id, startsAt, endsAt, expectedStartsAt, expectedEndsAt }) {
     const starts = eventTime(startsAt);
-    const ends = eventTime(endsAt);
+    const requestedEnd = endsAt === undefined ? null : eventTime(endsAt);
     const expectedStart = eventTime(expectedStartsAt);
     const expectedEnd = eventTime(expectedEndsAt);
     return this.workspaceTransaction(workspaceId, async (connection) => {
@@ -572,20 +575,21 @@ class BusinessBenefits {
       if (!room) throw catalogError("No encontramos el evento en esta cuenta.", 404);
       const now = Date.now();
       if (room.event_starts_at.getTime() <= now) throw catalogError("El evento ya inició y su horario no se puede cambiar.", 409);
-      if (starts.getTime() <= now || ends <= starts) {
-        throw catalogError("Elige un inicio futuro y un fin posterior al inicio.");
-      }
+      if (starts.getTime() <= now) throw catalogError("Elige una fecha de inicio futura.");
       if (expectedStart.getTime() !== room.event_starts_at.getTime() || expectedEnd.getTime() !== room.event_ends_at.getTime()) {
         throw catalogError("El horario cambió. Recarga Comercial antes de guardar.", 409);
       }
-      if (starts.getTime() === expectedStart.getTime() && ends.getTime() === expectedEnd.getTime()) return room;
+      if (starts.getTime() === expectedStart.getTime() && (!requestedEnd || requestedEnd.getTime() === expectedEnd.getTime())) return room;
       const plan = room.event_plan || fromJson(room.contract_snapshot).annual;
       const maxDays = plan.conditions.validityDays;
+      const contractEnd = room.event_plan ? null : room.ends_at;
+      const ends = requestedEnd ?? fullValidityEnd(starts, maxDays, contractEnd);
+      if (contractEnd && (starts < room.starts_at || starts >= contractEnd || ends > contractEnd)) {
+        throw catalogError("El evento debe quedar dentro de la vigencia del contrato Business.");
+      }
+      if (ends <= starts) throw catalogError("El fin del evento debe ser posterior al inicio.");
       if (maxDays && ends - starts > maxDays * DAY_MS) {
         throw catalogError("El evento supera la vigencia de " + maxDays + " días del plan Full.");
-      }
-      if (!room.event_plan && (starts < room.starts_at || ends > room.ends_at)) {
-        throw catalogError("El evento debe quedar dentro de la vigencia del contrato Business.");
       }
       await this.requireFullDecksAvailable(connection, workspaceId, starts, ends, room.event_deck_ids, id);
       const [result] = await connection.execute(
