@@ -109,11 +109,20 @@ function createCommercialRouter({ repository, businessBenefits, requireAccount, 
       workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, deckId: req.body?.deckId, deckIds: req.body?.deckIds,
       startsAt: req.body?.startsAt, endsAt: req.body?.endsAt, actor: req.accountContext.user.id, prepareDeck
     }))));
-    router.post("/api/admin/commercial/full/:workspaceId", ...admin, run(async (req, res) =>
+    const fullPath = "/api/admin/commercial/full/:workspaceId";
+    router.post(fullPath, ...admin, run(async (req, res) =>
       res.status(201).json(await businessBenefits.registerFullEvent({
         workspaceId: req.params.workspaceId, name: req.body?.name, planId: req.body?.planId, deckIds: req.body?.deckIds,
         startsAt: req.body?.startsAt, endsAt: req.body?.endsAt, actor: req.accountContext.user.id, prepareDeck
       }))));
+    router.put(fullPath + "/:id/schedule", ...admin, run(async (req, res) => {
+      const { startsAt, endsAt, expectedStartsAt, expectedEndsAt } = req.body || {};
+      const current = await businessBenefits.rescheduleFullRoom({
+        ...req.params, startsAt, endsAt, expectedStartsAt, expectedEndsAt
+      });
+      publishFullSwitch(null, current);
+      return res.json({ startsAt: current.event_starts_at, endsAt: current.event_ends_at });
+    }));
     const preparationPath = "/api/account/commercial/full";
     router.get(preparationPath, requireAccount, run(async (req, res) => {
       const workspaceId = req.accountContext.workspace.id;
