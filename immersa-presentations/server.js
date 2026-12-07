@@ -1522,10 +1522,19 @@ app.get("/api/account/capabilities", betterAuthCompatibilityBridge.capabilitiesH
 const homePlansAvailable = process.env.RAILWAY_ENVIRONMENT_NAME !== "beta";
 async function sendHome(_req, res, next) {
   const homeFile = path.join(PUBLIC_DIR, "home", "index.html");
-  if (homePlansAvailable && !referralRepository) return res.sendFile(homeFile);
+  if (homePlansAvailable && !referralRepository && !commercialRepository) return res.sendFile(homeFile);
   try {
     let html = await fs.promises.readFile(homeFile, "utf8");
     if (!homePlansAvailable) html = html.replace(/<!-- plans -->[\s\S]*?<!-- \/plans -->/g, "");
+    if (commercialRepository) {
+      html = html.replace("</head>", '<link rel="stylesheet" href="/home/full-events.css?v=1"></head>');
+      html = html.replace("<!-- full-events -->", `<details id="homeFullEvents" class="event-invitations-panel" hidden>
+        <summary>Mis eventos Full</summary>
+        <button id="homeFullRefresh" type="button">Actualizar Decks</button>
+        <div id="homeFullEventsList"></div>
+      </details>
+      <script defer src="/home/full-events.js?v=1"></script>`);
+    }
     if (referralRepository) html = decorateReferralPage(html, "home");
     return res.type("html").send(html);
   } catch (error) {
@@ -1551,9 +1560,15 @@ app.get("/presentacion-finalizada", (_req, res) => res.sendFile(path.join(PUBLIC
 app.get("/operacion-finalizada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "backstage.html")));
 
 const requireAccount = betterAuthCompatibilityBridge.requireApiAuth();
+function fullDeckReady(manifest) {
+  return Boolean(manifest?.slides?.length
+    && ["ready", "converted"].includes(manifest.status || "ready")
+    && ["ready", "completed"].includes(manifest.conversion?.status || "ready"));
+}
+
 async function describeFullDeck(id) {
   const manifest = await readManifest(id).catch(() => null);
-  return { id, title: manifest?.title || id };
+  return { id, title: manifest?.title || id, ready: !isSystemDemoDeckId(id) && fullDeckReady(manifest) };
 }
 
 async function fullRoomState(row, role) {
@@ -1573,12 +1588,14 @@ function beforeFullSwitch(row) {
 }
 
 function publishFullSwitch(previous, current) {
-  const old = getSession(fullSessionId(previous), previous.event_deck_id);
-  const oldRoom = getRoomKey(old.sessionId, old.deckId);
-  old.retiredFull = true;
-  io.to(oldRoom).emit("full:deck-replaced");
-  io.in(oldRoom).disconnectSockets();
-  void shutdownInactiveSession(oldRoom, old).catch((error) => console.error("[full] No se pudo cerrar el Deck anterior", error));
+  if (previous) {
+    const old = getSession(fullSessionId(previous), previous.event_deck_id);
+    const oldRoom = getRoomKey(old.sessionId, old.deckId);
+    old.retiredFull = true;
+    io.to(oldRoom).emit("full:deck-replaced");
+    io.in(oldRoom).disconnectSockets();
+    void shutdownInactiveSession(oldRoom, old).catch((error) => console.error("[full] No se pudo cerrar el Deck anterior", error));
+  }
   for (const role of Object.keys(ROLE_CODES)) {
     void fullRoomState(current, role).then((state) => {
       io.to(fullWatcherRoom(current.event_room_id, role)).emit("full:state", state);
@@ -1618,8 +1635,7 @@ if (commercialRepository) {
     prepareDeck: async (deckId) => {
       try {
         const manifest = await readManifest(deckId);
-        if (!manifest.slides?.length || !["ready", "converted"].includes(manifest.status || "ready")
-          || !["ready", "completed"].includes(manifest.conversion?.status || "ready")) {
+        if (!fullDeckReady(manifest)) {
           throw catalogError("El Deck debe estar listo antes de asignar el evento.", 409);
         }
       }

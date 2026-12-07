@@ -114,6 +114,22 @@ function createCommercialRouter({ repository, businessBenefits, requireAccount, 
         workspaceId: req.params.workspaceId, name: req.body?.name, planId: req.body?.planId, deckIds: req.body?.deckIds,
         startsAt: req.body?.startsAt, endsAt: req.body?.endsAt, actor: req.accountContext.user.id, prepareDeck
       }))));
+    const preparationPath = "/api/account/commercial/full";
+    router.get(preparationPath, requireAccount, run(async (req, res) => {
+      const workspaceId = req.accountContext.workspace.id;
+      const events = await businessBenefits.listFullPreparations(workspaceId);
+      const deckIds = events.length ? await listWorkspaceDeckIds(workspaceId) : [];
+      const decks = await Promise.all(deckIds.map(describeFullDeck));
+      return res.json({ events, decks: decks.filter((deck) => deck.ready) });
+    }));
+    router.put(preparationPath + "/:id/decks", requireAccount, run(async (req, res) => {
+      const { current, preparation } = await businessBenefits.prepareFullRoom({
+        workspaceId: req.accountContext.workspace.id, id: req.params.id, deckIds: req.body?.deckIds,
+        initialDeckId: req.body?.initialDeckId, revision: req.body?.revision, prepareDeck
+      });
+      publishFullSwitch(null, current);
+      return res.json(preparation);
+    }));
     const roomPath = "/full/:id/:role/:proof";
     router.get(roomPath, run(async (req, res) => {
       const { id, role, proof } = req.params;
@@ -124,10 +140,10 @@ function createCommercialRouter({ repository, businessBenefits, requireAccount, 
     }));
     router.post("/api" + roomPath + "/deck", run(async (req, res) => {
       const { id, role, proof } = req.params;
-      const { current, previous } = await businessBenefits.switchFullDeck({
+      const { current, previous, changed } = await businessBenefits.switchFullDeck({
         id, role, proof, revision: req.body?.revision, deckId: req.body?.deckId, prepareDeck, beforeSwitch: beforeFullSwitch
       });
-      if (previous) publishFullSwitch(previous, current);
+      if (changed) publishFullSwitch(previous, current);
       return res.json(await fullRoomState(current, role));
     }));
   }

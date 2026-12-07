@@ -480,12 +480,12 @@
 
   function renderStandalone({ decks, fullPlans, fullEvents }) {
     standalonePanel.hidden = false;
-    standaloneForm.hidden = !(decks.length && fullPlans.length);
+    standaloneForm.hidden = !fullPlans.length;
     standaloneDecks.length = 0;
     const first = byId("standaloneFullFirst");
     first.textContent = "";
     const submit = standaloneForm.querySelector("button");
-    submit.disabled = true;
+    submit.disabled = standaloneSubmitting;
     const titleById = new Map(decks.map(({ id, title }) => [id, title]));
     standaloneForm.elements.planId.replaceChildren(...fullPlans.map(({ id, name, connections, validityDays }) =>
       option(id, name + " · " + connections + " conexiones · Hasta " + validityDays + " días")));
@@ -493,7 +493,7 @@
       if (checked) standaloneDecks.push(id);
       else standaloneDecks.splice(standaloneDecks.indexOf(id), 1);
       first.textContent = standaloneDecks.length ? "Deck inicial · " + titleById.get(standaloneDecks[0]) : "";
-      submit.disabled = standaloneSubmitting || !standaloneDecks.length;
+      submit.disabled = standaloneSubmitting;
     })));
     standaloneList.hidden = !fullEvents.length;
     standaloneList.replaceChildren(...fullEvents.map((event) => {
@@ -502,14 +502,14 @@
       item.append(renderRoleLinks(event.links));
       return item;
     }));
-    status("standaloneFullStatus", fullPlans.length ? (decks.length ? "" : "Publica un Deck de la cuenta para registrar el evento.")
+    status("standaloneFullStatus", fullPlans.length ? ""
       : "Configura un plan Full activo con capacidad y vigencia en el catálogo.");
   }
 
   standaloneForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const workspaceId = businessAccount.value;
-    if (standaloneSubmitting || !workspaceId || !standaloneDecks.length) return;
+    if (standaloneSubmitting || !workspaceId) return;
     standaloneSubmitting = true;
     const submit = standaloneForm.querySelector("button");
     submit.disabled = true;
@@ -523,12 +523,12 @@
       });
       standaloneForm.reset();
       renderStandalone(await request(businessPath()));
-      status("standaloneFullStatus", "Evento registrado. Los enlaces se activan en el horario reservado.");
+      status("standaloneFullStatus", "Evento reservado. La cuenta puede preparar sus Decks desde Home.");
     } catch (error) {
       status("standaloneFullStatus", error.message, true);
     } finally {
       standaloneSubmitting = false;
-      submit.disabled = !standaloneDecks.length;
+      submit.disabled = false;
       businessAccount.disabled = false;
     }
   });
@@ -543,7 +543,7 @@
       const full = term.annualPlan ? term.annualPlan.name + " · " + term.annualPlan.connections + " conexiones" : "Sin evento anual incluido";
       const assignment = term.event
         ? " · Asignado del " + formatTime(term.event.startsAt) + " al " + formatTime(term.event.endsAt)
-          + " · " + (term.event.deckIds || [term.event.deckId]).map(titleFor).join(", ")
+          + " · " + ((term.event.deckIds || [term.event.deckId]).filter(Boolean).map(titleFor).join(", ") || "Decks por agregar")
         : term.annualPlan ? " · Disponible para asignar" : "";
       const item = make("li", term.startsOn + " a " + term.endsOn + " · " + term.licenseCount + " licencias · "
         + term.connectionsPerLicense + " conexiones por licencia" + (term.whiteLabel ? " · White Label incluido" : "")
@@ -558,7 +558,7 @@
       else selectedDecks.splice(selectedDecks.indexOf(id), 1);
       firstFullDeck.textContent = selectedDecks.length ? "Deck inicial · " + titleFor(selectedDecks[0]) : "";
     })));
-    businessEvent.hidden = !(eligible.length && decks.length);
+    businessEvent.hidden = !eligible.length;
     businessContract.hidden = false;
     renderSeats(terms, seats);
     renderStandalone({ decks, fullPlans, fullEvents });
@@ -617,7 +617,7 @@
   submitBusiness(businessEvent, "/event", (fields) => ({
     startsOn: fields.startsOn.value, deckIds: selectedDecks,
     startsAt: new Date(fields.startsAt.value).toISOString(), endsAt: new Date(fields.endsAt.value).toISOString()
-  }), "Evento anual asignado. Usa los enlaces de esta sala a partir del horario reservado.");
+  }), "Evento anual reservado. La cuenta puede preparar sus Decks desde Home.");
 
   seatForm.elements.startsOn.addEventListener("change", refreshSeatDecks);
   seatForm.elements.assigneeWorkspaceId.addEventListener("change", refreshSeatDecks);

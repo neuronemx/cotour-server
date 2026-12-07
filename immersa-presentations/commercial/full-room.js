@@ -35,7 +35,7 @@ function fullRoleLinks(row) {
   const snapshot = {
     ...(row.event_plan || catalog.annual), roomId: row.event_room_id, revision: row.event_room_revision,
     endsAt: row.event_ends_at.getTime(),
-    registrationDeckId: row.event_deck_ids[0],
+    registrationDeckId: row.event_registration_deck_id || row.event_deck_ids[0],
     welcomeKey: row.event_room_id,
     roomPaths: fullRoomPaths(row)
   };
@@ -60,11 +60,11 @@ function roomState(row, role, now = Date.now()) {
   const startsAt = row.event_starts_at.getTime();
   const endsAt = row.event_ends_at.getTime();
   const live = now >= startsAt && now < endsAt;
-  const links = live ? fullRoleLinks(row) : null;
+  const links = live && row.event_deck_id ? fullRoleLinks(row) : null;
   const control = role === "speaker" || role === "stage";
   return {
-    status: live ? "live" : now < startsAt ? "scheduled" : "ended",
-    startsAt, endsAt, serverNow: now, revision: row.event_room_revision,
+    status: links ? "live" : live ? "waiting" : now < startsAt ? "scheduled" : "ended",
+    startsAt, endsAt, serverNow: now, revision: row.event_room_revision, deckListRevision: row.event_deck_list_revision ?? 0,
     path: links ? (role === "audience" ? "/" + links.audience.public_id : "/" + role + "/" + links[role].access_token) : null,
     ...(control ? {
       deckIds: row.event_deck_ids, deckId: row.event_deck_id, audiencePath: fullRoomPaths(row).audience
