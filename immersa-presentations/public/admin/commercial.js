@@ -479,9 +479,9 @@
     return links;
   }
 
-  function localDateTime(value) {
+  function localDate(value) {
     const date = new Date(value);
-    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
   }
 
   function appendScheduleEditor(item, event, dateLabel) {
@@ -492,25 +492,19 @@
     const feedback = make("p");
     feedback.setAttribute("role", "status");
     let { startsAt, endsAt } = event;
-    for (const [name, labelText] of [["startsAt", "Inicio (hora local)"], ["endsAt", "Fin (hora local)"]]) {
-      const label = make("label", labelText);
-      const input = make("input");
-      input.type = "datetime-local";
-      input.name = name;
-      input.required = true;
-      label.append(input);
-      form.append(label);
-    }
-    const { startsAt: startInput, endsAt: endInput } = form.elements;
-    const save = make("button", "Guardar horario", "primary");
+    const label = make("label", "Nueva fecha de inicio");
+    const startInput = make("input");
+    startInput.type = "date";
+    startInput.required = true;
+    label.append(startInput);
+    const save = make("button", "Guardar fecha", "primary");
     save.type = "submit";
-    form.append(save);
-    editor.append(make("summary", "Cambiar horario"), form);
+    form.append(label, save);
+    editor.append(make("summary", "Cambiar fecha"), form);
     item.append(editor, feedback);
     editor.addEventListener("toggle", () => {
       if (!editor.open || save.disabled) return;
-      startInput.value = localDateTime(startsAt);
-      endInput.value = localDateTime(endsAt);
+      startInput.value = localDate(startsAt);
       feedback.textContent = "";
     });
     form.addEventListener("submit", async (submission) => {
@@ -519,16 +513,14 @@
       save.disabled = true;
       feedback.textContent = "";
       try {
-        const newDate = (input, current) => input.value === localDateTime(current)
-          ? current : new Date(input.value).toISOString();
         ({ startsAt, endsAt } = await request(url, "PUT", {
-          startsAt: newDate(startInput, startsAt), endsAt: newDate(endInput, endsAt),
+          startsAt: startInput.value === localDate(startsAt) ? startsAt : startOfEventDate(startInput.value),
           expectedStartsAt: startsAt, expectedEndsAt: endsAt
         }));
         dateLabel.textContent = formatTime(startsAt) + " a " + formatTime(endsAt);
         editor.open = false;
         feedback.dataset.error = "false";
-        feedback.textContent = "Horario actualizado. Los enlaces siguen vigentes.";
+        feedback.textContent = "Fecha guardada. Los enlaces siguen vigentes.";
       } catch (error) {
         feedback.dataset.error = "true";
         feedback.textContent = error.message;
