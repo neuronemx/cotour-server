@@ -123,7 +123,8 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
   timeout: 25_000
 }, async () => {
   const pool = createMysqlPool();
-  const benefits = new BusinessBenefits(pool, { readCatalog: async () => ({ revision: 0, catalog: baseCatalog }) });
+  const catalog = structuredClone(baseCatalog);
+  const benefits = new BusinessBenefits(pool, { readCatalog: async () => ({ revision: 0, catalog }) });
   const workspaceId = randomUUID();
   const actor = "full-qa-" + workspaceId;
   const deckIds = ["opening", "closing"].map((suffix) => actor + "-" + suffix);
@@ -297,12 +298,39 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
       assert.equal(roomState(movedRoom, "audience", now + 600_000).status, "scheduled");
       assert.equal(roomState(movedRoom, "audience", now + 1_800_000).status, "live");
       assert.equal((await fetch(root + moved.links.audience)).status, 200);
+
+      const dayMs = 86_400_000;
+      const startDay = new Date(now + dayMs);
+      startDay.setUTCHours(6, 0, 0, 0);
+      const dateOnly = {
+        workspaceId, actor, prepareDeck: booking.prepareDeck, name: "Full con fecha", planId: "full-500",
+        startsAt: startDay.toISOString()
+      };
+      const full = await benefits.registerFullEvent(dateOnly);
+      assert.equal(full.startsAt.getTime(), startDay.getTime());
+      assert.equal(full.endsAt - full.startsAt, 30 * dayMs);
+      catalog.products.find(({ id }) => id === "full").plans.find(({ id }) => id === "full-500").conditions.validityDays = 20;
+      assert.deepEqual(await benefits.registerFullEvent(dateOnly), full);
+      const shorter = await benefits.registerFullEvent({ ...dateOnly, name: "Full con nueva vigencia" });
+      assert.equal(shorter.endsAt - shorter.startsAt, 20 * dayMs);
+      await assert.rejects(benefits.registerFullEvent({
+        ...dateOnly, name: "Full vencido", startsAt: new Date(now - 31 * dayMs).toISOString()
+      }), { statusCode: 400 });
     }
+
+    const otherTerm = await benefits.register({ workspaceId: otherWorkspace, startsOn, licenseCount: 3, actor });
+    const benefitEnd = new Date(otherTerm.endsOn);
+    const dayMs = 86_400_000;
+    const benefitStart = new Date(source === "annual" ? now + dayMs : benefitEnd.getTime() - 5 * dayMs);
+    const onlyStart = { workspaceId: otherWorkspace, startsOn, actor, prepareDeck: booking.prepareDeck, startsAt: benefitStart.toISOString() };
+    const assigned = await benefits.assign(onlyStart);
+    assert.equal(assigned.event.endsAt.getTime(), Math.min(benefitStart.getTime() + 30 * dayMs, benefitEnd.getTime()));
+    assert.deepEqual(await benefits.assign(onlyStart), assigned);
   } finally {
     watcher?.disconnect();
     try {
       await pool.execute("DELETE FROM commercial_full_events WHERE workspace_id = ?", [workspaceId]);
-      await pool.execute("DELETE FROM commercial_business_terms WHERE workspace_id = ?", [workspaceId]);
+      await pool.execute("DELETE FROM commercial_business_terms WHERE workspace_id IN (?, ?)", [workspaceId, otherWorkspace]);
       await pool.execute("DELETE FROM workspaces WHERE id IN (?, ?) AND personal_owner_user_id IN (?, ?)",
         [workspaceId, otherWorkspace, actor, actor + "-other"]);
     } finally {
