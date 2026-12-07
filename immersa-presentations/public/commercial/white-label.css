@@ -1,38 +1,177 @@
+[data-business-brand] {
+  --brand-ink: #fff;
+  --brand-muted: #d2d7de;
+  --brand-control: #20242d;
+  --brand-control-hover: #353b45;
+  --brand-panel: color-mix(in srgb, var(--brand-primary) 19%, #11141a);
+  --brand-panel-raised: color-mix(in srgb, var(--brand-primary) 28%, #1a1e27);
+  --brand-line: color-mix(in srgb, var(--brand-accent) 42%, #333b45);
+  --brand-light: color-mix(in srgb, var(--brand-accent) 26%, #fff);
+  --brand-gradient: linear-gradient(135deg, var(--brand-primary), var(--brand-accent));
+  --immersa-gradient: var(--brand-gradient);
+  --immersa-glass: linear-gradient(155deg, var(--brand-panel-raised), var(--brand-panel));
+}
+
 [data-business-brand] .brand-lockup {
-  width: auto;
-  min-width: 36px;
-  padding-inline: 6px;
-  border: 1px solid var(--brand-accent);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, .34);
+  padding: 2px;
+  overflow: hidden;
+  border: 1px solid var(--brand-line);
+  background: var(--brand-control);
+  box-shadow: 0 6px 18px #0006;
 }
 
 [data-business-brand] .brand-lockup [data-business-brand-mark] {
-  width: auto;
-  max-width: clamp(50px, 17vw, 112px);
+  width: 100%;
   height: 100%;
+  border-radius: 0;
+  object-fit: contain;
+  filter: none;
+}
+
+[data-business-brand] .speaker-brand-row {
+  --speaker-brand-size: 48px;
+  position: absolute;
+  z-index: 9;
+  inset: 14px auto auto 14px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+[data-business-brand] .speaker-brand-row .brand-lockup {
+  position: static;
+  flex: 0 0 var(--speaker-brand-size);
+  width: var(--speaker-brand-size);
+  height: var(--speaker-brand-size);
+}
+
+[data-business-brand] .speaker-brand-row .speaker-timer-stack {
+  position: static;
+}
+
+[data-business-brand] .speaker-brand-row .speaker-timer {
+  min-height: var(--speaker-brand-size);
+}
+
+@media (max-width: 760px), (max-height: 640px) {
+  [data-business-brand] .speaker-brand-row {
+    --speaker-brand-size: 40px;
+    inset: 10px auto auto 10px;
+    gap: 6px;
+  }
+}
+
+[data-business-brand] :is(.stage-brand, .audience-welcome header) [data-business-brand-mark] {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
   border-radius: 0;
   object-fit: contain;
 }
 
-[data-business-brand] :is(.stage-brand, .audience-welcome header) [data-business-brand-mark] {
-  width: auto;
-  max-width: clamp(50px, 15vw, 112px);
-  border-radius: 0;
-}
-
 [data-business-brand] .stage-toolbar {
-  border-bottom-color: var(--brand-accent);
+  border-bottom-color: var(--brand-line);
 }
 
-[data-business-brand] .audience-welcome,
-[data-business-brand] .qr {
-  border: 2px solid var(--brand-accent);
+[data-business-brand] .top-actions .icon-action,
+[data-business-brand] .top-actions .icon-action.fullscreen-button[aria-pressed="true"],
+[data-business-brand] :is(.audience-qr-toggle, .qna-open, .reaction-bar, .top-actions .floating-action, .top-actions .audience-stat) {
+  color: var(--brand-ink);
+  background: var(--brand-control);
+  border-color: #ffffff40;
+  box-shadow: 0 4px 16px #0006;
 }
 
-[data-business-brand] :is(#audienceWelcomeEnter, .qna-submit, .raffle-public-enter) {
+[data-business-brand] .top-actions .icon-action:hover,
+[data-business-brand] .top-actions .icon-action.fullscreen-button[aria-pressed="true"]:hover,
+[data-business-brand] :is(.audience-qr-toggle, .qna-open, .top-actions .floating-action):hover {
+  background: var(--brand-control-hover);
+  border-color: var(--brand-light);
+  filter: none;
+}
+
+[data-business-brand] :is(.icon-action, .speaker-profile-tab, .speaker-profile-link, .audience-qr-toggle, .qna-open, .brand-lockup):focus-visible {
+  outline: 2px solid var(--brand-light);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px #171b22;
+}
+
+[data-business-brand] .speaker-profile-tab {
+  background: var(--brand-primary);
+  color: var(--brand-on-primary);
+}
+
+[data-business-brand] .speaker-profile-tab span { color: inherit; }
+[data-business-brand] .speaker-profile-tab svg { stroke: currentColor; }
+[data-business-brand] .speaker-profile-tab i { background: currentColor; }
+
+[data-business-brand] :is(.audience-welcome, .qna-card, .interaction-card, .interaction-results-overlay,
+  .knowledge-audience-card, .knowledge-assessment-card, .knowledge-screen-card, .raffle-public-card,
+  .audience-qr-panel, .stage-qr-overlay, .interaction-panel, .interactions-native-shell, .qna-control-card, .stage-actions-card) {
+  border-color: var(--brand-line);
+  color: var(--brand-ink);
+  background: var(--immersa-glass);
+  box-shadow: 0 18px 55px #0007;
+}
+
+[data-business-brand] :is(.audience-welcome header, .audience-welcome a, .interactions-shell-title, .qna-card label,
+  .speaker-profile-role) {
+  color: var(--brand-light);
+}
+
+[data-business-brand] .audience-welcome p:not(.audience-welcome-deck) { color: var(--brand-muted); }
+[data-business-brand] .audience-welcome::backdrop { background: #11141ae8; }
+[data-business-brand] .audience-welcome :is(input:not([type="checkbox"]), #audienceWelcomeSkip) { border-color: var(--brand-line); }
+[data-business-brand] .audience-welcome input[type="checkbox"] { accent-color: var(--brand-primary); }
+[data-business-brand] :is(.audience-welcome, .qna-card, .interaction-card, .knowledge-audience-card) :focus-visible { outline-color: var(--brand-light); }
+
+[data-business-brand] :is(#audienceWelcomeEnter, .qna-submit, .qna-confirmation, .raffle-public-enter, .raffle-public-option.is-selected,
+  .knowledge-audience-card .primary, .knowledge-registration-card > .primary, .knowledge-audience-card .knowledge-assessment-submit.is-ready,
+  .knowledge-options button.is-selected:not(.is-correct):not(.is-incorrect), .raffle-actions button.primary,
+  .raffle-tabs button.is-active, .qna-question-actions button.is-primary, .primary-action) {
   color: var(--brand-on-primary);
   background: var(--brand-primary);
+  border-color: var(--brand-line);
+  box-shadow: 0 4px 13px #0004;
 }
+
+/* The shared poll and controller styles mark these button states as important. */
+[data-business-brand] .interaction-card .interaction-card-actions .primary:enabled,
+[data-business-brand] .interactions-shell-category.is-active {
+  color: var(--brand-on-primary) !important;
+  background: var(--brand-primary) !important;
+}
+[data-business-brand] .interaction-card button.interaction-option.is-selected {
+  background: linear-gradient(var(--brand-panel-raised), var(--brand-panel-raised)) padding-box,
+    var(--brand-gradient) border-box !important;
+}
+
+[data-business-brand] :is(.interaction-result-bar span, .raffle-public-option-fallback),
+[data-business-brand] .interactions-native-shell::before,
+[data-business-brand] .qna-control-card::before { background: var(--brand-gradient); }
+
+[data-business-brand] .live-shop-audience {
+  --shop-accent: var(--brand-primary);
+  --shop-accent-dark: color-mix(in srgb, var(--brand-primary) 32%, #1a1e27);
+  --shop-accent-soft: color-mix(in srgb, var(--brand-primary) 14%, #fff);
+  --shop-demo: var(--shop-accent-dark);
+  --shop-demo-dark: #242b35;
+  --shop-demo-soft: var(--shop-accent-soft);
+}
+
+[data-business-brand] .live-shop-audience button.live-shop-primary,
+[data-business-brand] .live-shop-audience [data-shop-cart] [data-shop-quantity] {
+  color: var(--brand-on-primary);
+}
+[data-business-brand] .live-shop-audience button.live-shop-primary:hover:enabled {
+  color: var(--brand-ink);
+}
+
+[data-business-brand] .live-shop-audience .live-shop-secret p:first-child {
+  color: var(--shop-accent-dark);
+}
+
+[data-business-brand] .qr { border: 2px solid var(--brand-line); }
 
 [data-business-brand] .qr > .business-brand-qr-logo {
   display: block;
@@ -50,3 +189,18 @@
   padding: 4px 8px;
   overflow-wrap: anywhere;
 }
+
+body[data-business-brand].business-completion {
+  background: radial-gradient(ellipse at top, var(--brand-panel-raised), #11141a 72%);
+  color: var(--brand-ink);
+}
+[data-business-brand] .completion .card {
+  background: var(--brand-panel);
+  border-color: var(--brand-line);
+}
+[data-business-brand] .completion .brand-logo { width: 76px; height: 76px; }
+[data-business-brand] .completion .lead { color: var(--brand-muted); }
+[data-business-brand] .completion h1 span,
+[data-business-brand] .completion .eyebrow { color: var(--brand-light); background: none; }
+
+[data-business-brand] .completion .actions[hidden] { display: none; }
