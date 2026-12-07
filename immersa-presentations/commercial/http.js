@@ -2,7 +2,7 @@ const express = require("express");
 const multer = require("multer");
 const { constants: { MAX_LOGO_BYTES } } = require("../brand-mentions-api");
 const path = require("path");
-const { availableDemos, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
+const { availableDemos, availableFullPlans, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
 const { validRoomProof } = require("./full-room");
 
 function createCommercialRouter({ repository, businessBenefits, requireAccount, requirePage, requireAdmin, demoDeckAvailable,
@@ -55,10 +55,14 @@ function createCommercialRouter({ repository, businessBenefits, requireAccount, 
     const route = "/api/admin/commercial/business/:workspaceId";
     router.get(route, ...admin, run(async (req, res) => {
       const { workspaceId } = req.params;
-      const [terms, seats, deckIds] = await Promise.all([
-        businessBenefits.list(workspaceId), businessBenefits.listSeats(workspaceId), listWorkspaceDeckIds(workspaceId)
+      const [terms, seats, deckIds, fullEvents, { catalog }] = await Promise.all([
+        businessBenefits.list(workspaceId), businessBenefits.listSeats(workspaceId), listWorkspaceDeckIds(workspaceId),
+        businessBenefits.listFullEvents(workspaceId), repository.readCatalog()
       ]);
-      return res.json({ terms, seats, decks: await Promise.all(deckIds.map(describeFullDeck)) });
+      const fullPlans = availableFullPlans(catalog).map(({ id, name, conditions }) => ({
+        id, name, connections: conditions.connections, validityDays: conditions.validityDays
+      }));
+      return res.json({ terms, seats, decks: await Promise.all(deckIds.map(describeFullDeck)), fullEvents, fullPlans });
     }));
     const whiteLabelPath = route + "/white-label";
     const uploadLogo = multer({
@@ -105,6 +109,11 @@ function createCommercialRouter({ repository, businessBenefits, requireAccount, 
       workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, deckId: req.body?.deckId, deckIds: req.body?.deckIds,
       startsAt: req.body?.startsAt, endsAt: req.body?.endsAt, actor: req.accountContext.user.id, prepareDeck
     }))));
+    router.post("/api/admin/commercial/full/:workspaceId", ...admin, run(async (req, res) =>
+      res.status(201).json(await businessBenefits.registerFullEvent({
+        workspaceId: req.params.workspaceId, name: req.body?.name, planId: req.body?.planId, deckIds: req.body?.deckIds,
+        startsAt: req.body?.startsAt, endsAt: req.body?.endsAt, actor: req.accountContext.user.id, prepareDeck
+      }))));
     const roomPath = "/full/:id/:role/:proof";
     router.get(roomPath, run(async (req, res) => {
       const { id, role, proof } = req.params;
