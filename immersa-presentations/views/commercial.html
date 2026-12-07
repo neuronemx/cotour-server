@@ -28,7 +28,7 @@
       <p id="demoStatus" role="status"></p>
     </section>
     <section class="commercial-card" aria-labelledby="businessTitle">
-      <h2 id="businessTitle">Licencias Business y evento anual</h2>
+      <h2 id="businessTitle">Licencias Business y eventos Full</h2>
       <div class="commercial-row">
         <label>Cuenta <select id="businessAccount" disabled></select></label>
       </div>
@@ -81,6 +81,23 @@
         <p id="whiteLabelStatus" role="status"></p>
       </details>
       <p id="businessStatus" role="status"></p>
+      <details id="standaloneFull" class="commercial-group" hidden>
+        <summary>Evento Full puntual</summary>
+        <form id="standaloneFullForm" class="commercial-row" hidden>
+          <label>Nombre del evento <input name="name" maxlength="100" required></label>
+          <label>Plan Full <select name="planId" required></select></label>
+          <fieldset class="full-deck-choices">
+            <legend>Decks del evento</legend>
+            <div id="standaloneFullDecks" class="commercial-deck-choices"></div>
+            <p id="standaloneFullFirst"></p>
+          </fieldset>
+          <label>Inicio (hora local) <input name="startsAt" type="datetime-local" required></label>
+          <label>Fin (hora local) <input name="endsAt" type="datetime-local" required></label>
+          <button type="submit" class="primary">Registrar evento</button>
+        </form>
+        <ul id="standaloneFullList" hidden></ul>
+        <p id="standaloneFullStatus" role="status"></p>
+      </details>
     </section>
     <section class="commercial-card" aria-labelledby="catalogTitle">
       <div class="commercial-header">
@@ -104,6 +121,6 @@
       </details>
     </section>
   </main>
-  <script src="/admin/commercial.js?v=5"></script>
+  <script src="/admin/commercial.js?v=6"></script>
 </body>
 </html>

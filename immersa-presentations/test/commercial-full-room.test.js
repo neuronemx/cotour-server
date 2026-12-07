@@ -5,9 +5,20 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { randomUUID } = require("node:crypto");
 const { BusinessBenefits } = require("../commercial/business-benefits");
-const { baseCatalog, commercialEnabled } = require("../commercial/catalog");
+const { availableFullPlans, baseCatalog, commercialEnabled } = require("../commercial/catalog");
 const { fullRoomPaths, fullRoleLinks, resolveFullRole, validRoomProof, roomState } = require("../commercial/full-room");
 const { createMysqlPool } = require("../db/mysql");
+
+test("Full only offers active plans with configured capacity and validity", () => {
+  const catalog = structuredClone(baseCatalog);
+  const full = catalog.products.find(({ id }) => id === "full");
+  assert.deepEqual(availableFullPlans(catalog).map(({ id }) => id), ["full-300", "full-500"]);
+  full.plans[0].active = false;
+  full.plans[2].conditions.connections = 700;
+  assert.deepEqual(availableFullPlans(catalog).map(({ id }) => id), ["full-500", "custom"]);
+  full.active = false;
+  assert.deepEqual(availableFullPlans(catalog), []);
+});
 
 test("Full keeps one signed audience room and replaces all operational links on a Deck change", () => {
   const now = Date.now();
@@ -89,7 +100,7 @@ test("Full keeps the previous frame visible during slow and superseded Deck load
   assert.equal(frames.length, 0);
 });
 
-test("Beta switches the same audience watcher from one Deck to the next", {
+for (const source of ["annual", "standalone"]) test("Beta switches the same audience watcher for " + source + " Full", {
   skip: !(process.env.IMMERSA_TEST_FULL_ROOM === "1" && commercialEnabled()),
   timeout: 25_000
 }, async () => {
@@ -119,12 +130,34 @@ test("Beta switches the same audience watcher from one Deck to the next", {
       }));
       await pool.execute("INSERT INTO decks (deck_id, workspace_id, session_id, created_by_user_id) VALUES (?, ?, ?, ?)", [deckId, workspaceId, deckId, actor]);
     }
-    await benefits.register({ workspaceId, startsOn, licenseCount: 3, actor });
-    const { event } = await benefits.assign({
-      workspaceId, startsOn, deckIds, actor, prepareDeck: async () => {},
+    const booking = {
+      workspaceId, deckIds, actor, prepareDeck: async () => {},
       startsAt: new Date(now - 1000).toISOString(), endsAt: new Date(now + 300_000).toISOString()
-    });
-    assert.equal((await benefits.activeEvent(deckIds[1])).conditions.connections, 300);
+    };
+    let event;
+    let connections;
+    if (source === "annual") {
+      await benefits.register({ workspaceId, startsOn, licenseCount: 3, actor });
+      ({ event } = await benefits.assign({ ...booking, startsOn }));
+      connections = 300;
+      await assert.rejects(benefits.registerFullEvent({ ...booking, name: "Evento", planId: "full-500" }), { statusCode: 409 });
+    } else {
+      const standalone = { ...booking, name: "Evento puntual de prueba", planId: "full-500" };
+      await assert.rejects(benefits.registerFullEvent({ ...standalone, planId: "custom" }), { statusCode: 409 });
+      await assert.rejects(benefits.registerFullEvent({
+        ...standalone, endsAt: new Date(now + 31 * 86_400_000).toISOString()
+      }), { statusCode: 400 });
+      event = await benefits.registerFullEvent(standalone);
+      assert.equal(event.connections, 500);
+      assert.deepEqual(await benefits.list(workspaceId), []);
+      assert.equal((await benefits.registerFullEvent(standalone)).id, event.id);
+      assert.equal((await benefits.listFullEvents(workspaceId)).length, 1);
+      await assert.rejects(benefits.registerFullEvent({ ...standalone, name: "Otra sala" }), { statusCode: 409 });
+      await benefits.register({ workspaceId, startsOn, licenseCount: 3, actor });
+      await assert.rejects(benefits.assign({ ...booking, startsOn }), { statusCode: 409 });
+      connections = 500;
+    }
+    assert.equal((await benefits.activeEvent(deckIds[1])).conditions.connections, connections);
     assert.equal(await benefits.activeEvent(deckIds[1], { legacyOnly: true }), null);
     assert.equal((await fetch(root + event.links.audience)).status, 200);
     const [, , id, role, proof] = event.links.audience.split("/");
@@ -153,6 +186,7 @@ test("Beta switches the same audience watcher from one Deck to the next", {
   } finally {
     watcher?.disconnect();
     try {
+      await pool.execute("DELETE FROM commercial_full_events WHERE workspace_id = ?", [workspaceId]);
       await pool.execute("DELETE FROM commercial_business_terms WHERE workspace_id = ?", [workspaceId]);
       await pool.execute("DELETE FROM workspaces WHERE id = ? AND personal_owner_user_id = ?", [workspaceId, actor]);
     } finally {

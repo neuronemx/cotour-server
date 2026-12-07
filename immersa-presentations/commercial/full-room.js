@@ -33,7 +33,7 @@ function fullSessionId(row) {
 function fullRoleLinks(row) {
   const catalog = typeof row.contract_snapshot === "string" ? JSON.parse(row.contract_snapshot) : row.contract_snapshot;
   const snapshot = {
-    ...catalog.annual, roomId: row.event_room_id, revision: row.event_room_revision,
+    ...(row.event_plan || catalog.annual), roomId: row.event_room_id, revision: row.event_room_revision,
     endsAt: row.event_ends_at.getTime(),
     registrationDeckId: row.event_deck_ids[0],
     welcomeKey: row.event_room_id,

@@ -134,6 +134,11 @@ function validateCatalog(input) {
   return { products };
 }
 
+function availableFullPlans({ products }) {
+  const full = products.find((item) => item.id === "full" && item.active);
+  return (full?.plans || []).filter(({ active, conditions }) => active && conditions.connections > 0 && conditions.validityDays > 0);
+}
+
 function availableDemos({ products }) {
   return [{ id: BETA_MODE, name: "Beta" }, ...products
     .filter((entry) => entry.active && entry.demo && entry.id !== "events")
@@ -177,6 +182,6 @@ function demoFeatureAccess(snapshot) {
 }
 
 module.exports = {
-  baseCatalog: validateCatalog(baseCatalog), availableDemos, catalogError, commercialEnabled,
+  baseCatalog: validateCatalog(baseCatalog), availableDemos, availableFullPlans, catalogError, commercialEnabled,
   CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, productFeatureAccess, validateCatalog
 };

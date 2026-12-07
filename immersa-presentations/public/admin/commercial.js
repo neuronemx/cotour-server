@@ -289,6 +289,11 @@
   const businessContract = byId("businessContract");
   const businessEvent = byId("businessEvent");
   const businessTerms = byId("businessTerms");
+  const standalonePanel = byId("standaloneFull");
+  const standaloneForm = byId("standaloneFullForm");
+  const standaloneList = byId("standaloneFullList");
+  const standaloneDecks = [];
+  let standaloneSubmitting = false;
   const fullDeckChoices = byId("fullDeckChoices");
   const firstFullDeck = byId("firstFullDeck");
   const selectedDecks = [];
@@ -461,7 +466,74 @@
       restoreRevision: Number(whiteLabelRestore.elements.restoreRevision.value) }, "Revisión restaurada.");
   });
 
-  function renderTerms({ terms, decks, seats }) {
+  function renderRoleLinks(values) {
+    const links = make("div", "", "role-links");
+    for (const [role, href] of Object.entries(values)) {
+      const link = make("a", roles[role]);
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      links.append(link);
+    }
+    return links;
+  }
+
+  function renderStandalone({ decks, fullPlans, fullEvents }) {
+    standalonePanel.hidden = false;
+    standaloneForm.hidden = !(decks.length && fullPlans.length);
+    standaloneDecks.length = 0;
+    const first = byId("standaloneFullFirst");
+    first.textContent = "";
+    const submit = standaloneForm.querySelector("button");
+    submit.disabled = true;
+    const titleById = new Map(decks.map(({ id, title }) => [id, title]));
+    standaloneForm.elements.planId.replaceChildren(...fullPlans.map(({ id, name, connections, validityDays }) =>
+      option(id, name + " · " + connections + " conexiones · Hasta " + validityDays + " días")));
+    byId("standaloneFullDecks").replaceChildren(...decks.map(({ id, title }) => checkbox(title, false, (checked) => {
+      if (checked) standaloneDecks.push(id);
+      else standaloneDecks.splice(standaloneDecks.indexOf(id), 1);
+      first.textContent = standaloneDecks.length ? "Deck inicial · " + titleById.get(standaloneDecks[0]) : "";
+      submit.disabled = standaloneSubmitting || !standaloneDecks.length;
+    })));
+    standaloneList.hidden = !fullEvents.length;
+    standaloneList.replaceChildren(...fullEvents.map((event) => {
+      const item = make("li", event.name + " · " + event.plan + " · " + event.connections + " conexiones · "
+        + formatTime(event.startsAt) + " a " + formatTime(event.endsAt));
+      item.append(renderRoleLinks(event.links));
+      return item;
+    }));
+    status("standaloneFullStatus", fullPlans.length ? (decks.length ? "" : "Publica un Deck de la cuenta para registrar el evento.")
+      : "Configura un plan Full activo con capacidad y vigencia en el catálogo.");
+  }
+
+  standaloneForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const workspaceId = businessAccount.value;
+    if (standaloneSubmitting || !workspaceId || !standaloneDecks.length) return;
+    standaloneSubmitting = true;
+    const submit = standaloneForm.querySelector("button");
+    submit.disabled = true;
+    businessAccount.disabled = true;
+    try {
+      const fields = standaloneForm.elements;
+      const name = fields.name.value;
+      await request("/full/" + encodeURIComponent(workspaceId), "POST", {
+        name, planId: fields.planId.value, deckIds: [...standaloneDecks],
+        startsAt: new Date(fields.startsAt.value).toISOString(), endsAt: new Date(fields.endsAt.value).toISOString()
+      });
+      standaloneForm.reset();
+      renderStandalone(await request(businessPath()));
+      status("standaloneFullStatus", "Evento registrado. Los enlaces se activan en el horario reservado.");
+    } catch (error) {
+      status("standaloneFullStatus", error.message, true);
+    } finally {
+      standaloneSubmitting = false;
+      submit.disabled = !standaloneDecks.length;
+      businessAccount.disabled = false;
+    }
+  });
+
+  function renderTerms({ terms, decks, seats, fullPlans, fullEvents }) {
     const titles = new Map(decks.map(({ id, title }) => [id, title]));
     const titleFor = (id) => titles.get(id) || id;
     selectedDecks.length = 0;
@@ -476,17 +548,7 @@
       const item = make("li", term.startsOn + " a " + term.endsOn + " · " + term.licenseCount + " licencias · "
         + term.connectionsPerLicense + " conexiones por licencia" + (term.whiteLabel ? " · White Label incluido" : "")
         + " · " + full + assignment);
-      if (term.event?.links) {
-        const links = make("div", "", "role-links");
-        for (const [role, href] of Object.entries(term.event.links)) {
-          const link = make("a", roles[role]);
-          link.href = href;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          links.append(link);
-        }
-        item.append(links);
-      }
+      if (term.event?.links) item.append(renderRoleLinks(term.event.links));
       return item;
     }));
     const eligible = terms.filter((term) => term.annualPlan && !term.event && new Date(term.endsOn) > new Date());
@@ -499,6 +561,7 @@
     businessEvent.hidden = !(eligible.length && decks.length);
     businessContract.hidden = false;
     renderSeats(terms, seats);
+    renderStandalone({ decks, fullPlans, fullEvents });
     whiteLabelPanel.hidden = !terms.some((term) => term.whiteLabel && new Date(term.endsOn) > new Date());
     void loadWhiteLabel();
   }
@@ -506,6 +569,7 @@
   businessAccount.addEventListener("change", async () => {
     businessContract.hidden = true;
     businessEvent.hidden = true;
+    standalonePanel.hidden = true;
     businessTerms.hidden = true;
     seatPanel.hidden = true;
     whiteLabelPanel.hidden = true;
