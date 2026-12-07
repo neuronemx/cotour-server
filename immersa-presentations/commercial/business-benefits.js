@@ -56,7 +56,7 @@ function termView(row) {
     annualPlan: snapshot.annual && { name: snapshot.annual.name, connections: snapshot.annual.conditions.connections },
     event: row.assigned_at ? {
       deckId: row.event_deck_id, startsAt: row.event_starts_at, endsAt: row.event_ends_at,
-      ...(row.event_room_id ? { deckIds: fromJson(row.event_deck_ids), links: fullRoomPaths(row) } : {})
+      ...(row.event_room_id ? { id: row.event_room_id, deckIds: fromJson(row.event_deck_ids), links: fullRoomPaths(row) } : {})
     } : null
   };
 }
@@ -371,6 +371,18 @@ class BusinessBenefits {
     return rows;
   }
 
+  async requireFullDecksAvailable(connection, workspaceId, starts, ends, deckIds, roomId) {
+    if (!deckIds.length) return;
+    const standalone = await this.standaloneFullInPeriod(connection, workspaceId, starts, ends);
+    const [annual] = await connection.execute(
+      `SELECT event_room_id, event_deck_id, event_deck_ids FROM commercial_business_terms WHERE workspace_id = ?
+       AND event_starts_at < ? AND event_ends_at > ?`, [workspaceId, ends, starts]
+    );
+    if ([...standalone, ...annual].some((event) => event.event_room_id !== roomId && includesDeck(event, deckIds))) {
+      throw catalogError("Algún Deck ya está reservado para un evento Full en ese horario.", 409);
+    }
+  }
+
   async registerFullEvent({ workspaceId, name, planId, deckIds = [], startsAt, endsAt, actor, prepareDeck }) {
     const eventName = typeof name === "string" ? name.trim() : "";
     if (!eventName || eventName.length > 100) throw catalogError("Escribe un nombre para el evento.");
@@ -542,6 +554,42 @@ class BusinessBenefits {
       .map((row) => roomPreparationView(row, now));
   }
 
+  async rescheduleFullRoom({ workspaceId, id, startsAt, endsAt, expectedStartsAt, expectedEndsAt }) {
+    const starts = eventTime(startsAt);
+    const ends = eventTime(endsAt);
+    const expectedStart = eventTime(expectedStartsAt);
+    const expectedEnd = eventTime(expectedEndsAt);
+    return this.workspaceTransaction(workspaceId, async (connection) => {
+      const room = await this.fullRoom(id, connection, true, workspaceId);
+      if (!room) throw catalogError("No encontramos el evento en esta cuenta.", 404);
+      const now = Date.now();
+      if (room.event_starts_at.getTime() <= now) throw catalogError("El evento ya inició y su horario no se puede cambiar.", 409);
+      if (starts.getTime() <= now || ends <= starts) {
+        throw catalogError("Elige un inicio futuro y un fin posterior al inicio.");
+      }
+      if (expectedStart.getTime() !== room.event_starts_at.getTime() || expectedEnd.getTime() !== room.event_ends_at.getTime()) {
+        throw catalogError("El horario cambió. Recarga Comercial antes de guardar.", 409);
+      }
+      if (starts.getTime() === expectedStart.getTime() && ends.getTime() === expectedEnd.getTime()) return room;
+      const plan = room.event_plan || fromJson(room.contract_snapshot).annual;
+      const maxDays = plan.conditions.validityDays;
+      if (maxDays && ends - starts > maxDays * DAY_MS) {
+        throw catalogError("El evento supera la vigencia de " + maxDays + " días del plan Full.");
+      }
+      if (!room.event_plan && (starts < room.starts_at || ends > room.ends_at)) {
+        throw catalogError("El evento debe quedar dentro de la vigencia del contrato Business.");
+      }
+      await this.requireFullDecksAvailable(connection, workspaceId, starts, ends, room.event_deck_ids, id);
+      const [result] = await connection.execute(
+        `UPDATE ${roomTable(room)} SET event_starts_at = ?, event_ends_at = ? WHERE event_room_id = ?
+         AND event_starts_at > UTC_TIMESTAMP(3) AND ? > UTC_TIMESTAMP(3)`,
+        [starts, ends, id, starts]
+      );
+      if (!result.affectedRows) throw catalogError("El horario de inicio ya pasó. Recarga Comercial y revisa las fechas.", 409);
+      return { ...room, event_starts_at: starts, event_ends_at: ends };
+    });
+  }
+
   async prepareFullRoom({ workspaceId, id, deckIds, initialDeckId, revision, prepareDeck }) {
     const selected = [...validateDeckIds(deckIds, { allowEmpty: true })];
     return this.workspaceTransaction(workspaceId, async (connection) => {
@@ -562,14 +610,7 @@ class BusinessBenefits {
       }
 
       const { event_starts_at: starts, event_ends_at: ends } = room;
-      const reserved = await this.standaloneFullInPeriod(connection, workspaceId, starts, ends);
-      const [annual] = await connection.execute(
-        `SELECT event_room_id, event_deck_id, event_deck_ids FROM commercial_business_terms WHERE workspace_id = ?
-         AND event_starts_at < ? AND event_ends_at > ?`, [workspaceId, ends, starts]
-      );
-      if ([...reserved, ...annual].some((event) => event.event_room_id !== id && includesDeck(event, selected))) {
-        throw catalogError("Algún Deck ya está reservado para un evento Full en ese horario.", 409);
-      }
+      await this.requireFullDecksAvailable(connection, workspaceId, starts, ends, selected, id);
       for (const candidate of selected) await requireEventDeck(connection, workspaceId, candidate, prepareDeck);
 
       const registrationDeckId = started && room.event_deck_id

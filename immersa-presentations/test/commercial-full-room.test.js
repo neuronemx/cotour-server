@@ -178,6 +178,11 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
     assert.equal(await benefits.activeEvent(deckIds[1]), null);
     assert.equal((await benefits.listFullPreparations(workspaceId)).length, 1);
     assert.deepEqual(await benefits.listFullPreparations(otherWorkspace), []);
+    const schedule = (reservation, start, end) => ({
+      workspaceId, id: reservation.id, expectedStartsAt: reservation.startsAt.toISOString(),
+      expectedEndsAt: reservation.endsAt.toISOString(), startsAt: new Date(start).toISOString(), endsAt: new Date(end).toISOString()
+    });
+    await assert.rejects(benefits.rescheduleFullRoom(schedule(event, now + 600_000, now + 900_000)), { statusCode: 409 });
     assert.equal((await fetch(root + event.links.audience)).status, 200);
     const [, , id, role, proof] = event.links.audience.split("/");
     watcher = io(root, { transports: ["websocket"], reconnection: false });
@@ -240,6 +245,58 @@ for (const source of ["annual", "standalone"]) test("Beta switches the same audi
       assert.deepEqual(scheduled.preparation.links, future.links);
       assert.equal(roomState(scheduled.current, "audience").path, null);
       assert.equal(roomState(scheduled.current, "audience", now + 600_000).status, "live");
+
+      const annualStart = now + 1_200_000;
+      const annualEnd = now + 1_500_000;
+      const { event: annual } = await benefits.assign({
+        ...booking, startsOn, startsAt: new Date(annualStart).toISOString(), endsAt: new Date(annualEnd).toISOString()
+      });
+      const annualEdit = schedule(annual, now + 600_000, now + 900_000);
+      const contractEnd = new Date(startsOn + "T00:00:00.000Z");
+      contractEnd.setUTCFullYear(contractEnd.getUTCFullYear() + 1);
+      await assert.rejects(benefits.rescheduleFullRoom(schedule(annual, +contractEnd, +contractEnd + 60_000)), { statusCode: 400 });
+
+      const emptyAnnual = await benefits.rescheduleFullRoom(annualEdit);
+      assert.deepEqual(emptyAnnual.event_deck_ids, []);
+      assert.deepEqual(fullRoomPaths(emptyAnnual), annual.links);
+      const moveAnnualBack = schedule({ ...annual, startsAt: emptyAnnual.event_starts_at, endsAt: emptyAnnual.event_ends_at }, annualStart, annualEnd);
+      await benefits.rescheduleFullRoom(moveAnnualBack);
+      await benefits.prepareFullRoom({
+        ...prepare, id: annual.id, initialDeckId: deckIds[0]
+      });
+      await assert.rejects(benefits.rescheduleFullRoom(annualEdit), { statusCode: 409, message: /Deck ya está reservado/ });
+      await assert.rejects(benefits.rescheduleFullRoom(schedule(future, annualStart, annualEnd)), { statusCode: 409 });
+
+      const move = schedule(future, now + 1_800_000, now + 2_100_000);
+      const url = root + "/api/admin/commercial/full/" + workspaceId + "/" + future.id + "/schedule";
+      assert.equal((await fetch(url, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(move)
+      })).status, 401);
+      await assert.rejects(benefits.rescheduleFullRoom({ ...move, workspaceId: otherWorkspace }), { statusCode: 404 });
+      await assert.rejects(benefits.rescheduleFullRoom({ ...move, startsAt: booking.startsAt }), { statusCode: 400 });
+      await assert.rejects(benefits.rescheduleFullRoom({
+        ...move, endsAt: new Date(now + 32 * 86_400_000).toISOString()
+      }), { statusCode: 400 });
+      await benefits.rescheduleFullRoom(move);
+      await assert.rejects(benefits.rescheduleFullRoom(move), { statusCode: 409, message: /El horario cambió/ });
+      await benefits.rescheduleFullRoom(annualEdit);
+
+      const rooms = await benefits.listFullPreparations(workspaceId);
+      const moved = rooms.find((room) => room.id === future.id);
+      assert.equal(moved.startsAt.toISOString(), move.startsAt);
+      assert.equal(moved.endsAt.toISOString(), move.endsAt);
+      assert.deepEqual(moved.links, future.links);
+      assert.deepEqual(moved.deckIds, [deckIds[1], deckIds[0]]);
+      assert.equal(moved.deckId, deckIds[1]);
+      assert.equal(moved.revision, scheduled.preparation.revision);
+      const movedAnnual = rooms.find((room) => room.id === annual.id);
+      assert.equal(movedAnnual.startsAt.toISOString(), annualEdit.startsAt);
+      assert.deepEqual(movedAnnual.links, annual.links);
+      assert.equal(movedAnnual.deckId, deckIds[0]);
+      const movedRoom = await benefits.fullRoom(future.id);
+      assert.equal(roomState(movedRoom, "audience", now + 600_000).status, "scheduled");
+      assert.equal(roomState(movedRoom, "audience", now + 1_800_000).status, "live");
+      assert.equal((await fetch(root + moved.links.audience)).status, 200);
     }
   } finally {
     watcher?.disconnect();

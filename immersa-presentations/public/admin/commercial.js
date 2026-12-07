@@ -478,6 +478,65 @@
     return links;
   }
 
+  function localDateTime(value) {
+    const date = new Date(value);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  }
+
+  function appendScheduleEditor(item, event, dateLabel) {
+    if (!event.id || new Date(event.startsAt).getTime() <= Date.now()) return;
+    const url = "/full/" + encodeURIComponent(businessAccount.value) + "/" + encodeURIComponent(event.id) + "/schedule";
+    const editor = make("details");
+    const form = make("form", "", "commercial-row");
+    const feedback = make("p");
+    feedback.setAttribute("role", "status");
+    let { startsAt, endsAt } = event;
+    for (const [name, labelText] of [["startsAt", "Inicio (hora local)"], ["endsAt", "Fin (hora local)"]]) {
+      const label = make("label", labelText);
+      const input = make("input");
+      input.type = "datetime-local";
+      input.name = name;
+      input.required = true;
+      label.append(input);
+      form.append(label);
+    }
+    const { startsAt: startInput, endsAt: endInput } = form.elements;
+    const save = make("button", "Guardar horario", "primary");
+    save.type = "submit";
+    form.append(save);
+    editor.append(make("summary", "Cambiar horario"), form);
+    item.append(editor, feedback);
+    editor.addEventListener("toggle", () => {
+      if (!editor.open || save.disabled) return;
+      startInput.value = localDateTime(startsAt);
+      endInput.value = localDateTime(endsAt);
+      feedback.textContent = "";
+    });
+    form.addEventListener("submit", async (submission) => {
+      submission.preventDefault();
+      if (save.disabled) return;
+      save.disabled = true;
+      feedback.textContent = "";
+      try {
+        const newDate = (input, current) => input.value === localDateTime(current)
+          ? current : new Date(input.value).toISOString();
+        ({ startsAt, endsAt } = await request(url, "PUT", {
+          startsAt: newDate(startInput, startsAt), endsAt: newDate(endInput, endsAt),
+          expectedStartsAt: startsAt, expectedEndsAt: endsAt
+        }));
+        dateLabel.textContent = formatTime(startsAt) + " a " + formatTime(endsAt);
+        editor.open = false;
+        feedback.dataset.error = "false";
+        feedback.textContent = "Horario actualizado. Los enlaces siguen vigentes.";
+      } catch (error) {
+        feedback.dataset.error = "true";
+        feedback.textContent = error.message;
+      } finally {
+        save.disabled = false;
+      }
+    });
+  }
+
   function renderStandalone({ decks, fullPlans, fullEvents }) {
     standalonePanel.hidden = false;
     standaloneForm.hidden = !fullPlans.length;
@@ -497,9 +556,10 @@
     })));
     standaloneList.hidden = !fullEvents.length;
     standaloneList.replaceChildren(...fullEvents.map((event) => {
-      const item = make("li", event.name + " · " + event.plan + " · " + event.connections + " conexiones · "
-        + formatTime(event.startsAt) + " a " + formatTime(event.endsAt));
-      item.append(renderRoleLinks(event.links));
+      const item = make("li", event.name + " · " + event.plan + " · " + event.connections + " conexiones · ");
+      const dates = make("span", formatTime(event.startsAt) + " a " + formatTime(event.endsAt));
+      item.append(dates, renderRoleLinks(event.links));
+      appendScheduleEditor(item, event, dates);
       return item;
     }));
     status("standaloneFullStatus", fullPlans.length ? ""
@@ -541,14 +601,18 @@
     businessTerms.hidden = !terms.length;
     businessTerms.replaceChildren(...terms.map((term) => {
       const full = term.annualPlan ? term.annualPlan.name + " · " + term.annualPlan.connections + " conexiones" : "Sin evento anual incluido";
-      const assignment = term.event
-        ? " · Asignado del " + formatTime(term.event.startsAt) + " al " + formatTime(term.event.endsAt)
-          + " · " + ((term.event.deckIds || [term.event.deckId]).filter(Boolean).map(titleFor).join(", ") || "Decks por agregar")
-        : term.annualPlan ? " · Disponible para asignar" : "";
       const item = make("li", term.startsOn + " a " + term.endsOn + " · " + term.licenseCount + " licencias · "
         + term.connectionsPerLicense + " conexiones por licencia" + (term.whiteLabel ? " · White Label incluido" : "")
-        + " · " + full + assignment);
-      if (term.event?.links) item.append(renderRoleLinks(term.event.links));
+        + " · " + full);
+      if (term.event) {
+        const dates = make("span", formatTime(term.event.startsAt) + " a " + formatTime(term.event.endsAt));
+        const eventDecks = (term.event.deckIds || [term.event.deckId]).filter(Boolean).map(titleFor).join(", ");
+        item.append(" · Asignado · ", dates, " · " + (eventDecks || "Decks por agregar"));
+        if (term.event.links) item.append(renderRoleLinks(term.event.links));
+        appendScheduleEditor(item, term.event, dates);
+      } else if (term.annualPlan) {
+        item.append(" · Disponible para asignar");
+      }
       return item;
     }));
     const eligible = terms.filter((term) => term.annualPlan && !term.event && new Date(term.endsOn) > new Date());
