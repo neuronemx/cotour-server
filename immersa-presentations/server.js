@@ -3077,7 +3077,7 @@ io.on("connection", (socket) => {
       }
       if (!socket.connected || session.businessAccessChanged !== businessAccessVersion) return socket.disconnect(true);
       const audienceLimit = scoped?.connections
-        ?? (eventStageCapacity?.audienceCapacity || getPlanLimits(currentFeatureAccess.plan).audience);
+        ?? (eventStageCapacity?.audienceCapacity || currentFeatureAccess.individualAudienceLimit || getPlanLimits(currentFeatureAccess.plan).audience);
       const business = currentFeatureAccess.commercialBusiness;
       const inOtherRooms = business ? businessAudienceInOtherRooms(sessions.values(), session, business.licenseId) : 0;
       if (!canRegisterAudience(session, requestedAudienceId, audienceLimit - inOtherRooms)) {

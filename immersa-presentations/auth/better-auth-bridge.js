@@ -228,7 +228,7 @@ function createBetterAuthCompatibilityBridge(options = {}) {
     const runtime = await initialize();
     const state = await runtime.workspaces.getDeckPlanState(deckId);
     const access = featureAccessForPlan(state?.adjustmentRequired ? "FREE" : state?.plan);
-    return { ...access, plan: state?.plan || access.plan, adjustmentRequired: Boolean(state?.adjustmentRequired) };
+    return { ...access, adjustmentRequired: false, ...state };
   }
 
   async function listDeckIdsForStorageSync(req) {
