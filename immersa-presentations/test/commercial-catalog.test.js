@@ -65,11 +65,27 @@ test("a new product appears dynamically and Individual inherits its configured S
   assert.throws(() => validateCatalog(draft), /beneficio/);
 });
 
+test("product demos use the first active plan's exceptions and inherit any remaining capabilities", () => {
+  const draft = structuredClone(baseCatalog);
+  const full = draft.products.find(({ id }) => id === "full");
+  const [full300, full500, custom] = full.plans;
+  full300.capabilities.sponsors = false;
+  full500.capabilities.fx = false;
+  assert.equal(demoSnapshot(validateCatalog(draft), "full").capabilities.sponsors, false);
+  full300.active = false;
+  const demo = demoSnapshot(validateCatalog(draft), "full");
+  assert.equal(demo.capabilities.sponsors, true);
+  assert.equal(demo.capabilities.fx, false);
+  full500.active = false;
+  custom.active = false;
+  assert.equal(demoSnapshot(validateCatalog(draft), "full").capabilities.fx, true);
+});
+
 test("catalog edits and rollbacks are versioned, and a demo keeps its snapshot and role-scoped links", async () => {
   const { repository, demos } = createRepository();
   const first = await repository.createDemo({ product: "business", actor: "admin" });
   const draft = structuredClone(baseCatalog);
-  draft.products[1].capabilities.sponsors = true;
+  draft.products[1].plans[0].capabilities.sponsors = true;
   const updates = await Promise.allSettled([
     repository.save({ expectedRevision: 0, input: draft, actor: "admin" }),
     repository.save({ expectedRevision: 0, input: draft, actor: "other" })
@@ -102,6 +118,9 @@ test("HTTP demos reuse the published Deck without registering a real link or ope
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "commercial-beta-test-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const { repository } = createRepository();
+  const draft = structuredClone(baseCatalog);
+  draft.products.find(({ id }) => id === "full").plans[0].capabilities.sponsors = false;
+  await repository.save({ expectedRevision: 0, input: draft, actor: "admin" });
   const publicDir = path.join(root, "public");
   const dataDecksDir = path.join(root, "decks");
   const deck = path.join(dataDecksDir, "immersa-demo");
@@ -141,11 +160,15 @@ test("HTTP demos reuse the published Deck without registering a real link or ope
   assert.equal(response.status, 201);
   const { links } = await response.json();
   const sessions = new Set();
-  for (const href of Object.values(links)) {
+  for (const [role, href] of Object.entries(links)) {
     const page = await fetch(origin + href);
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /"commercialDemo":\{"product":"full","name":"Full"\}/);
+    if (role !== "audience") {
+      assert.match(html, /"sponsors":false/);
+      assert.match(html, /"floating-video":true/);
+    }
     assert.doesNotMatch(html, /"welcome":/);
     sessions.add(html.match(/"session":"(commercial_[a-f0-9]+)"/)?.[1]);
   }
