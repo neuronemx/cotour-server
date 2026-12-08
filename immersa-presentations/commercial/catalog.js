@@ -148,11 +148,15 @@ function availableDemos({ products }) {
 function demoSnapshot(catalog, id) {
   const choice = availableDemos(catalog).find((entry) => entry.id === id);
   if (!choice) throw catalogError("El producto no está disponible para demostración.", 404);
+  if (id === BETA_MODE) return { ...choice, capabilities: DEMO_BETA_CAPABILITIES };
+
   const entry = catalog.products.find((item) => item.id === id);
-  const plan = id === "individual" ? entry.plans.find((item) => item.id === "speaker-pro") : null;
+  const plan = id === "individual"
+    ? entry.plans.find((item) => item.id === "speaker-pro")
+    : entry.plans.find((item) => item.active);
   return {
     ...choice,
-    capabilities: id === BETA_MODE ? DEMO_BETA_CAPABILITIES : { ...entry.capabilities, ...plan?.capabilities }
+    capabilities: { ...entry.capabilities, ...plan?.capabilities }
   };
 }
 
