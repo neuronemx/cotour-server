@@ -1,0 +1,88 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const test = require("node:test");
+const { WorkspaceRepository } = require("../auth/workspace-repository");
+const { PLAN_LIMITS } = require("../auth/plan-limits");
+const { baseCatalog, commercialEnabled } = require("../commercial/catalog");
+const { createMysqlPool } = require("../db/mysql");
+
+test("Beta applies catalog connections to new Individual accounts while retaining prior terms", {
+  skip: !(process.env.IMMERSA_TEST_INDIVIDUAL_CONNECTIONS === "1" && commercialEnabled()),
+  timeout: 20_000
+}, async () => {
+  const pool = createMysqlPool();
+  const repository = new WorkspaceRepository(pool);
+  const legacyRepository = new WorkspaceRepository(pool, { env: {} });
+  const catalog = structuredClone(baseCatalog);
+  const free = catalog.products.find(({ id }) => id === "individual").plans.find(({ id }) => id === "free");
+  free.conditions.connections = 2;
+  repository.commercialCatalog.readCatalog = async () => ({ revision: 0, catalog });
+  const user = { id: "individual-qa-" + randomUUID() };
+  const legacyUser = { id: user.id + "-legacy" };
+  const deckId = user.id;
+  const deckDir = path.join(process.env.IMMERSA_DATA_DIR || path.join(__dirname, "..", "data"), "decks", deckId);
+  const origin = "http://127.0.0.1:" + process.env.PORT;
+  const io = require(path.join(path.dirname(require.resolve("socket.io")), "../client-dist/socket.io.js"));
+  const sockets = [];
+
+  async function join(event) {
+    const socket = io(origin, { transports: ["websocket"], reconnection: false });
+    sockets.push(socket);
+    let timer;
+    try {
+      return await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("No se recibió " + event)), 4000);
+        socket.once("connect_error", reject);
+        socket.once(event, resolve);
+        socket.once("connect", () => socket.emit("join_presentation", {
+          role: "audience", deck: deckId, session: deckId, audienceId: randomUUID()
+        }));
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  try {
+    const legacy = await legacyRepository.ensurePersonalWorkspace(legacyUser);
+    const [workspace, retry] = await Promise.all([
+      repository.ensurePersonalWorkspace(user), repository.ensurePersonalWorkspace(user)
+    ]);
+    assert.deepEqual(workspace, retry);
+    const account = { userId: user.id, workspaceId: workspace.id };
+    assert.equal((await repository.getPlanUsage(account)).limits.audience, 2);
+    free.conditions.connections = 3;
+    assert.deepEqual(await repository.ensurePersonalWorkspace(user), workspace);
+    assert.equal((await repository.getPlanUsage(account)).limits.audience, 2);
+
+    await fs.mkdir(deckDir);
+    await fs.writeFile(path.join(deckDir, "manifest.json"), JSON.stringify({
+      session_id: deckId, title: "Individual QA", slides: [{ src: "slides/test.png" }]
+    }));
+    assert.equal((await repository.reserveDeck({
+      ...account, deckId, sessionId: deckId, sourceSizeBytes: 1024
+    })).limits.audience, 2);
+    assert.equal((await join("audience_count")), 1);
+    assert.equal((await join("audience_count")), 2);
+    assert.equal((await join("plan:audience_limit")).limit, 2);
+
+    for (const [plan, limit] of [["SPEAKER", 75], ["SPEAKER_PRO", 150]]) {
+      const current = await repository.changePlan({ workspaceId: workspace.id, plan, changedByUserId: user.id });
+      assert.equal(current.limits.audience, limit);
+      assert.equal((await repository.getDeckPlanState(deckId)).individualAudienceLimit, limit);
+      const legacyPlan = await repository.changePlan({ workspaceId: legacy.id, plan, changedByUserId: user.id });
+      assert.equal(legacyPlan.limits.audience, PLAN_LIMITS[plan].audience);
+      assert.deepEqual(await repository.ensurePersonalWorkspace(legacyUser), { id: legacy.id, plan });
+    }
+  } finally {
+    for (const socket of sockets) socket.disconnect();
+    try {
+      await pool.execute("DELETE FROM workspaces WHERE personal_owner_user_id IN (?, ?)", [user.id, legacyUser.id]);
+      await fs.rm(deckDir, { recursive: true, force: true });
+    } finally {
+      await pool.end();
+    }
+  }
+});

@@ -44,7 +44,7 @@ export function createBetterAuthOptions(options = {}) {
     throw new Error("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured together");
   }
 
-  const workspaces = options.workspaces || new WorkspaceRepository(database);
+  const workspaces = options.workspaces || new WorkspaceRepository(database, { env });
   const accountNotifier = options.accountNotifier || null;
   const baseURL = readBaseUrl(env);
   const referrals = options.referrals || (referralConfig.referralsEnabled(env) ? new referralModule.ReferralRepository(database) : null);
@@ -126,7 +126,7 @@ export function createBetterAuthOptions(options = {}) {
 }
 
 export function createBetterAuthRuntime(options = {}) {
-  const workspaces = options.workspaces || new WorkspaceRepository(options.database);
+  const workspaces = options.workspaces || new WorkspaceRepository(options.database, { env: options.env });
   const profiles = options.profiles || new ProfileRepository(options.database);
   const accountNotifier = options.accountNotifier || new AccountActivationNotifier(options.database, {
     emailSender: options.emailSender,
