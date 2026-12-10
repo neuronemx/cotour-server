@@ -10,6 +10,13 @@
   }
 }
 
+@media (orientation: portrait) and (max-width: 720px) {
+  .nav-cluster {
+    /* Keep the arrows just above the slide counter and pause button. */
+    bottom: 54px;
+  }
+}
+
 @media (orientation: landscape) and (max-height: 520px) {
   .floating-action,
   .control-button {
