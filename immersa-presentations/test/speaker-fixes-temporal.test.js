@@ -63,6 +63,14 @@ test("Speaker navigation targets are substantially larger in portrait and landsc
   assert.match(css, /@media \(orientation: landscape\) and \(max-height: 520px\)[\s\S]*?\.nav-button \{\s*width: 112px !important;[\s\S]*?height: 72px !important;/);
 });
 
+test("Speaker arrows sit just above the slide counter in portrait", () => {
+  const html = read("public/presenter/index.html");
+  const mobile = read("public/presenter/mobile-controls-tuning.css");
+
+  assert.match(html, /\/presenter\/mobile-controls-tuning\.css\?v=1/);
+  assert.match(mobile, /@media \(orientation: portrait\) and \(max-width: 720px\) \{\s*\.nav-cluster \{[^}]*bottom: 54px;/);
+});
+
 test("Speaker slide counter and pause remain centered independently of side controls", () => {
   const css = read("public/presenter/presenter.css");
 
