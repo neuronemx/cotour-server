@@ -118,6 +118,10 @@
       }
     };
     toggle.addEventListener("click", () => {
+      if (window.__immersaGuestLive) {
+        host.querySelector(".guest-speaker-voice")?.click();
+        return;
+      }
       if (window.__immersaGuestVoiceMode) return;
       if (!panel.hidden) return finishLocal("stopped", true);
       setMonitorOpen(true);
@@ -197,8 +201,19 @@
   function render() {
     if (role === "speaker") {
       const onAir = isOnAir();
-      toggle.hidden = !socket.connected || Boolean(window.__immersaGuestVoiceMode);
-      toggle.textContent = onAir ? "Cortar LIVE" : panel.hidden ? "LIVE" : "CERRAR";
+      const guestLive = Boolean(window.__immersaGuestLive);
+      toggle.hidden = !socket.connected || (Boolean(window.__immersaGuestVoiceMode) && !guestLive);
+      toggle.textContent = guestLive ? "LIVE" : onAir ? "Cortar LIVE" : panel.hidden ? "LIVE" : "CERRAR";
+      toggle.setAttribute("aria-controls", guestLive ? "guest-speaker-live" : "live-camera-monitor");
+      if (guestLive) {
+        toggle.setAttribute("aria-haspopup", "dialog");
+        toggle.setAttribute("aria-label", "LIVE con Invitado");
+        toggle.removeAttribute("aria-expanded");
+      } else {
+        toggle.removeAttribute("aria-haspopup");
+        toggle.removeAttribute("aria-label");
+        toggle.setAttribute("aria-expanded", String(!panel.hidden));
+      }
       toggle.classList.toggle("is-live", onAir);
       label.textContent = onAir ? "" : notice || (attempt || sending ? "Conectando con Pantalla…"
         : capturing ? "Abriendo cámara…" : status.screenReady ? "" : "Esperando Pantalla");

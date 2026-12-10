@@ -172,20 +172,25 @@
     guestCamera?.render();
     if (role === "speaker") {
       const waiting = ["waiting", "preparing", "ready"].includes(state.phase);
-      speakerButton.hidden = !(state.audioSource === "speaker" || (state.guestConnected && state.phase !== "ended"));
+      const guestLive = socket.connected && state.phase === "live";
+      const guestConnected = socket.connected && state.guestConnected && state.phase !== "ended";
+      speakerButton.hidden = !(state.audioSource === "speaker" || guestConnected || guestLive);
       const voiceMode = !speakerButton.hidden;
-      if (window.__immersaGuestVoiceMode !== voiceMode) {
+      const guestCameraAvailable = guestLive && Boolean(guestCamera);
+      if (window.__immersaGuestVoiceMode !== voiceMode || window.__immersaGuestLive !== guestCameraAvailable) {
         window.__immersaGuestVoiceMode = voiceMode;
+        window.__immersaGuestLive = guestCameraAvailable;
         window.dispatchEvent(new Event("immersa:guest-voice-mode"));
       }
       const inWaiting = socket.connected && state.guestInWaitingRoom === true && waiting;
       speakerButton.classList.toggle("guest-waiting-alert", Boolean(inWaiting));
-      speakerButton.textContent = inWaiting ? "Invitado en sala de espera"
-        : state.phase === "countdown" ? "EN VIVO en " + state.countdown
+      speakerButton.textContent = state.phase === "countdown" ? "EN VIVO en " + state.countdown
         : state.phase === "starting" ? "Preparando enlace…"
-        : state.phase === "live" ? "EN VIVO"
+        : guestConnected || guestLive ? "Invitado conectado"
         : productionAudio ? "Voz preparada" : "Activar voz invitado";
-      speakerButton.title = state.audioSource === "speaker" && !productionAudio ? "Activa tu voz para dar salida al Invitado. Puede entrar a la sala de espera mientras tanto." : "Abrir controles de voz y cámara del Invitado";
+      speakerButton.title = inWaiting ? "Invitado en sala de espera. Abrir controles de voz y cámara."
+        : state.audioSource === "speaker" && !productionAudio && !guestLive ? "Activa tu voz para dar salida al Invitado. Puede entrar a la sala de espera mientras tanto."
+        : "Abrir controles de voz y cámara del Invitado";
       if (productionAudio) for (const track of productionAudio.getAudioTracks()) track.enabled = socket.connected && usesEventReturn();
       speakerButton.disabled = busy || (!socket.connected && !productionAudio);
       speakerButton.setAttribute("aria-pressed", String(Boolean(productionAudio)));
