@@ -11,6 +11,7 @@ function mount(role = "stage", getUserMedia, camera = false, guestCamera = false
   const created = [], handlers = new Map(), sent = [];
   function element(tag = "div") {
     const children = new Map();
+    const events = new Map();
     const node = { tag, hidden: false, attributes: {}, children: [], classList: { values:new Set(), toggle(k,v) { if(v) this.values.add(k); else this.values.delete(k); }, remove(k) { this.values.delete(k); } },
       setAttribute(name, value) { this.attributes[name] = value; },
       querySelector(selector) { if (!children.has(selector)) children.set(selector, element(selector)); return children.get(selector); },
@@ -20,19 +21,26 @@ function mount(role = "stage", getUserMedia, camera = false, guestCamera = false
       querySelectorAll() { return []; },
       insertBefore(node) { node.parentElement = this; },
       before(node) { this.insertedBefore = node; },
-      addEventListener() {}, showModal() {}, close() {}
+      addEventListener(name, handler) { events.set(name, handler); },
+      click() { if (!this.disabled) { events.get("click")?.(); this.onclick?.(); } },
+      removeAttribute(name) { delete this.attributes[name]; },
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+      async play() {}
     };
     created.push(node);
     return node;
   }
   const streamArea = element(), shell = element();
   const toolbar = element();
-  toolbar.querySelector = selector => toolbar.children.find(node => "." + node.className === selector) || null;
+  toolbar.querySelector = selector => toolbar.children.find(node => node.className?.split(" ").includes(selector.slice(1))) || null;
   const body = element(); body.dataset = {};
   const socket = { connected: true, on: (name, fn) => handlers.set(name, fn), emit: (...args) => sent.push(args),
     timeout() { return this; }, async emitWithAck(...args) { sent.push(args); return { ok: true }; } };
   const track = { readyState: "live", stop() { this.readyState = "ended"; } };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
+  const videoTrack = { kind: "video", stop() {} };
+  const videoStream = { getTracks: () => [videoTrack], getVideoTracks: () => [videoTrack] };
   const window = { IMMERSA_ROLE_OPEN: { role, access_token: "a_stage00001" }, AudioContext: class { async resume() {} },
     addEventListener(name, handler) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(handler); },
     dispatchEvent(event) { for (const handler of listeners.get(event.type) || []) handler(event); } };
@@ -41,7 +49,11 @@ function mount(role = "stage", getUserMedia, camera = false, guestCamera = false
     window,
     document: { body, createElement: element, querySelector: () => toolbar, getElementById: () => null, addEventListener() {} }, io: () => socket,
     Event: class { constructor(type) { this.type = type; } },
-    navigator: { mediaDevices: { async getUserMedia(options) { assert.equal(options.video, false); return getUserMedia ? getUserMedia(stream) : stream; } } }
+    navigator: { mediaDevices: { async getUserMedia(options) {
+      if (options.audio === false && options.video) return videoStream;
+      assert.equal(options.video, false);
+      return getUserMedia ? getUserMedia(stream) : stream;
+    } } }
   };
   if (camera) runInNewContext(readFileSync(resolve(__dirname, "../public/live-camera/pilot.js"), "utf8"), environment);
   if (guestCamera) runInNewContext(readFileSync(resolve(__dirname, "../public/live-guests/camera.js"), "utf8"), environment);
@@ -129,7 +141,8 @@ test("Speaker can arm voice before a guest arrives and receives waiting and coun
   handlers.get("guest:state")({ phase: "waiting", audioSource: "speaker", guestConnected: true, guestInWaitingRoom: true });
   assert.equal(button.hidden, false);
   await button.onclick();
-  assert.equal(button.textContent, "Invitado en sala de espera");
+  assert.equal(button.textContent, "Invitado conectado");
+  assert.match(button.title, /Invitado en sala de espera/);
   assert.equal(button.classList.values.has("guest-waiting-alert"), true);
   assert.equal(track.enabled, false);
   assert.equal(button.attributes["aria-pressed"], "true");
@@ -216,7 +229,7 @@ test("a delayed microphone permission cannot start hidden Speaker capture after 
   assert.equal(sent.some(([event]) => event === "guest:media-ready"), false);
 });
 
-test("Speaker keeps one toolbar slot and retains armed voice after an invitation ends", async () => {
+test("Speaker retains armed voice after an invitation ends", async () => {
   const { toolbar, handlers, track } = mount("speaker", undefined, true);
   const camera = toolbar.children.find(node => node.className === "live-camera-toggle");
   const voice = toolbar.children.find(node => node.className === "guest-open guest-speaker-voice");
@@ -238,6 +251,33 @@ test("Speaker keeps one toolbar slot and retains armed voice after an invitation
   assert.equal(track.readyState, "live");
   assert.equal(track.enabled, false);
   assert.equal(voice.textContent, "Voz preparada");
+});
+
+test("Speaker LIVE opens the shared camera flow while the guest is on Pantalla", async () => {
+  const { toolbar, handlers, created, sent } = mount("speaker", undefined, true, true);
+  const camera = toolbar.children.find(node => node.className === "live-camera-toggle");
+  const voice = toolbar.children.find(node => node.className === "guest-open guest-speaker-voice");
+  const panel = created.find(node => node.id === "guest-speaker-live");
+  const waiting = { phase: "waiting", audioSource: "screen", guestConnected: true, guestInWaitingRoom: true };
+  const live = { ...waiting, phase: "live" };
+  handlers.get("guest:state")(waiting);
+  assert.equal(voice.textContent, "Invitado conectado");
+  assert.equal(camera.hidden, true);
+
+  handlers.get("guest:state")(live);
+  assert.equal(camera.hidden, false);
+  assert.equal(camera.attributes["aria-controls"], panel.id);
+  camera.click();
+  assert.equal(panel.open, true);
+  panel.querySelector("[data-video]").click();
+  await flush();
+  assert.ok(sent.some(([event]) => event === "guest-camera:start"));
+  assert.ok(!sent.some(([event]) => event.startsWith("live:")));
+
+  handlers.get("guest:state")({ ...live, phase: "ended" });
+  assert.equal(panel.open, false);
+  assert.equal(camera.hidden, false);
+  assert.equal(camera.attributes["aria-controls"], "live-camera-monitor");
 });
 
 test("the real guest camera panel arms voice while Stage can prepare waiting independently", async () => {
@@ -283,7 +323,7 @@ test("the waiting alert requires explicit entry and clears on disconnect", () =>
   for (const value of [undefined,false]) {
     handlers.get("guest:state")({ phase:"waiting",audioSource:"speaker",guestConnected:true,guestInWaitingRoom:value });
     assert.equal(button.classList.values.has("guest-waiting-alert"),false);
-    assert.notEqual(button.textContent,"Invitado en sala de espera");
+    assert.doesNotMatch(button.title, /Invitado en sala de espera/);
   }
   handlers.get("guest:state")({ phase:"waiting",audioSource:"speaker",guestConnected:true,guestInWaitingRoom:true });
   assert.equal(button.classList.values.has("guest-waiting-alert"),true);

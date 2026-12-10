@@ -123,7 +123,7 @@
       finally { busy = false; render(); }
     }
     if (role === 'speaker') {
-      dialog = document.createElement('dialog'); dialog.className = 'guest-production guest-speaker-dialog';
+      dialog = document.createElement('dialog'); dialog.id = 'guest-speaker-live'; dialog.className = 'guest-production guest-speaker-dialog';
       dialog.innerHTML = '<header><h2>LIVE con Invitado</h2><button type="button" data-close aria-label="Cerrar panel">×</button></header><p class="guest-note" data-status></p><video muted autoplay playsinline aria-label="Tu cámara"></video><div class="guest-actions"><button type="button" data-audio>Solo audio</button><button type="button" data-video>Audio y video</button><button type="button" data-lens>Cambiar cámara</button><button type="button" data-camera-off>Apagar mi cámara</button><button type="button" data-voice-off>Apagar voz invitado</button></div>';
       document.body.append(dialog);
       preview = dialog.querySelector('video'); status = dialog.querySelector('[data-status]');
@@ -133,7 +133,7 @@
       voiceOff = dialog.querySelector('[data-voice-off]');
       voiceOff.onclick = async () => { if (voiceActive()) await toggleVoice(); stop(); render(); };
       switchButton = dialog.querySelector('[data-lens]');
-      button.onclick = () => { render(); dialog.showModal(); };
+      button.onclick = () => { render(); if (!dialog.open) dialog.showModal(); };
       dialog.querySelector('[data-close]').onclick = () => dialog.close();
       audioOnly.onclick = () => void activate(false);
       audioVideo.onclick = () => void activate(true);
