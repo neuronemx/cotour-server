@@ -307,6 +307,7 @@ function createLiveCameraRoom({ pilot, eventHub, canProject, getRtcConfiguration
       if (!attempt || attempt.id !== id || attempt.screen !== socket || attempt.phase !== "starting") return;
       if (!canProject(attempt.sessionId)) return stop(attempt, "production");
       attempt.phase = "live";
+      projection.markOnAir(attempt.sessionId, pilot.deckId, attempt.id);
       onLive?.(attempt.sessionId, pilot.deckId);
       clearTimeout(attempt.startTimeout);
       publishStatus();

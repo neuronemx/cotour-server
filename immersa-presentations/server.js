@@ -127,7 +127,7 @@ const pendingPulseSessions = new Set();
 const pulseBetaEnabled = commercialEnabled() && process.env.IMMERSA_PULSE_ENABLED !== "false";
 const deckSlideOrderGate = createDeckSlideOrderGate();
 let liveGuests = null;
-const liveProjection = createLiveProjection();
+const liveProjection = createLiveProjection({ onAirChanged: pulseBetaEnabled ? updatePulseLivePlayback : undefined });
 const sessionShutdowns = new Map();
 const demoSessionVisibilityStore = createDemoSessionVisibilityStore();
 const deckSlideCounts = { demo: 3 };
@@ -1472,7 +1472,18 @@ function syncPulsePlayback(session, pulse, at = Date.now()) {
   const mediaActive = [audio, video].some(channel =>
     channel.resource && (channel.status === "playing" || channel.status === "fading")
   );
-  pulse.setPlayback(Boolean(session.screenConnected && (mediaActive || session.pulseVideoSlide !== null)), at);
+  const screenMediaActive = session.screenConnected && (mediaActive || session.pulseVideoSlide !== null);
+  const streamOnAir = liveProjection.isOnAir(session.sessionId, session.deckId);
+  pulse.setPlayback(Boolean(screenMediaActive || streamOnAir), at);
+}
+
+function updatePulseLivePlayback(sessionId, deckId) {
+  runPulse(() => {
+    const roomKey = getRoomKey(sessionId, deckId);
+    const session = getSessionByRoomKey(roomKey);
+    const pulse = pulseRooms.get(roomKey);
+    if (session && pulse) syncPulsePlayback(session, pulse);
+  });
 }
 
 function updatePulseSlidePlayback(context, playback) {

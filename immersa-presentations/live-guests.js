@@ -261,7 +261,11 @@ function createLiveGuests({ io, dataDir, publicDir, origin, enabled, authorizeRo
       if (room.call !== call || call.phase !== "countdown") return clearInterval(call.countdownTimer);
       if (!canProject(room.sessionId, room.deckId)) return clearCall(room, "production");
       call.countdown--;
-      if (!call.countdown) { clearInterval(call.countdownTimer); call.phase = "live"; }
+      if (!call.countdown) {
+        clearInterval(call.countdownTimer);
+        call.phase = "live";
+        projection.markOnAir(room.sessionId, room.deckId, call.id);
+      }
       publish(room);
     }, 1000);
   }

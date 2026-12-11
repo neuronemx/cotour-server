@@ -1,17 +1,30 @@
 // Speaker LIVE and guest LIVE share one program output for each Deck session.
-function createLiveProjection() {
-  const owners = new Map();
+function createLiveProjection({ onAirChanged } = {}) {
+  const projections = new Map();
   const key = (sessionId, deckId) => JSON.stringify([sessionId, deckId]);
   return {
     acquire(sessionId, deckId, owner) {
       const room = key(sessionId, deckId);
-      if (owners.has(room) && owners.get(room) !== owner) return false;
-      owners.set(room, owner);
+      const current = projections.get(room);
+      if (current) return current.owner === owner;
+      projections.set(room, { owner, onAir: false });
       return true;
+    },
+    markOnAir(sessionId, deckId, owner) {
+      const current = projections.get(key(sessionId, deckId));
+      if (!current || current.owner !== owner || current.onAir) return;
+      current.onAir = true;
+      onAirChanged?.(sessionId, deckId);
+    },
+    isOnAir(sessionId, deckId) {
+      return projections.get(key(sessionId, deckId))?.onAir === true;
     },
     release(sessionId, deckId, owner) {
       const room = key(sessionId, deckId);
-      if (owners.get(room) === owner) owners.delete(room);
+      const current = projections.get(room);
+      if (!current || current.owner !== owner) return;
+      projections.delete(room);
+      if (current.onAir) onAirChanged?.(sessionId, deckId);
     }
   };
 }
