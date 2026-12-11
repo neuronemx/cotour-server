@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createHmac } = require("node:crypto");
+const { createLiveProjection } = require("../live-projection");
+const { PulseRuntime } = require("../pulse-runtime");
 const { readLiveCameraPilot, readLiveCameraDemo, readLiveCameraWorkDecks, liveCameraPageAssets, attachLiveCamera } = require("../live-camera");
 
 const config = {
@@ -90,9 +92,23 @@ test("a demo Deck uses its normal Speaker and Screen links without Event Hub", a
   assert.equal(liveCameraPageAssets(demo, { ...page, ...roleAccess("stage") }), null);
   let screenSession = config.sessionId;
   let blocked = false;
+  let now = 100000;
+  const pulse = new PulseRuntime({ emit() {}, now: () => now });
+  pulse.setPresence("viewer", true);
+  const onAir = [];
+  const projection = createLiveProjection({
+    onAirChanged(sessionId, deckId) {
+      assert.equal(sessionId, config.sessionId);
+      assert.equal(deckId, config.deckId);
+      const active = projection.isOnAir(sessionId, deckId);
+      onAir.push(active);
+      pulse.setPlayback(active);
+    }
+  });
   attachLiveCamera(namespace, {
     pilot: demo,
     isEventLink,
+    projection,
     accessLinks: {
       resolveRoleLink: async (token, role) => {
         if (role === "speaker" && [ordinarySpeaker, config.links.speaker].includes(token)) return roleAccess(role, token);
@@ -123,10 +139,23 @@ test("a demo Deck uses its normal Speaker and Screen links without Event Hub", a
   blocked = false;
   assert.deepEqual(await start(), { ok: true });
   const id = broadcasts.at(-1)[1].id;
+  assert.deepEqual(onAir, []);
+  pulse.record("reaction", pulse.capture("viewer"));
+  const initial = pulse.sample();
+  now += 1000;
   screen.receive("live:ready", id);
   assert.equal(broadcasts.at(-1)[1].phase, "live");
+  now += 90000;
+  assert.equal(pulse.sample(), initial);
+  pulse.record("reaction", pulse.capture("viewer"));
+  now += 5000;
+  const raised = pulse.sample();
+  assert.ok(raised > initial);
   await speaker.receive("live:stop", { id });
   assert.equal(broadcasts.at(-1)[1].phase, "idle");
+  assert.deepEqual(onAir, [true, false]);
+  now += 90000;
+  assert.ok(pulse.sample() < raised);
 });
 
 test("ordinary Beta Decks get LIVE automatically and use separate camera rooms", async t => {

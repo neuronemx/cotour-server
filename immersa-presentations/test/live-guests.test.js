@@ -28,7 +28,12 @@ async function setup(t, options = {}) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "live-guests-test-"));
   t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
   let authorize, connected;
-  const projection = createLiveProjection();
+  const onAirChanges = [];
+  const projection = createLiveProjection({
+    onAirChanged(sessionId, deckId) {
+      onAirChanges.push([sessionId, deckId, projection.isOnAir(sessionId, deckId)]);
+    }
+  });
   const grants = new Map([
     ["a_speaker001", { accessLink: { role: "speaker", session_id: "session" }, deck: { deckId: "deck" } }],
     ["a_stage00001", { accessLink: { role: "stage", session_id: "session" }, deck: { deckId: "deck" } }],
@@ -62,7 +67,7 @@ async function setup(t, options = {}) {
   screen.receive("guest:return-ready", true);
   const makeRequest = (socket, event, ...args) => new Promise(resolve => socket.receive(event, ...args, resolve));
   stage.request = makeRequest.bind(null, stage);
-  return { open, stage, screen, runtime, projection, grants, dataDir };
+  return { open, stage, screen, runtime, projection, grants, dataDir, onAirChanges };
 }
 
 // A small fake namespace keeps authorization, routing and lifecycle tests independent of the network.
@@ -93,7 +98,7 @@ test("guest links are scoped, persisted and invalidated on replacement or revoca
 });
 
 test("only Stage can put a prepared guest on air, with one shared LIVE program owner", async t => {
-  const { open, stage, screen, projection, runtime } = await setup(t);
+  const { open, stage, screen, projection, runtime, onAirChanges } = await setup(t);
   const created = await stage.request("guest:invite", { name: "Invitado" });
   const guest = await open("guest", created.url.split("/").pop());
   const other = await open("screen", "a_screen0002");
@@ -118,8 +123,11 @@ test("only Stage can put a prepared guest on air, with one shared LIVE program o
   stage.receive("guest:ready", { id: prepared.id, channel: "program" });
   screen.receive("guest:ready", { id: prepared.id, channel: "program" });
   assert.equal(stage.messages.at(-1)[1].phase, "countdown");
+  assert.deepEqual(onAirChanges, []);
   await waitForLive(stage);
   assert.equal(stage.messages.at(-1)[1].phase, "live");
+  assert.deepEqual(onAirChanges, [["session", "deck", true]]);
+  assert.equal(projection.isOnAir("session", "other"), false);
   assert.equal(projection.acquire("session", "deck", "speaker-live"), false);
   guest.receive("guest:mute", true);
   assert.equal(stage.messages.at(-1)[1].muted, false);
@@ -127,7 +135,9 @@ test("only Stage can put a prepared guest on air, with one shared LIVE program o
   assert.equal(screen.messages.at(-1)[1].muted, true);
   await runtime.endSession({ deckId: "deck", sessionId: "session" });
   assert.equal(guest.messages.at(-1)[1].phase, "ended");
+  assert.deepEqual(onAirChanges, [["session", "deck", true], ["session", "deck", false]]);
   assert.equal(projection.acquire("session", "deck", "speaker-live"), true);
+  assert.equal(projection.isOnAir("session", "deck"), false);
 });
 
 test("a disconnect immediately cuts the program, releases the lock and requires a fresh take", async t => {
@@ -269,8 +279,10 @@ test("countdown waits for picture and return, can be cancelled to private waitin
   screen.receive("guest:ready", { id, channel: "program" });
   await waitForLive(stage);
   assert.deepEqual(guest.messages.filter(([event, value]) => event === "guest:state" && value.phase === "countdown").slice(-3).map(([, value]) => value.countdown), [3, 2, 1]);
+  assert.equal(projection.isOnAir("session", "deck"), true);
   assert.equal((await stage.request("guest:wait")).ok, true);
   assert.equal(guest.messages.at(-1)[1].phase, "ready");
+  assert.equal(projection.isOnAir("session", "deck"), false);
 });
 
 test("the guest welcome uses the current Deck title and safely escapes personalized names", async t => {
