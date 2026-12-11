@@ -21,15 +21,15 @@ function record(pulse, id, kind, count = 1) {
   for (let i = 0; i < count; i += 1) pulse.record(kind, pulse.capture(id));
 }
 
-test("visible, hidden and disconnected audiences produce distinct values", () => {
+test("a connected attendee contributes the same minimum in the foreground and background", () => {
   const { pulse, advance } = room(2);
   assert.equal(pulse.sample(), 15);
   pulse.setPresence("p1", false);
   advance(60000);
-  assert.equal(pulse.sample(), 7.8);
+  assert.equal(pulse.sample(), 15);
   pulse.setPresence("p0", null);
   advance(120000);
-  assert.equal(pulse.sample(), 0);
+  assert.equal(pulse.sample(), 15);
   pulse.setPresence("p1", null);
   assert.equal(pulse.sample(), null);
 });
@@ -49,6 +49,63 @@ test("proportional audiences can hit 100 with reactions alone and a single atten
     advance(180000);
     assert.equal(pulse.sample(), 15);
   }
+});
+
+test("playback holds the score, adds fresh reactions and cools gradually after stopping", () => {
+  const { pulse, advance } = room(1);
+  record(pulse, "p0", "reaction", 2);
+  const warm = pulse.sample();
+  advance(1000);
+  pulse.setPlayback(true);
+  advance(90000);
+  assert.equal(pulse.sample(), warm);
+
+  // A fresh reaction should also increase a held score above its regular target.
+  record(pulse, "p0", "reaction");
+  advance(5000);
+  const boosted = pulse.sample();
+  assert.ok(boosted > warm && boosted < 100);
+
+  advance(120000);
+  assert.equal(pulse.sample(), boosted);
+  pulse.setPlayback(false);
+  assert.equal(pulse.sample(), boosted);
+  advance(5000);
+  assert.ok(pulse.sample() < boosted && pulse.score > 15);
+  advance(180000);
+  assert.equal(pulse.sample(), 15);
+});
+
+test("an empty room goes neutral during playback and new attendees start at the floor", () => {
+  const { pulse, values, advance } = room(1);
+  pulse.setPlayback(true);
+  advance(1000);
+  record(pulse, "p0", "reaction", 3);
+  assert.equal(pulse.sample(), 100);
+  pulse.setPresence("p0", null);
+  assert.equal(values.at(-1), null);
+  pulse.setPresence("new-attendee", false);
+  assert.equal(values.at(-1), 15);
+});
+
+test("historical averages exclude periods with no audience while tracking foreground presence", async () => {
+  const { pulse, advance } = room();
+  const chunks = [];
+  const repository = new PulseRepository({
+    async execute(_sql, args) { chunks.push(JSON.parse(args[3])); }
+  });
+  pulse.start("session", slides[0]);
+  advance(10000);
+  pulse.setPresence("viewer", false);
+  advance(2000);
+  pulse.setPresence("viewer", null);
+  advance(10000);
+  await repository.flush(pulse.finish(), { final: true });
+  const data = summarizePulse(chunks);
+  assert.equal(data.duration, 22000);
+  assert.equal(data.average, 15);
+  assert.equal(data.slides[0].average, 15);
+  assert.equal(data.active, 0);
 });
 
 test("records delayed exploration and asynchronous responses on the exposed slide across transitions", async () => {
