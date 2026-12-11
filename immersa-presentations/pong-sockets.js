@@ -7,6 +7,7 @@ function createPongSocketHandlers({
   store,
   coordinator = null,
   onFinished = null,
+  capturePulseAction,
   now = Date.now,
   setIntervalFn = setInterval,
   clearIntervalFn = clearInterval,
@@ -185,7 +186,8 @@ function createPongSocketHandlers({
       const context = getContext();
       if (!context?.sessionId || context.role !== "audience" || !context.audienceId) return;
       const result = store.input(context.sessionId, context.audienceId, payload?.direction);
-      if (!result.ok && result.reason !== "rate_limited") reject(socket, "input", result.reason);
+      if (result.ok) capturePulseAction?.(context, socket)?.("game");
+      else if (result.reason !== "rate_limited") reject(socket, "input", result.reason);
     });
 
     socket.on("pong:audio:set", (next = {}) => {

@@ -1,4 +1,5 @@
 const { isDeepStrictEqual } = require("node:util");
+const { PULSE } = require("../pulse-runtime");
 
 const CAPABILITIES = Object.freeze({
   ACCESS_PUBLIC: "access.public",
@@ -15,7 +16,8 @@ const CAPABILITIES = Object.freeze({
   METRICS_EXPORT: "metrics.export",
   MULTILANGUAGE_MANAGE: "multilanguage.manage",
   BRANDING_CUSTOM: "branding.custom",
-  GAMES_RUN: "games.run"
+  GAMES_RUN: "games.run",
+  PULSE
 });
 
 const MANAGED_CAPABILITIES = Object.freeze(Object.values(CAPABILITIES));
@@ -36,7 +38,7 @@ const PLAN_CAPABILITIES = Object.freeze({
     CAPABILITIES.METRICS_BASIC,
     CAPABILITIES.MULTILANGUAGE_MANAGE
   ]),
-  SPEAKER_PRO: Object.freeze(MANAGED_CAPABILITIES.filter((capability) => capability !== CAPABILITIES.GAMES_RUN)),
+  SPEAKER_PRO: Object.freeze(MANAGED_CAPABILITIES.filter((capability) => ![CAPABILITIES.GAMES_RUN, PULSE].includes(capability))),
   DEMO: Object.freeze(MANAGED_CAPABILITIES)
 });
 

@@ -22,7 +22,7 @@ function couponSchedule(audienceIds, now) {
   }));
 }
 
-function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touch, celebrationGap = 450 }) {
+function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touch, capturePulseAction, celebrationGap = 450 }) {
   const couponGrants = new Map();
 
   function stateFor(session) {
@@ -260,6 +260,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
       state.couponUnlocks.get(audienceId).add(product.id);
       state.couponTokens.set(product.id, token);
       couponGrants.set(token, { deckId, productId: product.id, state });
+      capturePulseAction?.(context, socket)?.("coupon");
       return ack({ ok: true, product });
     });
 
@@ -333,6 +334,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
         return ack({ ok: false, message: "El catálogo cambió. Revisa los productos de tu carrito." });
       }
       state.purchases.set(receiptKey, true);
+      capturePulseAction?.(context, socket)?.("demoPurchase");
       celebrate(roomKey, state, binding.audienceName.trim());
       touch(roomKey);
       return ack({ ok: true });

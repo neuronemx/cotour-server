@@ -215,15 +215,18 @@ function createInteractionSocketHandlers({
   pongStore = new PongStore(),
   onGameFinished = null,
   onPollChanged = null,
+  capturePulseAction,
+  pulseMarker,
   onPublicResultsChanged = null
 }) {
   const timeSyncSockets = createTimeSyncSocketHandlers({ io, store: timeSyncStore, getRoleRoomKey });
-  const breakoutSockets = createBreakoutSocketHandlers({ io, store: breakoutStore, coordinator, onFinished: onGameFinished });
+  const breakoutSockets = createBreakoutSocketHandlers({ io, store: breakoutStore, coordinator, onFinished: onGameFinished, capturePulseAction });
   const pongSockets = createPongSocketHandlers({
     io,
     store: pongStore,
     coordinator,
     onFinished: onGameFinished,
+    capturePulseAction,
     queueAvailable: true
   });
   if (coordinator?.registerGame) coordinator.registerGame("breakout", breakoutSockets);
@@ -326,6 +329,7 @@ function createInteractionSocketHandlers({
         socket.emit("interaction:launch_rejected", { interactionId: interactionId || "", reason: result.reason });
         return;
       }
+      pulseMarker?.(context, "poll");
       io.to(context.roomKey).emit("interaction:active", store.getState(context.sessionId).active);
       emitStateToRoom(context.roomKey, context.sessionId);
       emitResults(context.roomKey, context.sessionId);
@@ -345,6 +349,7 @@ function createInteractionSocketHandlers({
         socket.emit("interaction:response_rejected", { interactionId, reason: result.reason });
         return;
       }
+      if (String(audienceId) === context.audienceId) capturePulseAction?.(context, socket)?.("poll");
       socket.emit("interaction:response_accepted", { interactionId, optionId, submittedAt: result.response.submittedAt });
       socket.emit("interaction:state", store.getState(context.sessionId, audienceId));
       emitResults(context.roomKey, context.sessionId);
