@@ -31,7 +31,9 @@ function createKnowledgeActivitySocketHandlers({
   service,
   getRoleRoomKey,
   getRoomKey,
-  getConnectedAudience = () => []
+  getConnectedAudience = () => [],
+  capturePulseAction,
+  pulseMarker
 }) {
   if (!io?.to || !service?.getActive) throw new Error("io and knowledge activity service are required");
 
@@ -118,6 +120,7 @@ function createKnowledgeActivitySocketHandlers({
           definitionId: definitionId || definition_id,
           category
         });
+        pulseMarker?.(context, execution.category === "assessment" ? "evaluation" : "trivia");
         socket.emit("interaction:execution:opened", roleState(execution, context.role));
       } catch (error) {
         reject(socket, "interaction:execution:open", error);
@@ -202,6 +205,7 @@ function createKnowledgeActivitySocketHandlers({
     socket.on("interaction:participant:submit_answer", async (payload = {}) => {
       const receivedAtMs = Date.now();
       const context = getContext();
+      const measure = capturePulseAction?.(context, socket);
       try {
         const execution = await activeFor(context);
         if (!execution || context.role !== "audience" || !context.audienceId) {
@@ -218,6 +222,7 @@ function createKnowledgeActivitySocketHandlers({
           clientAttemptId: payload.client_attempt_id || payload.clientAttemptId,
           receivedAtMs
         });
+        measure?.(execution.category === "assessment" ? "evaluation" : "trivia");
         socket.emit("interaction:answer:accepted", {
           executionId: execution.id,
           questionId: answer.questionId,

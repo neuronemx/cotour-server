@@ -15,7 +15,8 @@ const DEMO_FEATURES = Object.freeze({
   [CAPABILITIES.RAFFLES_RUN]: "Sorteos",
   [CAPABILITIES.MULTILANGUAGE_MANAGE]: "Multilenguaje",
   [CAPABILITIES.GAMES_RUN]: "Juegos",
-  [PING]: "Tarjetas PING"
+  [PING]: "Tarjetas PING",
+  [CAPABILITIES.PULSE]: "PULSE"
 });
 
 const plan = (id, name, conditions = {}) => ({ id, name, active: true, conditions });

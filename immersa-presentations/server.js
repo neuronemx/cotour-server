@@ -1,6 +1,7 @@
 const { SessionDataRepository } = require("./session-data");
 const { createSessionDataHandlers } = require("./session-export");
 const { AudienceRegistrationRepository, registrationHandlers } = require("./audience-registration");
+const { PULSE, PULSE_CONFIG, PulseRuntime, PulseRepository } = require("./pulse-runtime");
 const { AudienceEngagementRepository, createEngagementHandler } = require("./audience-engagement");
 const {DeckSpeakersStore, DeckSpeakerError}=require('./deck-speakers');
 const {createDeckSpeakersHttp}=require('./deck-speakers-http');
@@ -121,6 +122,9 @@ const DATA_TMP_DIR = path.join(DATA_DIR, "tmp");
 const DATA_PROFILES_DIR = path.join(DATA_DIR, "profiles");
 const DATA_EVENT_HUBS_DIR = path.join(DATA_DIR, "event-hubs");
 const sessions = new Map();
+const pulseRooms = new Map();
+const pendingPulseSessions = new Set();
+const pulseBetaEnabled = commercialEnabled() && process.env.IMMERSA_PULSE_ENABLED !== "false";
 const deckSlideOrderGate = createDeckSlideOrderGate();
 let liveGuests = null;
 const liveProjection = createLiveProjection();
@@ -153,6 +157,7 @@ const liveShopRuntime = createLiveShopRuntime({
   store: liveShopCatalog,
   getSession: getSessionByRoomKey,
   touch: touchSession,
+  capturePulseAction,
   authorize: async (socket, context, token) => {
     if (typeof token !== "string" || !token) return false;
     const { role, deckId, sessionId } = context;
@@ -183,6 +188,8 @@ const interactionSockets = createInteractionSocketHandlers({
   getRoleRoomKey,
   coordinator: activeInteractionCoordinator,
   onGameFinished: gameQueueSockets.handleGameFinished,
+  capturePulseAction,
+  pulseMarker,
   onPublicResultsChanged: roomKey => {
     const session = getSessionByRoomKey(roomKey);
     if (session) liveGuests?.updateContent({ deckId: session.deckId, sessionId: session.sessionId });
@@ -194,6 +201,8 @@ const interactionSockets = createInteractionSocketHandlers({
   )
 });
 const raffleSockets = createRaffleSocketHandlers({
+  capturePulseAction,
+  pulseMarker,
   onChanged: (context, raffle) => context && sessionDataRepository?.captureRaffle({...context, presentationSessionId:getSessionByRoomKey(context.roomKey)?.recordingPresentationId}, raffle),
   io,
   store: raffleStore,
@@ -208,6 +217,7 @@ const deckInteractionHandlers = createDeckInteractionHandlers({
 });
 const qnaRuntime = createQnaRuntime({
   io,
+  capturePulseAction,
   getRoleRoomKey,
   getRoomKey,
   getConnectedAudience,
@@ -215,6 +225,8 @@ const qnaRuntime = createQnaRuntime({
 });
 const knowledgeActivityRuntime = createKnowledgeActivityRuntime({
   io,
+  capturePulseAction,
+  pulseMarker,
   coordinator: activeInteractionCoordinator,
   loadDefinitionsForDeck: (deckId) => deckInteractionHandlers.readDeckConfig(deckId),
   getRoleRoomKey,
@@ -222,13 +234,14 @@ const knowledgeActivityRuntime = createKnowledgeActivityRuntime({
   getConnectedAudience
 });
 const lifecyclePool = qnaRuntime.pool || knowledgeActivityRuntime.pool || null;
+const pulseRepository = pulseBetaEnabled && lifecyclePool ? new PulseRepository(lifecyclePool) : null;
 const commercialRepository = lifecyclePool && commercialEnabled() ? new CommercialRepository(lifecyclePool) : null;
 const businessBenefits = commercialRepository ? new BusinessBenefits(lifecyclePool, commercialRepository) : null;
 const referralRepository = referralsEnabled() && lifecyclePool ? new ReferralRepository(lifecyclePool) : null;
 const referralProof = referralRepository ? createSessionProof(process.env.BETTER_AUTH_SECRET) : null;
 function decorateReferralPage(html, mode = "live") {
   const assets = '<link rel="stylesheet" href="/referrals/referrals.css?v=3">' +
-    '<script src="/referrals/landing.js?v=3" data-referral-mode="' + mode + '"></script>';
+    '<script src="/referrals/landing.js?v=4" data-referral-mode="' + mode + '"></script>';
   return html.replace("</head>", assets + "</head>");
 }
 const referralLive = referralRepository ? createReferralLive({
@@ -306,7 +319,16 @@ const presentationLifecycleRuntime = lifecyclePool
         const liveSession = getSessionByRoomKey(context.roomKey);
         if (liveSession) liveSession.recordingPresentationId = state.mode === "live" ? state.presentationSessionId : null;
         const reactions = liveSession?.reactions;
-        if (state.mode === "live") reactions?.setRecording(state.presentationSessionId);
+        if (state.mode === "live") {
+          reactions?.setRecording(state.presentationSessionId);
+          runPulse(() => {
+            const pulse = pulseRooms.get(context.roomKey);
+            if (pulseRepository && pulse && pulse.collector?.sessionId !== state.presentationSessionId) {
+              if (pulse.collector) finishPulse(context.roomKey);
+              pulse.start(state.presentationSessionId, pulseSlide(liveSession));
+            }
+          });
+        }
         else reactions?.resetCounts(null);
       },
       beforeStart: async (context) => {
@@ -352,6 +374,7 @@ const presentationLifecycleRuntime = lifecyclePool
         return { ok: true };
       },
       afterFinish: async (context, state) => {
+        finishPulse(context.roomKey);
         liveShopRuntime.resetSession(context);
         await liveGuests?.endSession(context);
         sessionDataRepository?.releaseSession(context);
@@ -419,6 +442,7 @@ const nonRecordingLifecycleRuntime = createNonRecordingLifecycle({
   io, getRoleRoomKey,
   getSession: ({ deckId, sourceSessionId }) => getSessionByRoomKey(getRoomKey(sourceSessionId, deckId)),
   onFinish: async context => {
+    finishPulse(context.roomKey);
     brandMentionRuntime.stop(context.roomKey);
     selfieRuntime.resetSession(context);
     liveShopRuntime.resetSession(context);
@@ -478,6 +502,7 @@ function attachDeckLiveCamera(pilot) {
     projection: liveProjection,
     eventHub: eventHubRepository,
     isEventLink: isEventLiveCameraLink,
+    onLive: (sessionId, deckId) => pulseMarker({ roomKey: getRoomKey(sessionId, deckId) }, "live"),
     canProject: (sessionId, deckId = pilot.deckId) => {
       const room = getRoomKey(sessionId, deckId);
       const video = getSessionByRoomKey(room)?.audiovisual?.video;
@@ -1269,6 +1294,7 @@ function publicState(session) {
     screenConnected: session.screenConnected,
     stageConnected: session.stageConnected,
     audienceCount: session.audience.size,
+    ...(session.pulseSlides ? { pulseAt: Date.now() } : {}),
     audiovisual: session.audiovisual,
     audioReact: session.audioReact,
     overlays: session.overlays
@@ -1276,6 +1302,7 @@ function publicState(session) {
 }
 
 function emitState(roomKey, session) {
+  if (pulseBetaEnabled) runPulse(() => pulseRooms.get(roomKey)?.setSlide(pulseSlide(session)));
   io.to(roomKey).emit("presentation_state", publicState(session));
   io.to(roomKey).emit("audience_count", session.audience.size);
   liveGuests?.updatePresentation({
@@ -1311,6 +1338,7 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
       : session.commercialEventAccess || session.commercialBusinessAccess || await getStageFeatureAccess(context.deckId);
     if (!canUseFeature(access, CAPABILITIES.METRICS_BASIC)) {
       const closed = await nonRecordingLifecycleRuntime.finishInactive(context);
+      finishPulse(roomKey, true);
       if (!closed) {
         await finishReferralInvitation(context);
         liveShopRuntime.resetSession(context);
@@ -1324,6 +1352,7 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
       return true;
     }
     const lifecycleResult = await presentationLifecycleRuntime.finishInactive(context);
+    finishPulse(roomKey, true);
     const asyncResets = await Promise.allSettled([
       knowledgeActivityRuntime.resetSession(context),
       lifecycleResult
@@ -1412,6 +1441,81 @@ const audiovisualGlobalRuntime = createAudiovisualGlobalRuntime({
     emitState(context.roomKey, session);
   }
 });
+
+function runPulse(operation) {
+  try { return operation(); }
+  catch (error) { console.error("[PULSE]", error.message); }
+}
+
+function pulseSlide(session) {
+  const index = session?.liveSlideIndex;
+  const slide = session?.pulseSlides?.[index];
+  if (!slide) return null;
+  const thumbnail = slide.thumb || slide.poster || slide.src || "";
+  return {
+    id: String(slide.id || "slide-" + String(index + 1).padStart(3, "0")),
+    number: index + 1,
+    thumbnail: thumbnail && !thumbnail.startsWith("http") ? "/decks/" + session.deckId + "/" + thumbnail : thumbnail
+  };
+}
+
+function capturePulseAction(context, socket) {
+  if (!pulseBetaEnabled) return;
+  return runPulse(() => {
+    const { roomKey, audienceId } = context || {};
+    const pulse = pulseRooms.get(roomKey);
+    if (!pulse || getSessionByRoomKey(roomKey)?.audience.get(audienceId)?.socketId !== socket.id) return;
+    const captured = pulse.capture(audienceId);
+    return kind => runPulse(() => pulse.record(kind, captured));
+  });
+}
+
+function pulseMarker(context, kind) {
+  if (pulseBetaEnabled) runPulse(() => pulseRooms.get(context?.roomKey)?.marker(kind));
+}
+
+function finishPulse(roomKey, remove = false) {
+  if (!pulseBetaEnabled) return;
+  runPulse(() => {
+    const pulse = pulseRooms.get(roomKey);
+    if (!pulse) return;
+    const collector = pulse.finish();
+    if (remove) pulseRooms.delete(roomKey);
+    pulse.emit(null);
+    if (collector && pulseRepository) {
+      pendingPulseSessions.add(collector);
+      void pulseRepository.flush(collector, { final: true })
+        .catch(error => console.error("[PULSE] Unable to save session", error.message));
+    }
+  });
+}
+
+if (pulseBetaEnabled) {
+  const pulseTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [roomKey, pulse] of pulseRooms) runPulse(() => {
+      const session = getSessionByRoomKey(roomKey);
+      if (session?.retiredFull || session?.inactivityShutdownAt) return finishPulse(roomKey, true);
+      pulse.expireFinished(now);
+      if (pulse.attendees.size || pulse.collector || pulse.score !== null) pulse.sample(now);
+      const collector = pulse.collector;
+      if (collector && now >= collector.checkpointAt) {
+        void pulseRepository?.flush(collector, { at: now })
+          .catch(error => console.error("[PULSE] Unable to save checkpoint", error.message));
+      }
+    });
+    for (const collector of pendingPulseSessions) {
+      if (collector.saving || now < collector.closedAt + PULSE_CONFIG.localDelayMs ||
+        (collector.finalRetryAt && now < collector.finalRetryAt)) continue;
+      collector.lateSignals = null;
+      collector.finalRetryAt = now + PULSE_CONFIG.checkpointMs;
+      void pulseRepository.flush(collector, { final: true, at: now })
+        .then(() => pendingPulseSessions.delete(collector))
+        .catch(error => console.error("[PULSE] Unable to retry final checkpoint", error.message));
+    }
+  }, PULSE_CONFIG.sampleMs);
+  pulseTimer.unref();
+}
 
 const reactionMetricsSweep = setInterval(() => {
   void sessionDataRepository?.flushRaffles().catch(error => console.error("Unable to persist raffle metrics", error));
@@ -2439,7 +2543,10 @@ app.get("/api/decks/:deckId/participation-access", ...requireDeckAccount, async 
     ];
     const business = access.commercialBusiness;
     return res.set("Cache-Control", "no-store").json({
-      capabilities: Object.fromEntries(capabilities.map((key) => [key, canUseFeature(access, key)])),
+      capabilities: {
+        ...Object.fromEntries(capabilities.map((key) => [key, canUseFeature(access, key)])),
+        ...(pulseRepository ? { [PULSE]: canUseFeature(access, CAPABILITIES.METRICS_BASIC) } : {})
+      },
       ...(business ? { business: { plan: business.plan, connections: business.connections } } : {})
     });
   } catch (error) {
@@ -2467,6 +2574,17 @@ if (sessionDataHandlers) {
     requireDeckFeature(CAPABILITIES.METRICS_BASIC), sessionDataHandlers.summary);
   app.get("/api/decks/:deckId/metrics/sessions/:sessionId/export", ...requireDeckAccount,
     requireDeckFeature(CAPABILITIES.METRICS_EXPORT), sessionDataHandlers.export);
+}
+if (pulseRepository) {
+  app.get("/api/decks/:deckId/metrics/sessions/:sessionId/pulse", ...requireDeckAccount,
+    requireDeckFeature(CAPABILITIES.METRICS_BASIC), async (req, res, next) => {
+      try {
+        res.set("Cache-Control", "no-store");
+        const pulse = await pulseRepository.details(req.params.deckId, req.params.sessionId);
+        if (!pulse) return res.sendStatus(404);
+        res.json(pulse);
+      } catch (error) { next(error); }
+    });
 }
 if (presentationMetricsHandlers) {
   app.get("/api/decks/:deckId/metrics/sessions/:sessionId/engagement", ...requireDeckAccount,
@@ -2893,7 +3011,7 @@ io.on("connection", (socket) => {
         socket.emit("deck:slide_order_changed", { slideRevision });
         return;
       }
-      await joinPresentation({ ...payload, slideRevision });
+      await joinPresentation({ ...payload, slideRevision, pulseManifest: pulseBetaEnabled ? manifest : null });
     } catch (error) {
       console.error("Unable to join presentation", error);
     } finally {
@@ -2901,7 +3019,7 @@ io.on("connection", (socket) => {
     }
   });
 
-  async function joinPresentation({ session: sessionId, deck: deckId, role, audienceId, audienceName, registrationToken, label, locale, liveShopToken, slideRevision }) {
+  async function joinPresentation({ session: sessionId, deck: deckId, role, audienceId, audienceName, registrationToken, label, locale, liveShopToken, slideRevision, pulseManifest, pulseVisible }) {
     if (!role) return;
     const joinedSessionId = normalizeSessionId(sessionId);
     const joinedDeckId = normalizeDeckId(deckId);
@@ -3110,6 +3228,24 @@ io.on("connection", (socket) => {
       brandSourceId
     };
     if(role==="audience"&&deckSpeakersEnabled())socket.emit("speaker-profiles:changed",{deckId:joinedDeckId});
+    runPulse(() => {
+      if (!pulseManifest || !["presenter", "audience", "stage"].includes(role) ||
+        (currentCommercialDemo && !canUseFeature(currentFeatureAccess, PULSE))) return;
+      session.pulseSlides = pulseManifest.slides;
+      if (!pulseRooms.has(currentRoomKey)) {
+        const roomKey = currentRoomKey;
+        pulseRooms.set(roomKey, new PulseRuntime({
+          emit: value => io.to(getRoleRoomKey(roomKey, "presenter")).volatile.emit("pulse:state", { value })
+        }));
+      }
+      const pulse = pulseRooms.get(currentRoomKey);
+      pulse.setSlide(pulseSlide(session));
+      if (role === "presenter") socket.emit("pulse:state", { value: pulse.score });
+      if (role === "audience") {
+        pulse.setPresence(currentAudienceId, pulseVisible === true);
+        socket.emit("pulse:available");
+      }
+    });
     emitState(currentRoomKey, session);
     socket.emit("audiovisual:state", session.audiovisual);
     socket.emit("audio-react:state", session.audioReact || (session.audioReact = createAudioReactState()));
@@ -3237,6 +3373,7 @@ io.on("connection", (socket) => {
         return;
       }
       channels[type] = next;
+      if (type === "video") pulseMarker(globalContext, isAudiovisualFx(resource) ? "fx" : "video");
       publish();
       return;
     }
@@ -3446,6 +3583,19 @@ io.on("connection", (socket) => {
     ).catch((error) => console.error("Unable to persist audience locale", error));
   });
 
+  if (pulseBetaEnabled) socket.on("pulse:report", (payload) => {
+    if (currentRole !== "audience" || !currentAudienceId) return;
+    const session = getSessionByRoomKey(currentRoomKey);
+    if (session?.audience.get(currentAudienceId)?.socketId !== socket.id) return;
+    runPulse(() => {
+      const pulse = pulseRooms.get(currentRoomKey);
+      if (!pulse) return;
+      const now = Date.now();
+      if (typeof payload?.visible === "boolean") pulse.setPresence(currentAudienceId, payload.visible, now);
+      pulse.local(currentAudienceId, payload?.actions, now);
+    });
+  });
+
   socket.on("brand_mention:engagement", async (payload, acknowledge) => {
     const respond = typeof acknowledge === "function" ? acknowledge : () => {};
     if (currentRole !== "audience" || !currentAudienceId || currentFeatureAccess.capabilities?.[SPONSORS] === false) {
@@ -3453,10 +3603,12 @@ io.on("connection", (socket) => {
     }
     const session = getSessionByRoomKey(currentRoomKey);
     if (session?.audience.get(currentAudienceId)?.socketId !== socket.id) return respond({ ok: false });
+    const measure = payload?.kind === "click" ? capturePulseAction({ roomKey: currentRoomKey, audienceId: currentAudienceId }, socket) : null;
     try {
       const ok = await brandMentionRuntime.recordAudienceEvent({
         roomKey: currentRoomKey, role: currentRole, deckId: currentDeckId, sessionId: currentSessionId, audienceId: currentAudienceId
       }, payload);
+      if (ok) measure?.("sponsor");
       respond({ ok: Boolean(ok) });
     } catch (error) {
       console.error("Unable to persist banner engagement", error);
@@ -3470,7 +3622,10 @@ io.on("connection", (socket) => {
     if (!session || session.audience.get(currentAudienceId)?.socketId !== socket.id) return;
     const accepted = session.reactions.react({ socket, audienceId: currentAudienceId, emoji: payload?.emoji,
       showOnScreen: session.overlays.showReactions ?? session.overlays.reactionsOnScreen });
-    if (accepted) touchSession(currentRoomKey);
+    if (accepted) {
+      capturePulseAction({ roomKey: currentRoomKey, audienceId: currentAudienceId }, socket)?.("reaction");
+      touchSession(currentRoomKey);
+    }
   });
 
   socket.on("drawing_stroke", (stroke) => {
@@ -3534,7 +3689,9 @@ io.on("connection", (socket) => {
     if (currentRole === "screen") session.screenConnected = false;
     if (currentRole === "stage") session.stageConnected = false;
     if (currentRole === "audience" && currentAudienceId) {
-      unregisterAudience(session, currentAudienceId, socket.id);
+      if (unregisterAudience(session, currentAudienceId, socket.id)) {
+        runPulse(() => pulseRooms.get(currentRoomKey)?.setPresence(currentAudienceId, null));
+      }
       if (session.audience.size === 0) brandMentionRuntime.stop(currentRoomKey);
     }
     emitState(currentRoomKey, session);

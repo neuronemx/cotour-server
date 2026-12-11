@@ -108,7 +108,7 @@ function signalBody(role, message) {
   return null;
 }
 
-function attachLiveCamera(io, { pilot, accessLinks, eventHub, canProject = () => true, isEventLink = () => false, getRtcConfiguration = rtcConfiguration, projection = createLiveProjection() }) {
+function attachLiveCamera(io, { pilot, accessLinks, eventHub, canProject = () => true, isEventLink = () => false, getRtcConfiguration = rtcConfiguration, projection = createLiveProjection(), onLive }) {
   if (!pilot || (!pilot.demo && !eventHub)) return;
   const roles = pilot.demo ? DEMO_ROLES : ROLES;
   const channel = io.of(pilot.demo ? DEMO_NAMESPACE : "/live-camera");
@@ -145,6 +145,7 @@ function attachLiveCamera(io, { pilot, accessLinks, eventHub, canProject = () =>
   const fixedRoom = pilot.workDecks ? null : createLiveCameraRoom({
     pilot, eventHub, canProject, getRtcConfiguration, projection,
     authorizedLink: async (socket, role) => (await resolveAuthorizedLink(socket, role))?.accessLink,
+    onLive,
     publish: status => channel.emit("live:status", status)
   });
 
@@ -163,6 +164,7 @@ function attachLiveCamera(io, { pilot, accessLinks, eventHub, canProject = () =>
           if (resolved?.deck.deckId === deckId && resolved.accessLink.session_id === sessionId) return resolved.accessLink;
           return null;
         },
+        onLive,
         publish: status => channel.to(key).emit("live:status", status),
         onEmpty: () => rooms.delete(key)
       });
@@ -173,7 +175,7 @@ function attachLiveCamera(io, { pilot, accessLinks, eventHub, canProject = () =>
   });
 }
 
-function createLiveCameraRoom({ pilot, eventHub, canProject, getRtcConfiguration, projection, authorizedLink, publish, onEmpty }) {
+function createLiveCameraRoom({ pilot, eventHub, canProject, getRtcConfiguration, projection, authorizedLink, publish, onEmpty, onLive }) {
   let peers = 0;
   let screen = null;
   let active = null;
@@ -305,6 +307,7 @@ function createLiveCameraRoom({ pilot, eventHub, canProject, getRtcConfiguration
       if (!attempt || attempt.id !== id || attempt.screen !== socket || attempt.phase !== "starting") return;
       if (!canProject(attempt.sessionId)) return stop(attempt, "production");
       attempt.phase = "live";
+      onLive?.(attempt.sessionId, pilot.deckId);
       clearTimeout(attempt.startTimeout);
       publishStatus();
     });

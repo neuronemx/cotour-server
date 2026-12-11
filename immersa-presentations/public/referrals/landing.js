@@ -52,6 +52,9 @@
     const button = element("button", "Crear mi cuenta gratis", "referral-primary");
     button.type = "submit";
     form.append(input, button);
+    if (newTab) form.addEventListener("submit", () => {
+      document.dispatchEvent(new CustomEvent("immersa:pulse-action", { detail: { kind: "referral", immediate: true } }));
+    });
     return form;
   }
 

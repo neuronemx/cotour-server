@@ -56,6 +56,7 @@ function createQnaRuntime(options = {}) {
     getRoomKey: options.getRoomKey,
     getConnectedAudience: options.getConnectedAudience,
     onScreenChanged: options.onScreenChanged,
+    capturePulseAction: options.capturePulseAction,
     resolvePresentationSessionId
   });
 

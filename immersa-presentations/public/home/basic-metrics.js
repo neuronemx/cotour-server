@@ -14,6 +14,7 @@
   const exportButton = document.getElementById("sessionExport");
   let detailVersion = 0;
   let canExport = false;
+  let canReadPulse = false;
 
   let activeDeck = null;
   let loaded = false;
@@ -159,7 +160,11 @@
     const session = sessions.find(item => item.id === select.value);
     exportButton.disabled = !session || !canExport;
     sessionsHost.replaceChildren();
-    if (!session || !activeDeck) return;
+    if (!session || !activeDeck) {
+      window.ImmersaPulseMetrics?.clear();
+      return;
+    }
+    if (canReadPulse) void window.ImmersaPulseMetrics?.load(activeDeck.deckId, session.id);
     const card = renderSession(session);
     sessionsHost.append(card);
     const body = card.querySelector(".basic-metrics-session-body");
@@ -289,6 +294,7 @@
     status.textContent = "Cargando sesiones…";
     select.disabled = true;
     sessionsHost.replaceChildren();
+    window.ImmersaPulseMetrics?.clear();
     document.dispatchEvent(new CustomEvent("immersa:metrics-session-selected", { detail: { id: "" } }));
     try {
       const response = await fetch(`/api/decks/${encodeURIComponent(activeDeck.deckId)}/metrics/basic`, {
@@ -330,7 +336,9 @@
     select.replaceChildren();
     choice.hidden = true;
     sessionsHost.replaceChildren();
+    window.ImmersaPulseMetrics?.clear();
     canExport = event.detail?.capabilities?.["metrics.export"] === true;
+    canReadPulse = event.detail?.capabilities?.["pulse.measure"] === true;
     exportButton.title = canExport ? "Descargar Excel de la sesión" : "Exportación disponible en Speaker Pro";
     const deck = event.detail?.deck;
     const enabled = event.detail?.capabilities?.["metrics.basic"] === true;
@@ -348,5 +356,6 @@
     loaded = false;
     loading = false;
     section.hidden = true;
+    window.ImmersaPulseMetrics?.clear();
   });
 })();

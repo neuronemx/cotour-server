@@ -4,6 +4,7 @@ const eventLiveReturnKey = "immersa:event-live-return";
 const sessionId = params.get("session") || publicOpenContext.session || "demo01";
 const deckId = params.get("deck") || publicOpenContext.deck || "demo";
 const socket = io();
+const audiencePulse = window.ImmersaPulseAudience?.(socket);
 window.ImmersaLiveShopAudience?.({ socket, deckId, sessionId });
 const referralInvitation = window.ImmersaReferrals?.audience(socket);
 window.ImmersaPresentationCompletion?.create({
@@ -286,7 +287,7 @@ function applyLiveMessage(overlays = {}) {
       go.className = "live-message-go";
       go.textContent = "Ir";
       go.setAttribute("aria-label", "Abrir enlace en una pestaña nueva");
-      go.addEventListener("click", () => window.open(url, "_blank", "noopener,noreferrer"));
+      go.addEventListener("click", () => { audiencePulse?.action("link", true); window.open(url, "_blank", "noopener,noreferrer"); });
       liveMessage.appendChild(go);
     }
   }
@@ -294,7 +295,7 @@ function applyLiveMessage(overlays = {}) {
 }
 function render(state) { const index = state.liveSlideIndex ?? state.slideIndex; const nextIndex = Math.max(0, Math.min(index, manifest.slides.length - 1)); const previousIndex = currentSlideIndex; const changed = nextIndex !== previousIndex; if (changed) resetZoom(); currentSlideIndex = nextIndex; const item = manifest.slides[currentSlideIndex]; const src = slideUrl(currentSlideIndex); if (changed && window.ImmersaSlideTransitions?.swap) window.ImmersaSlideTransitions.swap(slide, src, manifest.slideTransition, nextIndex - previousIndex); else slide.src = src; window.ImmersaSlideTransitions?.preload([currentSlideIndex - 1, currentSlideIndex + 1].filter((slideIndex) => manifest.slides[slideIndex]).map(slideUrl)); applySlideOrientation(item, src); window.ImmersaDemoPlanBadge?.update(viewport, item, manifest); applyLiveMessage(state.overlays || {}); drawingOverlay?.refresh(); }
 function popReaction(emoji) { const node = document.createElement("span"); node.className = "reaction"; node.textContent = emoji; node.style.left = Math.round(15 + Math.random() * 70) + "vw"; document.getElementById("reactions").appendChild(node); setTimeout(() => node.remove(), 2700); }
-function takeSnapshot() { if (!manifest || snapshot?.disabled) return; const url = slideUrl(currentSlideIndex); const filename = "immersa-slide-" + (currentSlideIndex + 1) + ".jpg"; if ("download" in HTMLAnchorElement.prototype) { const link = document.createElement("a"); link.href = url; link.download = filename; link.rel = "noopener"; document.body.appendChild(link); link.click(); link.remove(); return; } window.open(url, "_blank", "noopener"); }
+function takeSnapshot() { if (!manifest || snapshot?.disabled) return; audiencePulse?.action("download", true); const url = slideUrl(currentSlideIndex); const filename = "immersa-slide-" + (currentSlideIndex + 1) + ".jpg"; if ("download" in HTMLAnchorElement.prototype) { const link = document.createElement("a"); link.href = url; link.download = filename; link.rel = "noopener"; document.body.appendChild(link); link.click(); link.remove(); return; } window.open(url, "_blank", "noopener"); }
 function distance(a, b) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
 function center(a, b) { return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }; }
 function attachImageZoom(surface, image, { onChange, doubleTapScale = 1 } = {}) {
@@ -471,7 +472,7 @@ socket.on("deck:commercial_access_changed", () => window.location.reload());
 socket.on("deck:slide_order_changed", () => window.location.reload());
 function getPresentationJoinPayload() {
   if (!manifest || !audienceReady) return {};
-  return { session: sessionId, deck: deckId, role: "audience", audienceId, liveShopToken: publicOpenContext.welcome?.path?.slice(1) || location.pathname.split("/").pop(), audienceName: window.ImmersaAudienceWelcome?.name || "", registrationToken: window.ImmersaAudienceWelcome?.token || "", locale: currentLocale, slideRevision: baseManifest?.slideRevision };
+  return { session: sessionId, deck: deckId, role: "audience", audienceId, pulseVisible: audiencePulse?.visibility(), liveShopToken: publicOpenContext.welcome?.path?.slice(1) || location.pathname.split("/").pop(), audienceName: window.ImmersaAudienceWelcome?.name || "", registrationToken: window.ImmersaAudienceWelcome?.token || "", locale: currentLocale, slideRevision: baseManifest?.slideRevision };
 }
 function joinAudience() {
   const payload = getPresentationJoinPayload();
@@ -487,7 +488,11 @@ window.addEventListener('immersa:locale-change', renderInteractionCard);
 document.querySelectorAll("[data-emoji]").forEach((button) => button.addEventListener("click", () => socket.emit("reaction", { emoji: button.dataset.emoji })));
 snapshot.addEventListener("click", takeSnapshot);
 fullscreen.addEventListener("click", toggleFullscreen);
-audienceQrToggle?.addEventListener("click", () => setAudienceQrVisible(audienceQrPanel?.classList.contains("hidden")));
+audienceQrToggle?.addEventListener("click", () => {
+  const opening = audienceQrPanel?.classList.contains("hidden");
+  if (opening) audiencePulse?.action("share");
+  setAudienceQrVisible(opening);
+});
 qnaOpen?.addEventListener("click", openQnaComposer);
 qnaClose?.addEventListener("click", closeQnaComposer);
 qnaComposer?.addEventListener("click", (event) => { if (event.target === qnaComposer) closeQnaComposer(); });

@@ -9,7 +9,8 @@ function createQnaSocketHandlers({
   getRoomKey = (sessionId, deckId) => `${sessionId}::${deckId}`,
   resolvePresentationSessionId,
   getConnectedAudience = () => [],
-  onScreenChanged = null
+  onScreenChanged = null,
+  capturePulseAction
 }) {
   if (!io?.to || !repository || !getRoleRoomKey || !resolvePresentationSessionId) {
     throw new Error("Q&A socket dependencies are required");
@@ -117,10 +118,12 @@ function createQnaSocketHandlers({
       socket.on(event, async (payload = {}) => {
         let context;
         try {
-          context = await resolvedContext(getContext);
+          const incoming = getContext();
+          const measure = event === "qna:submit" ? capturePulseAction?.(incoming, socket) : null;
+          context = await resolvedContext(() => incoming);
           if (!context) return reject(socket, event, "QNA_SESSION_NOT_READY");
           if (!permission(context)) return reject(socket, event, "QNA_FORBIDDEN");
-          await operation(context, payload);
+          await operation(context, payload, measure);
         } catch (error) {
           reject(socket, event, publicReason(error));
         }
@@ -135,7 +138,7 @@ function createQnaSocketHandlers({
       await emitAllStates(context);
     });
 
-    action("qna:submit", (context) => context.role === "audience", async (context, payload) => {
+    action("qna:submit", (context) => context.role === "audience", async (context, payload, measure) => {
       await repository.submitQuestion({
         presentationSessionId: context.presentationSessionId,
         audienceId: context.audienceId,
@@ -143,6 +146,7 @@ function createQnaSocketHandlers({
         name: payload.name,
         allowNameOnScreen: Boolean(payload.allowNameOnScreen)
       });
+      measure?.("question");
       socket.emit("qna:submitted", { message: "Tu pregunta ha sido enviada" });
       socket.emit("qna:state", await audiencePayload(context, context.audienceId));
       const state = await repository.getActiveState(context.presentationSessionId);

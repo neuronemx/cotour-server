@@ -13,6 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@600;700;800&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/presenter/presenter.css?v=2026110702">
+  <link rel="stylesheet" href="/presenter/pulse.css?v=1">
   <link rel="stylesheet" href="/shared/controller-tools.css?v=2">
   <link rel="stylesheet" href="/shared/demo-plan-badge.css?v=4">
   <link rel="stylesheet" href="/shared/live-text-control.css?v=3">
@@ -27,6 +28,7 @@
 </head>
 <body data-tutorial-context="speaker">
   <main class="presenter-shell">
+    <div id="speakerPulse" class="speaker-pulse" role="meter" aria-label="Temperatura de participación" aria-valuemin="0" aria-valuemax="100" hidden><div class="speaker-pulse-fill"></div></div>
     <p id="deckNotice" class="deck-notice" hidden data-i18n="live.notReady">Esta presentación aún no ha sido convertida. Verás una pantalla provisional.</p>
 
     <section class="stream-area">
@@ -171,6 +173,6 @@
   <script src="/shared/immersa-time.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <script src="/live-shop/speaker.js?v=7"></script>
-  <script src="/presenter/presenter.js?v=2026120601"></script>
+  <script src="/presenter/presenter.js?v=2026121101"></script>
 </body>
 </html>

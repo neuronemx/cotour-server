@@ -321,6 +321,10 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     syncNavigation();
   }
 
+  function pulseShopAction(kind) {
+    document.dispatchEvent(new CustomEvent("immersa:pulse-action", { detail: { kind } }));
+  }
+
   function renderCatalog() {
     productButtons.clear();
     const cards = products.map(product => {
@@ -336,6 +340,7 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
       button.addEventListener("click", () => {
         if (pending) return;
         changeQuantity(product.id, (cart.get(product.id) || 0) + 1);
+        pulseShopAction("cart");
         notice.textContent = "Agregaste " + product.name + " al carrito.";
         void playSound("add");
       });
@@ -475,12 +480,13 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
   secretAdd.addEventListener("click", () => {
     if (!unlocked.has(secretId) || secretAdd.disabled) return;
     changeQuantity(secretId, (cart.get(secretId) || 0) + 1);
+    pulseShopAction("cart");
     showView("cart", true);
     void playSound("add");
   });
   get("cart").addEventListener("click", () => showView("cart", true));
-  get("prev").addEventListener("click", () => move(-1));
-  get("next").addEventListener("click", () => move(1));
+  get("prev").addEventListener("click", () => { move(-1); pulseShopAction("product"); });
+  get("next").addEventListener("click", () => { move(1); pulseShopAction("product"); });
   get("checkout").addEventListener("click", () => showView("confirm", true));
   get("simulate").addEventListener("click", simulate);
   get("back").addEventListener("click", () => showView("cart", true));

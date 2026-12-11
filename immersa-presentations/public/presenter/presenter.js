@@ -11,6 +11,22 @@ const planCapabilities = roleOpenContext.capabilities || roleOpenContext.feature
 const planAllows = (capability) => planCapabilities[capability] === true;
 const usesCommercialCapabilities = Boolean(roleOpenContext.commercialDemo || roleOpenContext.commercialEvent || roleOpenContext.commercialBusiness);
 const socket = io();
+const speakerPulse = document.getElementById("speakerPulse");
+function updateSpeakerPulse(value) {
+  if (!speakerPulse) return;
+  const measured = Number.isFinite(value);
+  speakerPulse.style.setProperty("--pulse-inset", (measured ? 100 - value : 100) + "%");
+  speakerPulse.setAttribute("aria-valuenow", measured ? String(value) : "0");
+  if (measured) speakerPulse.removeAttribute("aria-valuetext");
+  else speakerPulse.setAttribute("aria-valuetext", "Sin público");
+  speakerPulse.classList.toggle("is-hot", measured && value >= 93);
+}
+socket.on("pulse:state", ({ value }) => {
+  if (!speakerPulse) return;
+  speakerPulse.hidden = false;
+  updateSpeakerPulse(value);
+});
+socket.on("disconnect", () => updateSpeakerPulse(null));
 window.ImmersaLiveShopSpeaker?.(socket);
 window.ImmersaReferrals?.speaker(socket);
 window.ImmersaPresentationCompletion?.create({ socket, role: "presenter", context: roleOpenContext });
