@@ -31,16 +31,29 @@ const clampUnit = value => Math.max(0, Math.min(1, value));
 const rounded = value => Math.round(value * 10) / 10;
 const newChunk = () => ({ samples: [], periods: new Map(), attendees: new Set(), markers: [] });
 
-function pulseTarget(attendees, signals, now, config = PULSE_CONFIG) {
+function reactionEnergy(reactions, reacting, audience, config) {
+  const intensity = clampUnit(reactions / (audience * config.reactionsPerAttendee));
+  const reach = clampUnit(reacting / (audience * config.reactionReach));
+  if (intensity === 1 && reach === 1) return 1;
+  return clampUnit((config.weights.reaction / PULSE_CONFIG.weights.reaction) * intensity * reach);
+}
+
+function pulseTarget(attendees, signals, now, config = PULSE_CONFIG, playback = null) {
   if (!attendees.size) return null;
-  let visible = 0, reactions = 0, reacting = 0, participating = 0, activities = 0, questions = 0, exploration = 0;
-  for (const [id, foreground] of attendees) {
-    if (foreground) visible += 1;
+  let reactions = 0, reacting = 0, participating = 0, activities = 0, questions = 0, exploration = 0;
+  let playbackReactions = 0, playbackReacting = 0;
+  for (const id of attendees.keys()) {
     const signal = signals.get(id);
     if (!signal) continue;
     const recentReactions = signal.reactions.filter(at => at > now - config.reactionMs).length;
     reactions += recentReactions;
     if (recentReactions) reacting += 1;
+    if (playback && recentReactions) {
+      const cutoff = Math.max(now - config.reactionMs, playback.startedAt);
+      const duringPlayback = signal.reactions.filter(at => at > cutoff).length;
+      playbackReactions += duringPlayback;
+      if (duringPlayback) playbackReacting += 1;
+    }
     if (signal.last > now - config.participationMs) participating += 1;
     if (signal.activity > now - config.activityMs) activities += 1;
     if (signal.contribution > now - config.contributionMs) questions += 1;
@@ -52,17 +65,17 @@ function pulseTarget(attendees, signals, now, config = PULSE_CONFIG) {
   }
   const size = attendees.size;
   const weights = config.weights;
-  const base = weights.presence * visible / size;
-  const intensity = clampUnit(reactions / (size * config.reactionsPerAttendee));
-  const reach = clampUnit(reacting / (size * config.reactionReach));
-  if (intensity === 1 && reach === 1) return 100;
-  const reactionEnergy = (weights.reaction / PULSE_CONFIG.weights.reaction) * intensity * reach;
+  const base = weights.presence;
   const otherEnergy = (
     weights.participation * participating + weights.activity * activities +
     weights.exploration * exploration + weights.contribution * questions
   ) / ((100 - weights.presence) * size);
-  const energy = clampUnit(reactionEnergy + otherEnergy);
-  return base + (100 - base) * energy;
+  const energy = clampUnit(reactionEnergy(reactions, reacting, size, config) + otherEnergy);
+  const target = base + (100 - base) * energy;
+  if (!playback || !playbackReactions) return target;
+  const heldBase = playback.base ?? base;
+  const playbackEnergy = reactionEnergy(playbackReactions, playbackReacting, size, config);
+  return Math.max(target, heldBase + (100 - heldBase) * playbackEnergy);
 }
 
 class PulseRuntime {
@@ -80,6 +93,7 @@ class PulseRuntime {
     this.exposures = [];
     this.exposure = null;
     this.score = null;
+    this.playback = null;
     this.lastSampleAt = at;
     this.lastIntegratedAt = at;
     this.visible = 0;
@@ -90,6 +104,7 @@ class PulseRuntime {
   setPresence(id, visible, at = this.now()) {
     const previous = this.attendees.get(id);
     if (previous === visible) return;
+    const wasEmpty = this.attendees.size === 0;
     this.integrate(at);
     if (previous) this.visible -= 1;
     if (visible === null) this.attendees.delete(id);
@@ -100,7 +115,13 @@ class PulseRuntime {
       this.collector.chunk.attendees.add(key);
       if (this.exposure && previous === undefined) this.period(this.exposure).attendees.add(key);
     }
-    if (!this.attendees.size && previous !== undefined) this.sample(at);
+    if (wasEmpty !== (this.attendees.size === 0)) this.sample(at);
+  }
+
+  setPlayback(active, at = this.now()) {
+    if (active === Boolean(this.playback)) return;
+    this.playback = active ? { startedAt: at, base: this.score } : null;
+    this.lastSampleAt = at;
   }
 
   integrate(at) {
@@ -108,7 +129,10 @@ class PulseRuntime {
     if (this.collector && this.exposure && duration) {
       const row = this.period(this.exposure);
       row.duration += duration;
-      row.temperatureMs += (this.score ?? 0) * duration;
+      if (this.score !== null) {
+        row.measuredMs += duration;
+        row.temperatureMs += this.score * duration;
+      }
       row.connectedMs += this.attendees.size * duration;
       row.visibleMs += this.visible * duration;
       row.endedAt = this.lastIntegratedAt + duration;
@@ -140,7 +164,7 @@ class PulseRuntime {
     if (!periods.has(exposure.id)) {
       periods.set(exposure.id, {
         id: exposure.id, slide: exposure.slide, startedAt: exposure.startedAt, endedAt: exposure.startedAt,
-        duration: 0, temperatureMs: 0, connectedMs: 0, visibleMs: 0, peak: null,
+        duration: 0, measuredMs: 0, temperatureMs: 0, connectedMs: 0, visibleMs: 0, peak: null,
         first: null, last: null, counts: {}, participants: new Set(), attendees: new Set()
       });
     }
@@ -258,10 +282,14 @@ class PulseRuntime {
 
   sample(at = this.now()) {
     this.integrate(at);
-    const target = pulseTarget(this.attendees, this.signals, at, this.config);
-    if (target === null || this.score === null || target >= this.score) this.score = target;
-    else this.score = target + (this.score - target) * Math.exp(-(at - this.lastSampleAt) / this.config.releaseMs);
-    if (target !== null && this.score - target < 0.1) this.score = target;
+    const target = pulseTarget(this.attendees, this.signals, at, this.config, this.playback);
+    if (target === null || this.score === null || target >= this.score) {
+      this.score = target;
+    } else if (!this.playback) {
+      this.score = target + (this.score - target) * Math.exp(-(at - this.lastSampleAt) / this.config.releaseMs);
+      if (this.score - target < 0.1) this.score = target;
+    }
+    if (target === null && this.playback) this.playback.base = null;
     this.lastSampleAt = at;
     for (const [id, signal] of this.signals) {
       if (signal.last < at - Math.max(this.config.explorationMs, this.config.contributionMs, this.config.activityMs, this.config.reactionMs, this.config.participationMs)) {
@@ -324,11 +352,12 @@ class PulseRepository {
 }
 
 function totals() {
-  return { duration: 0, temperatureMs: 0, connectedMs: 0, visibleMs: 0, peak: null, counts: {}, participants: new Set(), attendees: new Set() };
+  return { duration: 0, measuredMs: 0, temperatureMs: 0, connectedMs: 0, visibleMs: 0, peak: null, counts: {}, participants: new Set(), attendees: new Set() };
 }
 
 function combine(total, row) {
   for (const field of ["duration", "temperatureMs", "connectedMs", "visibleMs"]) total[field] += row[field];
+  total.measuredMs += row.measuredMs ?? row.duration;
   if (row.peak !== null) total.peak = Math.max(total.peak ?? 0, row.peak);
   for (const [kind, count] of Object.entries(row.counts)) total.counts[kind] = (total.counts[kind] || 0) + count;
   for (const attendee of row.participants) total.participants.add(attendee);
@@ -338,7 +367,7 @@ function combine(total, row) {
 function describe(total, audience) {
   return {
     duration: total.duration,
-    average: total.duration ? rounded(total.temperatureMs / total.duration) : null,
+    average: total.measuredMs ? rounded(total.temperatureMs / total.measuredMs) : null,
     peak: total.peak === null ? null : rounded(total.peak),
     active: total.connectedMs ? rounded(100 * total.visibleMs / total.connectedMs) : null,
     participants: total.participants.size,

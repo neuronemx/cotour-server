@@ -215,6 +215,7 @@ function createInteractionSocketHandlers({
   pongStore = new PongStore(),
   onGameFinished = null,
   onPollChanged = null,
+  onMediaPlayback,
   capturePulseAction,
   pulseMarker,
   onPublicResultsChanged = null
@@ -232,7 +233,7 @@ function createInteractionSocketHandlers({
   if (coordinator?.registerGame) coordinator.registerGame("breakout", breakoutSockets);
   else if (coordinator) coordinator.breakoutStore = breakoutStore;
   if (coordinator?.registerGame) coordinator.registerGame("pong", pongSockets);
-  const mediaSockets = createMediaSocketHandlers({ io, getRoleRoomKey });
+  const mediaSockets = createMediaSocketHandlers({ io, getRoleRoomKey, onPlayback: onMediaPlayback });
 
   function canControlInteractions(context) {
     return context?.role === "presenter" || context?.role === "stage";

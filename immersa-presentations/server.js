@@ -188,6 +188,7 @@ const interactionSockets = createInteractionSocketHandlers({
   getRoleRoomKey,
   coordinator: activeInteractionCoordinator,
   onGameFinished: gameQueueSockets.handleGameFinished,
+  onMediaPlayback: updatePulseSlidePlayback,
   capturePulseAction,
   pulseMarker,
   onPublicResultsChanged: roomKey => {
@@ -1302,7 +1303,13 @@ function publicState(session) {
 }
 
 function emitState(roomKey, session) {
-  if (pulseBetaEnabled) runPulse(() => pulseRooms.get(roomKey)?.setSlide(pulseSlide(session)));
+  if (pulseBetaEnabled) runPulse(() => {
+    const pulse = pulseRooms.get(roomKey);
+    if (!pulse) return;
+    const now = Date.now();
+    pulse.setSlide(pulseSlide(session), now);
+    syncPulsePlayback(session, pulse, now);
+  });
   io.to(roomKey).emit("presentation_state", publicState(session));
   io.to(roomKey).emit("audience_count", session.audience.size);
   liveGuests?.updatePresentation({
@@ -1459,6 +1466,28 @@ function pulseSlide(session) {
   };
 }
 
+function syncPulsePlayback(session, pulse, at = Date.now()) {
+  if (!session.screenConnected || session.pulseVideoSlide !== session.liveSlideIndex) session.pulseVideoSlide = null;
+  const { audio, video } = getAudiovisualChannels(session);
+  const mediaActive = [audio, video].some(channel =>
+    channel.resource && (channel.status === "playing" || channel.status === "fading")
+  );
+  pulse.setPlayback(Boolean(session.screenConnected && (mediaActive || session.pulseVideoSlide !== null)), at);
+}
+
+function updatePulseSlidePlayback(context, playback) {
+  if (!pulseBetaEnabled) return;
+  runPulse(() => {
+    const session = getSessionByRoomKey(context.roomKey);
+    const pulse = pulseRooms.get(context.roomKey);
+    if (!session || !pulse || playback.slide_index !== session.liveSlideIndex) return;
+    const index = playback.playing ? playback.slide_index : null;
+    if (session.pulseVideoSlide === index) return;
+    session.pulseVideoSlide = index;
+    syncPulsePlayback(session, pulse);
+  });
+}
+
 function capturePulseAction(context, socket) {
   if (!pulseBetaEnabled) return;
   return runPulse(() => {
@@ -1497,7 +1526,10 @@ if (pulseBetaEnabled) {
       const session = getSessionByRoomKey(roomKey);
       if (session?.retiredFull || session?.inactivityShutdownAt) return finishPulse(roomKey, true);
       pulse.expireFinished(now);
-      if (pulse.attendees.size || pulse.collector || pulse.score !== null) pulse.sample(now);
+      if (pulse.attendees.size || pulse.collector || pulse.score !== null) {
+        if (session) syncPulsePlayback(session, pulse, now);
+        pulse.sample(now);
+      }
       const collector = pulse.collector;
       if (collector && now >= collector.checkpointAt) {
         void pulseRepository?.flush(collector, { at: now })
