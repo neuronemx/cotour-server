@@ -7,13 +7,14 @@
 }
 
 .live-camera-speaker-header {
+  --live-camera-header-inset: .75rem;
   position: absolute;
   z-index: 9;
-  top: .65rem;
-  inset-inline: .75rem;
+  top: calc(var(--live-camera-header-inset) - var(--speaker-slide-border, 0px));
+  inset-inline: var(--live-camera-header-inset);
   min-height: var(--live-camera-header-height);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--live-camera-gap);
 }
 
@@ -52,10 +53,13 @@
 .live-camera-monitor-open .live-camera-speaker-header {
   position: fixed;
   z-index: 101;
+  align-items: center;
   top: var(--live-camera-top);
   left: var(--live-camera-left);
   right: var(--live-camera-right);
 }
+
+.live-camera-monitor-open .live-camera-speaker-header .top-actions { align-items: center; }
 
 .live-camera-toggle, .live-camera-panel button, .live-camera-stage {
   color: #fff;

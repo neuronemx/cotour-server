@@ -32,7 +32,7 @@
   --speaker-brand-size: 48px;
   position: absolute;
   z-index: 9;
-  inset: 14px auto auto 14px;
+  inset: var(--speaker-header-top) auto auto var(--speaker-header-inset);
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -56,7 +56,6 @@
 @media (max-width: 760px), (max-height: 640px) {
   [data-business-brand] .speaker-brand-row {
     --speaker-brand-size: 40px;
-    inset: 10px auto auto 10px;
     gap: 6px;
   }
 }

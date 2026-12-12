@@ -529,7 +529,8 @@
 @media (max-width: 480px) {
   .presenter-shell .live-camera-speaker-header {
     --live-camera-gap: 4px;
-    inset-inline: 6px;
+    --live-camera-header-inset: 6px;
+    inset-inline: var(--live-camera-header-inset);
   }
   .presenter-shell .live-camera-speaker-header .brand-lockup { width: 34px; height: 34px; padding: 3px; }
   .presenter-shell .live-camera-speaker-header .brand-mark { width: 26px; height: 26px; }
@@ -553,7 +554,7 @@
   .live-camera-speaker-header .top-actions .fullscreen-button { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
 }
 @media (max-width: 360px) {
-  .presenter-shell .live-camera-speaker-header { --live-camera-gap: 3px; inset-inline: 4px; }
+  .presenter-shell .live-camera-speaker-header { --live-camera-gap: 3px; --live-camera-header-inset: 4px; }
   .presenter-shell .live-camera-speaker-header .brand-lockup { width: 30px; height: 30px; }
   .presenter-shell .live-camera-speaker-header .brand-mark { width: 22px; height: 22px; }
   .presenter-shell .live-camera-speaker-header .speaker-timer { padding-inline: 4px; gap: 3px; font-size: 11px; }
