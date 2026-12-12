@@ -137,6 +137,16 @@ const qnaFormStatus = document.getElementById("qnaFormStatus");
 const qnaSubmit = document.getElementById("qnaSubmit");
 const qnaConfirmation = document.getElementById("qnaConfirmation");
 const audienceId = getAudienceId();
+const audienceTutorial = window.ImmersaAudienceTutorial?.({
+  socket, audienceId, pulse: audiencePulse,
+  settings: () => ({
+    name: window.ImmersaAudienceWelcome?.name || "",
+    locale: currentLocale,
+    slides: Boolean(manifest?.slides?.length),
+    fullscreen: audienceTutorialFullscreenAvailable(),
+    canSave: !snapshot.disabled && "download" in HTMLAnchorElement.prototype
+  })
+});
 let audienceReady = !window.ImmersaAudienceWelcome?.required || Boolean(eventLiveReturn()) &&
   (!publicOpenContext.welcome?.registration || publicOpenContext.welcome.registration.mode === "name");
 let audienceQrReady = false;
@@ -209,7 +219,19 @@ knowledgeActivityAudience = window.ImmersaKnowledgeActivities?.createAudience({
   getAudienceName: () => window.ImmersaAudienceWelcome?.name || "",
   onSnapshotAvailabilityChange: setKnowledgeSnapshotAllowed
 });
-function getAudienceId() { const key = "immersa:audience_id"; try { const existing = localStorage.getItem(key); if (/^[a-z0-9_-]{8,191}$/i.test(existing || "")) return existing; const value = "aud_" + (crypto.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36)); localStorage.setItem(key, value); return value; } catch (_error) { return "aud_" + Math.random().toString(36).slice(2) + Date.now().toString(36); } }
+function getAudienceId() {
+  const key = "immersa:audience_id";
+  const value = "aud_" + (crypto.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36));
+  for (const storage of ["localStorage", "sessionStorage"]) {
+    try {
+      const existing = window[storage].getItem(key);
+      if (/^[a-z0-9_-]{8,191}$/i.test(existing || "")) return existing;
+      window[storage].setItem(key, value);
+      return value;
+    } catch (_error) {}
+  }
+  return value;
+}
 async function loadDeck() {
   const res = await fetch("/decks/" + deckId + "/manifest.json");
   baseManifest = await res.json();
@@ -370,6 +392,16 @@ function attachImageZoom(surface, image, { onChange, doubleTapScale = 1 } = {}) 
 }
 const fullAudienceViewport = window.ImmersaFullViewport;
 const audienceFullscreenDocument = fullAudienceViewport?.ownerDocument || document;
+function audienceTutorialFullscreenAvailable() {
+  const target = fullAudienceViewport || document.documentElement;
+  const source = audienceFullscreenDocument;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+  return !ios && !fullscreen.hidden && Boolean(
+    source.fullscreenEnabled && target.requestFullscreen
+    || source.webkitFullscreenEnabled && target.webkitRequestFullscreen
+  );
+}
 function fullscreenElement() { return audienceFullscreenDocument.fullscreenElement || audienceFullscreenDocument.webkitFullscreenElement || null; }
 async function toggleFullscreen() {
   try {
@@ -576,8 +608,9 @@ socket.on("qna:rejected", ({ event, reason }) => {
 resetZoom();
 loadDeck().then(() => { initDrawingOverlay(); joinAudience(); });
 if (!audienceReady) {
-  window.ImmersaAudienceWelcome.start().then(() => {
+  window.ImmersaAudienceWelcome.start().then(registered => {
     audienceReady = true;
+    if (registered) audienceTutorial?.registered();
     joinAudience();
   });
 }

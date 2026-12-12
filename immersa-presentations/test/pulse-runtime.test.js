@@ -88,6 +88,34 @@ test("an empty room goes neutral during playback and new attendees start at the 
   assert.equal(values.at(-1), 15);
 });
 
+test("the tutorial holds warmth and adds a small independent signal through batched reports", () => {
+  const { pulse, advance } = room(2);
+  pulse.start("session", slides[0]);
+  record(pulse, "p0", "reaction", 2);
+  const warm = pulse.sample();
+  for (let i = 0; i < 14; i += 1) {
+    pulse.setTutorial("p0", true);
+    advance(5000);
+    assert.equal(pulse.sample(), warm);
+  }
+  pulse.local("p0", [{ kind: "tutorial", age: 0 }]);
+  assert.equal(pulse.sample(), warm);
+  pulse.local("p0", [{ kind: "tutorial", age: 0 }], pulse.now(), true);
+  pulse.local("p0", [{ kind: "tutorial", age: 0 }], pulse.now(), true);
+  assert.equal(pulse.sample(), warm + 1);
+  assert.deepEqual(pulse.period(pulse.exposure).counts, { reaction: 2, tutorial: 1 });
+
+  pulse.setTutorial("p1", true);
+  pulse.setTutorial("p0", false);
+  advance(5000);
+  assert.equal(pulse.sample(), warm + 1);
+  advance(15000);
+  assert.ok(pulse.sample() < warm + 1);
+  assert.ok(pulse.score > 15);
+  advance(180000);
+  assert.equal(pulse.sample(), 15);
+});
+
 test("historical averages exclude periods with no audience while tracking foreground presence", async () => {
   const { pulse, advance } = room();
   const chunks = [];

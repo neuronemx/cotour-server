@@ -10,6 +10,9 @@ const PULSE_CONFIG = Object.freeze({
   activityMs: 60000,
   explorationMs: 90000,
   contributionMs: 90000,
+  tutorialLeaseMs: 15000,
+  tutorialActivityMs: 45000,
+  tutorialBonus: 2,
   weights: Object.freeze({ reaction: 40, participation: 20, presence: 15, activity: 10, exploration: 10, contribution: 5 }),
   reactionCap: 5,
   reactionsPerAttendee: 3,
@@ -93,6 +96,8 @@ class PulseRuntime {
     this.exposures = [];
     this.exposure = null;
     this.score = null;
+    this.scoreBeforeTutorial = null;
+    this.tutorialViewers = new Map();
     this.playback = null;
     this.lastSampleAt = at;
     this.lastIntegratedAt = at;
@@ -109,6 +114,7 @@ class PulseRuntime {
     if (previous) this.visible -= 1;
     if (visible === null) this.attendees.delete(id);
     else this.attendees.set(id, visible);
+    if (visible !== true) this.tutorialViewers.delete(id);
     if (visible === true) this.visible += 1;
     if (visible !== null && this.collector) {
       const key = this.key(id);
@@ -120,8 +126,13 @@ class PulseRuntime {
 
   setPlayback(active, at = this.now()) {
     if (active === Boolean(this.playback)) return;
-    this.playback = active ? { startedAt: at, base: this.score } : null;
+    this.playback = active ? { startedAt: at, base: this.scoreBeforeTutorial } : null;
     this.lastSampleAt = at;
+  }
+
+  setTutorial(id, open, at = this.now()) {
+    if (open && this.attendees.get(id) === true) this.tutorialViewers.set(id, at + this.config.tutorialLeaseMs);
+    else this.tutorialViewers.delete(id);
   }
 
   integrate(at) {
@@ -223,7 +234,7 @@ class PulseRuntime {
     const { id, at, exposure, collector } = captured;
     const signals = collector === this.collector ? this.signals : collector?.lateSignals;
     if (!signals || (collector?.closedAt && this.now() > collector.closedAt + this.config.localDelayMs)) return;
-    const group = Object.hasOwn(EVENT_KINDS, kind) ? EVENT_KINDS[kind]
+    const group = kind === "tutorial" ? "tutorial" : Object.hasOwn(EVENT_KINDS, kind) ? EVENT_KINDS[kind]
       : Object.hasOwn(EXPLORATION_POINTS, kind) && "exploration";
     if (!group) return;
     const signal = signals.get(id) || { reactions: [], exploration: new Map(), last: -Infinity, activity: -Infinity, contribution: -Infinity };
@@ -234,12 +245,15 @@ class PulseRuntime {
       const previous = signal.exploration.get(kind) ?? -Infinity;
       if (at - previous < 10000) return;
       signal.exploration.set(kind, at);
+    } else if (group === "tutorial") {
+      if (at - (signal.tutorial ?? -Infinity) < 10000) return;
+      signal.tutorial = at;
     } else {
       if (kind === "game" && at - (signal.lastGame ?? -Infinity) < 10000) return;
       if (kind === "game") signal.lastGame = at;
       signal[group] = Math.max(signal[group], at);
     }
-    signal.last = Math.max(signal.last, at);
+    if (group !== "tutorial") signal.last = Math.max(signal.last, at);
     signals.set(id, signal);
     if (collector && exposure) {
       const row = this.period(exposure, collector);
@@ -251,10 +265,11 @@ class PulseRuntime {
     }
   }
 
-  local(id, actions, now = this.now()) {
+  local(id, actions, now = this.now(), allowTutorial = false) {
     if (!this.attendees.has(id) || !Array.isArray(actions) || actions.length > 16) return;
     for (const action of actions) {
-      if (!LOCAL_ACTIONS.has(action?.kind) || !Number.isFinite(action.age) || action.age < 0 || action.age > this.config.localDelayMs) continue;
+      const allowed = LOCAL_ACTIONS.has(action?.kind) || allowTutorial && action?.kind === "tutorial";
+      if (!allowed || !Number.isFinite(action.age) || action.age < 0 || action.age > this.config.localDelayMs) continue;
       const estimatedAt = Number.isFinite(action.at) && Math.abs(now - action.age - action.at) <= 2000 ? action.at : now - action.age;
       const at = Math.min(now, Math.max(now - this.config.localDelayMs, estimatedAt));
       const finished = this.finished.find(record => at < record.collector.closedAt &&
@@ -282,17 +297,32 @@ class PulseRuntime {
 
   sample(at = this.now()) {
     this.integrate(at);
+    for (const [id, expiresAt] of this.tutorialViewers) {
+      if (expiresAt <= at) this.tutorialViewers.delete(id);
+    }
+    const hold = this.playback || this.tutorialViewers.size > 0;
     const target = pulseTarget(this.attendees, this.signals, at, this.config, this.playback);
-    if (target === null || this.score === null || target >= this.score) {
-      this.score = target;
-    } else if (!this.playback) {
-      this.score = target + (this.score - target) * Math.exp(-(at - this.lastSampleAt) / this.config.releaseMs);
-      if (this.score - target < 0.1) this.score = target;
+    if (target === null || this.scoreBeforeTutorial === null || target >= this.scoreBeforeTutorial) {
+      this.scoreBeforeTutorial = target;
+    } else if (!hold) {
+      this.scoreBeforeTutorial = target + (this.scoreBeforeTutorial - target) * Math.exp(-(at - this.lastSampleAt) / this.config.releaseMs);
+      if (this.scoreBeforeTutorial - target < 0.1) this.scoreBeforeTutorial = target;
+    }
+    if (target === null) this.score = null;
+    else {
+      let tutorialParticipants = 0;
+      for (const id of this.attendees.keys()) {
+        if (this.signals.get(id)?.tutorial > at - this.config.tutorialActivityMs) tutorialParticipants += 1;
+      }
+      const bonus = this.config.tutorialBonus * tutorialParticipants / this.attendees.size;
+      const score = Math.min(100, this.scoreBeforeTutorial + bonus);
+      this.score = hold ? Math.max(this.score ?? 0, score) : score;
     }
     if (target === null && this.playback) this.playback.base = null;
     this.lastSampleAt = at;
     for (const [id, signal] of this.signals) {
-      if (signal.last < at - Math.max(this.config.explorationMs, this.config.contributionMs, this.config.activityMs, this.config.reactionMs, this.config.participationMs)) {
+      if (!(signal.tutorial > at - this.config.tutorialActivityMs) &&
+        signal.last < at - Math.max(this.config.explorationMs, this.config.contributionMs, this.config.activityMs, this.config.reactionMs, this.config.participationMs)) {
         this.signals.delete(id);
       }
     }
