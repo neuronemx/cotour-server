@@ -57,7 +57,7 @@ test("A running Speaker audiovisual video cannot intercept the Tiempo modal", ()
   assert.match(css, /\.time-panel\.is-open \{[\s\S]*?pointer-events: auto;/);
   assert.match(css, /\.stream-area\.is-time-open > \.immersa-video-slide,[\s\S]*?pointer-events: none !important;/);
   assert.match(css, /\.time-panel \{[\s\S]*?position: fixed;[\s\S]*?z-index: 2147483000;/);
-  assert.match(html, /presenter\.css\?v=2026121201/);
+  assert.match(html, /presenter\.css\?v=2026121202/);
   assert.match(html, /presenter\.js\?v=\d{10}/);
 });
 
