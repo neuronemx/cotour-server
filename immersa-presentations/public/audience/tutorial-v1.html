@@ -8,11 +8,15 @@
 :root{--primary:#8b5cf6;--middle:#3b82f6;--accent:#22d3ee;--ink:#fff}
 html,body{width:100%;height:100%;background:#02030a;overflow:hidden;font-family:Poppins,Inter,system-ui,sans-serif;color:#fff;user-select:none;-webkit-user-select:none}
 #st{position:absolute;left:50%;top:50%;width:360px;height:720px;overflow:hidden;background:linear-gradient(#06100f,#03060a 45%,#010206);transform-origin:center}
+#scene{position:absolute;inset:0;overflow:hidden}
 .a{position:absolute}
 .gt{background:linear-gradient(90deg,var(--primary),var(--middle),var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent}
 .circ{border-radius:50%;border:1.5px solid rgba(120,255,220,.25);background:rgba(15,25,25,.85);display:flex;align-items:center;justify-content:center}
 #tile{left:10px;top:12px;width:40px;height:40px;border-radius:12px;background:#07070c;box-shadow:0 0 18px rgba(139,92,246,.35);display:flex;align-items:center;justify-content:center}
 #tile img{width:28px}
+#cam,#fsb{top:11px;width:38px;height:38px}
+#cam{left:264px}
+#fsb{left:311px}
 #tab{left:0;top:100px;width:32px;height:124px;border:1.5px solid #3b3a8a;border-left:0;border-radius:0 12px 12px 0;background:rgba(10,10,30,.8)}
 #tab span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-90deg);font-size:8.5px;font-weight:700;letter-spacing:2px;color:#9aa3d9;white-space:nowrap}
 #tab b{position:absolute;left:50%;top:6px;transform:translateX(-50%);font-size:9px;color:#9aa3d9}
@@ -34,6 +38,10 @@ html,body{width:100%;height:100%;background:#02030a;overflow:hidden;font-family:
 .tip p{margin-top:5px;font-size:13px;line-height:1.35;color:#B9BED6;font-weight:500}
 .tip small{display:block;margin-bottom:3px;font-size:10px;font-weight:600;letter-spacing:1.5px;color:var(--accent)}
 .tip i{position:absolute;width:12px;height:12px;background:rgba(14,14,38,1);border:1px solid rgba(139,92,246,.55);transform:rotate(45deg)}
+.tip-above{bottom:var(--tip-edge)}
+.tip-above i{bottom:-7px;border-left:0;border-top:0}
+.tip-below{top:var(--tip-edge)}
+.tip-below i{top:-7px;border-right:0;border-bottom:0}
 #tips{pointer-events:none}
 .tip{pointer-events:auto}
 .nav{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
@@ -51,6 +59,7 @@ html,body{width:100%;height:100%;background:#02030a;overflow:hidden;font-family:
 #end{inset:0;background:rgba(2,1,8,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 34px;z-index:25}
 #end h2{font-size:38px;font-weight:700}
 #end p{margin-top:10px;font-size:19px;line-height:1.4;color:#D5D8EA;font-weight:500}
+#endBadge{width:84px;height:84px;border-radius:24px;background:#07070c;display:grid;place-items:center;box-shadow:0 0 30px rgba(139,92,246,.45)}
 #ok{margin-top:26px;padding:14px 46px;border-radius:30px;font-size:17px;font-weight:700;color:#fff;background:linear-gradient(90deg,var(--primary),var(--middle),var(--accent));cursor:pointer;box-shadow:0 8px 26px rgba(59,130,246,.45)}
 #again{margin-top:14px;font-size:13px;color:#9aa3d9;cursor:pointer;font-weight:600}
 #tst{left:50%;top:330px;transform:translateX(-50%);padding:9px 16px;border-radius:20px;background:rgba(16,40,34,.95);border:1px solid #34d399;color:#6ee7b7;font-size:13px;font-weight:600;white-space:nowrap}
@@ -72,16 +81,49 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
 #dim,#fg,#rp,#fls{pointer-events:none}
 @keyframes ring-pulse{50%{transform:scale(1.02)}}
 .branded #ring{border-color:var(--accent);box-shadow:0 0 0 1400px rgba(2,1,10,.76),0 0 22px 3px var(--middle)}
-.branded #tile,.branded #end>div{box-shadow:0 0 22px var(--primary)!important}
+.branded #tile,.branded #endBadge{box-shadow:0 0 22px var(--primary)}
 .branded .tip,.branded .tip i,.branded #tab,.branded #pp,.branded #menu{border-color:var(--primary)}
 .branded #menu .is-selected{background:var(--primary)}
 .branded #go,.branded #ok,.branded .nx{color:var(--ink);background:var(--primary)}
+
+#st.landscape{width:720px;height:360px;background:radial-gradient(ellipse at 36% 40%,#12213a,#080913 64%,#02030a)}
+.landscape #scene{inset:34px auto auto 24px;width:416px;height:292px;border-radius:22px;background:linear-gradient(#06100f,#03060a 45%,#010206);box-shadow:0 0 0 1px #a4a9ce33,0 16px 36px #0008}
+.landscape #sl{left:52px;top:55px;width:312px;height:176px}
+.landscape #cam{left:318px}
+.landscape #fsb{left:367px}
+.landscape #tab{top:91px;height:96px}
+.landscape #tabl{max-width:72px;font-size:8px;letter-spacing:1px}
+.landscape #pill{left:132px;top:237px;height:50px}
+.landscape .rb{top:4px;width:42px;height:42px}
+.landscape #qr{left:360px;top:240px;height:42px;width:42px}
+.landscape #flag{left:316px;top:245px}
+.landscape #pp{top:91px}
+.landscape #menu{left:200px;top:198px}
+.landscape #qs{left:108px;top:28px}
+.landscape #tst{top:130px}
+.landscape #tips{position:absolute;inset:66px 24px 34px 464px;display:grid;align-items:center}
+.landscape .tip{position:relative;grid-area:1/1;inset:auto;width:auto;padding:18px}
+.landscape .tip i{display:none}
+.landscape .tip h3{font-size:20px}
+.landscape .tip p{font-size:15px}
+.landscape .tip small{font-size:12px}
+.landscape .nav{gap:6px}
+.landscape .nav button,.landscape #skip,.landscape #go,.landscape #ok{min-height:var(--touch-target,52px)}
+.landscape .nx{padding-inline:12px;font-size:15px}
+.landscape .bk{font-size:14px}
+.landscape #skip{left:auto;right:24px;top:6px;transform:none;font-size:15px}
+.landscape #intro{padding-inline:96px}
+.landscape #intro .t1{font-size:40px;-webkit-line-clamp:2}
+.landscape #intro .t2{font-size:24px}
+.landscape #endBadge{width:68px;height:68px}
+.landscape #again{min-height:42px;margin-top:6px}
 @media(prefers-reduced-motion:reduce){#ring,#go,.nx{animation:none}}
 </style></head><body>
 <div id="st">
+ <div id="scene">
  <div class="a" id="tile"><img alt=""></div>
- <div class="a circ" id="cam" style="left:264px;top:11px;width:38px;height:38px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#dfe6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div>
- <div class="a circ" id="fsb" style="left:311px;top:11px;width:38px;height:38px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#dfe6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></div>
+ <div class="a circ" id="cam"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#dfe6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div>
+ <div class="a circ" id="fsb"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#dfe6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></div>
  <div class="a" id="tab"><b>‹</b><span id="tabl">PRESENTADOR</span><i></i></div>
  <div class="a" id="sl">
   <div class="sd" id="sA"><div class="ln" style="left:22px;top:22px;width:150px;height:10px"></div><div class="ln" style="left:22px;top:42px;width:96px;opacity:.5"></div><div class="bar" style="left:200px;height:60px"></div><div class="bar" style="left:230px;height:96px"></div><div class="bar" style="left:260px;height:48px"></div><div class="bar" style="left:290px;height:120px"></div></div>
@@ -97,11 +139,12 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
  <div class="a" id="qs" style="opacity:0"><div id="qrLabel" style="font-size:11px;letter-spacing:1.4px;color:#555"></div><canvas id="qc" width="150" height="150" style="margin-top:8px"></canvas></div>
  <div class="a" id="tst" style="opacity:0">✓ Slide guardado</div>
  <div id="fls"></div>
- <div id="tips"></div>
  <div class="a" id="rp" style="opacity:0"></div>
  <div class="a" id="fg" style="opacity:0"></div>
+ </div>
+ <div id="tips"></div>
  <div class="a" id="intro"><div class="t1 gt" id="in1"></div><div class="t2" id="in2"></div><button id="go" type="button"></button></div>
- <div class="a" id="end"><div style="width:84px;height:84px;border-radius:24px;background:#07070c;display:flex;align-items:center;justify-content:center;box-shadow:0 0 30px rgba(139,92,246,.45)"><img alt="" width="58"></div><h2 id="endTitle" class="gt" style="margin-top:20px"></h2><p id="endp"></p><button id="ok" type="button"></button><button id="again" type="button"></button></div>
+ <div class="a" id="end"><div id="endBadge"><img alt="" width="58"></div><h2 id="endTitle" class="gt" style="margin-top:20px"></h2><p id="endp"></p><button id="ok" type="button"></button><button id="again" type="button"></button></div>
  <button id="skip" class="a" type="button"></button>
 </div>
 <script>
@@ -191,13 +234,13 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
     }
 
     const S = [
-      { k: 'slide', control: 'sl', on: config.slides, rect: [0,257,360,202], r: 0, pos: 'below' },
-      { k: 'react', control: 'pill', on: config.reactions, rect: [104,641,152,55], r: 28, pos: 'above' },
-      { k: 'pres', control: 'tab', on: config.profile, rect: [0,100,32,124], r: 12, pos: 'below' },
-      { k: 'save', control: 'cam', on: config.slides && config.canSave, rect: [264,11,38,38], r: 19, pos: 'below' },
-      { k: 'fs', control: 'fsb', on: config.fullscreen, rect: [311,11,38,38], r: 19, pos: 'below' },
-      { k: 'lang', control: 'flag', on: config.language, rect: [306,609,34,34], r: 17, pos: 'above' },
-      { k: 'qr', control: 'qr', on: config.qr, rect: [300,653,46,46], r: 14, pos: 'above' }
+      { k: 'slide', control: 'sl', on: config.slides, r: 0, pos: 'below' },
+      { k: 'react', control: 'pill', on: config.reactions, r: 28, pos: 'above' },
+      { k: 'pres', control: 'tab', on: config.profile, r: 12, pos: 'below' },
+      { k: 'save', control: 'cam', on: config.slides && config.canSave, r: 19, pos: 'below' },
+      { k: 'fs', control: 'fsb', on: config.fullscreen, r: 19, pos: 'below' },
+      { k: 'lang', control: 'flag', on: config.language, r: 17, pos: 'above' },
+      { k: 'qr', control: 'qr', on: config.qr, r: 14, pos: 'above' }
     ].filter(step => {
       $(step.control).hidden = !step.on;
       return step.on;
@@ -219,7 +262,7 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
     }
     const tips = S.map((step, index) => {
       const d = document.createElement('section');
-      d.className = 'tip a';
+      d.className = 'tip a tip-' + step.pos;
       d.inert = true;
       d.setAttribute('aria-hidden', 'true');
       const count = document.createElement('small');
@@ -239,17 +282,6 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
         button(index === N - 1 ? copy.finish : copy.next, 'nx', next));
       const arrow = document.createElement('i');
       d.append(nav, arrow);
-      const [x, y, w, h] = step.rect;
-      arrow.style.left = Math.max(14, x + w / 2 - 30) + 'px';
-      if (step.pos === 'above') {
-        d.style.bottom = (720 - y + PAD + 12) + 'px';
-        arrow.style.bottom = '-7px';
-        arrow.style.borderLeft = arrow.style.borderTop = '0';
-      } else {
-        d.style.top = (y + h + PAD + 12) + 'px';
-        arrow.style.top = '-7px';
-        arrow.style.borderRight = arrow.style.borderBottom = '0';
-      }
       $('tips').append(d);
       return d;
     });
@@ -260,8 +292,10 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
      [[0,0],[108,0],[0,108]].forEach(([x,y])=>{c.fillStyle='#111';c.fillRect(x,y,42,42);c.fillStyle='#fff';c.fillRect(x+6,y+6,30,30);c.fillStyle='#111';c.fillRect(x+12,y+12,18,18);});})();
     // emojis flotantes
     const FL=[];for(let i=0;i<9;i++){const e=document.createElement('div');e.className='a fl';e.style.opacity=0;e.textContent=['❤️','👏','🔥'][Math.floor(i/3)];$('fls').appendChild(e);FL.push(e);}
-    const RC=[132,180,228];
-    const FIRST_FULL=[-20,-20,400,760]; // rect inicial (todo)
+    const stage = $('st');
+    const scene = $('scene');
+    const reactionButtons = [0, 1, 2].map(i => $('r' + i));
+    let reactionCenters, reactionY, reactionLift, fullScene;
     function idxOf(k){return S.findIndex(s=>s.k===k)}
     function stepStart(i){return INTRO+i*D}
     function render(t){
@@ -275,7 +309,7 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
      const ro=pr(t,INTRO-.3,INTRO+.1)*(1-pr(t,CLOSE-.3,CLOSE));
      ring.style.opacity=ro;
      if(inStep||t>=CLOSE-.3){
-      const cur=S[i].rect,prev=i>0?S[i-1].rect:FIRST_FULL;
+      const cur=S[i].rect,prev=i>0?S[i-1].rect:fullScene;
       const mv=eio(pr(u,0,.5));
       const R=cur.map((v,j)=>lerp(prev[j],v,mv));
       const rr=lerp(i>0?S[i-1].r:30,S[i].r,mv);
@@ -298,7 +332,7 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
      if(inStep){
       const s=S[i],cx=s.rect[0]+s.rect[2]/2,cy=s.rect[1]+s.rect[3]/2;
       let tx=cx,ty=cy;
-      if(s.k==='react'){const k=u<.95?0:(u<1.3?1:2);tx=RC[k];ty=668;}
+      if(s.k==='react'){const k=u<.95?0:(u<1.3?1:2);tx=reactionCenters[k];ty=reactionY;}
       if(s.k==='slide'){fo=0}
       else{
        const a=pr(u,.4,.7),b=1-pr(u,1.6,1.9);fo=a*b;
@@ -317,10 +351,10 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
      // reacciones
      const ur=kS('react');
      [.75,1.1,1.45].forEach((p,k)=>{
-      const b=pr(ur,p,p+.25);const sc=1-.14*Math.sin(Math.PI*b);$('r'+k).style.transform='scale('+sc+')';
+      const b=pr(ur,p,p+.25);const sc=1-.14*Math.sin(Math.PI*b);reactionButtons[k].style.transform='scale('+sc+')';
       for(let m=0;m<3;m++){const e=FL[k*3+m];const q=pr(ur,p+m*.1,p+m*.1+1.0);
        e.style.opacity=q>0&&q<1?Math.sin(Math.PI*Math.min(1,q*1.15))*.95:0;
-       e.style.left=(RC[k]-13+(m-1)*18+Math.sin(q*6+m)*8)+'px';e.style.top=(640-q*(150+m*14))+'px';e.style.transform='scale('+(.8+.5*q)+')';}
+       e.style.left=(reactionCenters[k]-13+(m-1)*18+Math.sin(q*6+m)*8)+'px';e.style.top=(reactionY-28-q*(reactionLift+m*14))+'px';e.style.transform='scale('+(.8+.5*q)+')';}
      });
      // presentador
      const up=kS('pres');$('pp').style.opacity=pr(up,.95,1.2)*(1-pr(up,1.75,2.0));$('pp').style.transform='translateX('+((1-eo(pr(up,.95,1.25)))*-60)+'px)';
@@ -348,8 +382,25 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
     let moveFocus = false;
 
     function fit() {
-      const scale = Math.min(innerWidth / 360, innerHeight / 720);
-      $('st').style.transform = 'translate(-50%,-50%) scale(' + scale + ')';
+      const landscape = innerWidth > innerHeight;
+      stage.classList.toggle('landscape', landscape);
+      const scale = Math.min(innerWidth / stage.offsetWidth, innerHeight / stage.offsetHeight);
+      stage.style.transform = 'translate(-50%,-50%) scale(' + scale + ')';
+      if (landscape && scale > 0) stage.style.setProperty('--touch-target', Math.max(52, 44 / scale) + 'px');
+      fullScene = [-20, -20, scene.clientWidth + 40, scene.clientHeight + 40];
+      const pill = $('pill');
+      reactionCenters = reactionButtons.map(button => pill.offsetLeft + button.offsetLeft + button.offsetWidth / 2);
+      reactionY = pill.offsetTop + pill.offsetHeight / 2;
+      reactionLift = landscape ? 106 : 150;
+      S.forEach((step, index) => {
+        const control = $(step.control);
+        const [x, y, w, h] = step.rect = [control.offsetLeft, control.offsetTop, control.offsetWidth, control.offsetHeight];
+        const tip = tips[index];
+        const edge = step.pos === 'above' ? scene.clientHeight - y : y + h;
+        tip.style.setProperty('--tip-edge', (edge + PAD + 12) + 'px');
+        tip.lastElementChild.style.left = Math.max(14, x + w / 2 - 30) + 'px';
+      });
+      render(position);
     }
 
     function stop() {
@@ -424,7 +475,6 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
       else { fit(); schedule(); }
     });
     fit();
-    render(0);
     return () => {
       if (running) return;
       running = true;
