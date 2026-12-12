@@ -52,6 +52,7 @@ body {
   width: calc(100% + 2 * var(--speaker-gutter));
   margin-inline: calc(-1 * var(--speaker-gutter));
   display: grid; place-items: center; overflow: hidden;
+  border-radius: 28px 28px 0 0;
   background: #010203;
   border-block: 1px solid rgba(255,255,255,.1);
   box-shadow:
@@ -330,6 +331,7 @@ button { border: 0; border-radius: 12px; cursor: pointer; font-family: inherit; 
 }
 @media (max-width: 760px) {
   .presenter-shell { --speaker-gutter: 8px; padding-block: 8px; gap: 7px; }
+  .stream-area { border-radius: 20px 20px 0 0; }
   .brand-lockup { top: 10px; left: 10px; width: 34px; height: 34px; border-radius: 12px; }
   .top-actions { top: 10px; right: 10px; gap: 6px; }
   .audience-stat { height: 30px; min-width: 50px; padding: 0 10px; font-size: 13px; }
