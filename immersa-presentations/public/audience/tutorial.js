@@ -97,7 +97,7 @@ window.ImmersaAudienceTutorial = function createAudienceTutorial({ socket, audie
     frame.title = dialog.getAttribute("aria-label");
     frame.setAttribute("sandbox", "allow-scripts");
     frame.referrerPolicy = "no-referrer";
-    frame.src = "/audience/tutorial-v1.html";
+    frame.src = "/audience/tutorial-v1.html?v=2";
     function fail() {
       if (current?.frame !== frame) return;
       setPending(false);
