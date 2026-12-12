@@ -184,5 +184,5 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   window.addEventListener('resize', () => { if (multiple) goTo(Math.max(0, profiles.findIndex(p => p.id === selectedId)), false); });
   setInterval(() => { if (multiple && !document.hidden) refresh(); }, 30000);
-  refresh();
+  window.ImmersaAudienceProfileReady = refresh();
 })();

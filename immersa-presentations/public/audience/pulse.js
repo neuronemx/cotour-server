@@ -3,6 +3,9 @@ window.ImmersaPulseAudience = function setupPulseAudience(socket) {
   let visible;
   let timer;
   let serverOffset;
+  let tutorialOpen = false;
+  let reportedTutorial = false;
+  let tutorialTimer;
   const pending = new Map();
 
   function visibility() {
@@ -11,17 +14,24 @@ window.ImmersaPulseAudience = function setupPulseAudience(socket) {
 
   function report(nextVisible = visibility()) {
     clearTimeout(timer);
+    clearTimeout(tutorialTimer);
     timer = undefined;
+    tutorialTimer = undefined;
     if (!enabled || !socket.connected) return;
+    const tutorial = tutorialOpen && nextVisible;
+    if (tutorial) tutorialTimer = setTimeout(report, 5000);
     const now = performance.now();
     const actions = [...pending].map(([kind, at]) => ({
       kind, age: Math.max(0, now - at),
       ...Number.isFinite(serverOffset) && { at: Math.round(at + serverOffset) }
     })).filter(action => action.age < 15000);
     pending.clear();
-    if (!actions.length && visible === nextVisible) return;
+    if (!actions.length && !tutorial && !reportedTutorial && visible === nextVisible) return;
     visible = nextVisible;
-    socket.emit("pulse:report", { visible, actions });
+    socket.emit("pulse:report", {
+      visible, actions, ...(tutorial || reportedTutorial ? { tutorial } : {})
+    });
+    reportedTutorial = tutorial;
   }
 
   function action(kind, immediate = false) {
@@ -29,6 +39,18 @@ window.ImmersaPulseAudience = function setupPulseAudience(socket) {
     if (!pending.has(kind)) pending.set(kind, performance.now());
     if (immediate) return report();
     if (!timer) timer = setTimeout(report, 800 + Math.random() * 1600);
+  }
+
+  function setTutorial(open) {
+    if (tutorialOpen === open) return;
+    tutorialOpen = open;
+    report();
+  }
+
+  function tutorialAction() {
+    if (enabled && socket.connected && tutorialOpen && !pending.has("tutorial")) {
+      pending.set("tutorial", performance.now());
+    }
   }
 
   socket.on("presentation_state", state => {
@@ -42,9 +64,12 @@ window.ImmersaPulseAudience = function setupPulseAudience(socket) {
   socket.on("disconnect", () => {
     enabled = false;
     visible = undefined;
+    reportedTutorial = false;
     serverOffset = undefined;
     clearTimeout(timer);
+    clearTimeout(tutorialTimer);
     timer = undefined;
+    tutorialTimer = undefined;
     pending.clear();
   });
   document.addEventListener("visibilitychange", () => report());
@@ -58,5 +83,5 @@ window.ImmersaPulseAudience = function setupPulseAudience(socket) {
     if (element?.matches("#cardDownload") && !element.hidden) action("resource", true);
   });
   document.addEventListener("immersa:pulse-action", event => action(event.detail?.kind, event.detail?.immediate));
-  return { action, visibility };
+  return { action, visibility, setTutorial, tutorialAction };
 };

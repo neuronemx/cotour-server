@@ -124,6 +124,7 @@ const DATA_EVENT_HUBS_DIR = path.join(DATA_DIR, "event-hubs");
 const sessions = new Map();
 const pulseRooms = new Map();
 const pendingPulseSessions = new Set();
+const audienceTutorialEnabled = commercialEnabled();
 const pulseBetaEnabled = commercialEnabled() && process.env.IMMERSA_PULSE_ENABLED !== "false";
 const deckSlideOrderGate = createDeckSlideOrderGate();
 let liveGuests = null;
@@ -2891,6 +2892,10 @@ app.get("/screen", accessLinkHandlers.guardLegacyRoute("screen", "screen"), (_re
 app.get("/viewer", accessLinkHandlers.guardLegacyRoute("viewer", "viewer"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "screen", "index.html")));
 app.get("/stage", accessLinkHandlers.guardLegacyRoute("stage", "stage"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "stage", "index.html")));
 app.get("/audience", accessLinkHandlers.guardLegacyRoute("audience", "audience"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "audience", "index.html")));
+app.get("/audience/tutorial-v1.html", (_req, res) => {
+  if (!audienceTutorialEnabled) return res.sendStatus(404);
+  res.sendFile(path.join(PUBLIC_DIR, "audience", "tutorial-v1.html"), { maxAge: "1h" });
+});
 app.get("/assets/games/breakout/intro.mp4", (_req, res) => {
   res.set("Cache-Control", "no-store");
   res.type("video/mp4");
@@ -2951,6 +2956,7 @@ io.on("connection", (socket) => {
   let currentFeatureAccess = featureAccessForPlan("FREE");
   let currentBusinessAccessVersion;
   let currentCommercialDemo = null;
+  let currentTutorialAvailable = false;
   let demoExpiryTimer = null;
   let eventExpiryTimer = null;
 
@@ -3270,6 +3276,8 @@ io.on("connection", (socket) => {
       audienceId: currentAudienceId,
       brandSourceId
     };
+    currentTutorialAvailable = audienceTutorialEnabled && role === "audience"
+      && !currentFeatureAccess.eventHubStage && !brandSourceId.startsWith("event:");
     if(role==="audience"&&deckSpeakersEnabled())socket.emit("speaker-profiles:changed",{deckId:joinedDeckId});
     runPulse(() => {
       if (!pulseManifest || !["presenter", "audience", "stage"].includes(role) ||
@@ -3342,6 +3350,10 @@ io.on("connection", (socket) => {
             console.error("[join] Unable to synchronize " + snapshotJobs[index][0], result.reason);
           }
         });
+        if (currentTutorialAvailable && socket.connected && currentRoomKey === joinedRoomKey
+          && session.audience.get(joinedContext.audienceId)?.socketId === socket.id) {
+          socket.emit("audience:tutorial-ready");
+        }
       });
 
     if (role === "audience" && brandSourceResolved) {
@@ -3635,7 +3647,10 @@ io.on("connection", (socket) => {
       if (!pulse) return;
       const now = Date.now();
       if (typeof payload?.visible === "boolean") pulse.setPresence(currentAudienceId, payload.visible, now);
-      pulse.local(currentAudienceId, payload?.actions, now);
+      if (currentTutorialAvailable && typeof payload?.tutorial === "boolean") {
+        pulse.setTutorial(currentAudienceId, payload.tutorial, now);
+      }
+      pulse.local(currentAudienceId, payload?.actions, now, currentTutorialAvailable && typeof payload?.tutorial === "boolean");
     });
   });
 

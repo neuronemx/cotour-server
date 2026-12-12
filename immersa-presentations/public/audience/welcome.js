@@ -70,7 +70,7 @@
     get token() { return saved?.token || ""; },
     clear,
     start() {
-      if (saved) return Promise.resolve();
+      if (saved) return Promise.resolve(false);
       document.getElementById("audienceWelcomeDeck").textContent = config.title || "";
       dialog.addEventListener("cancel", event => event.preventDefault());
       dialog.showModal();
@@ -79,7 +79,7 @@
         function finish(record) {
           remember(record);
           dialog.close();
-          resolve();
+          resolve(Boolean(record.name && !record.skipped));
         }
         skip.addEventListener("click", () => finish({
           name: "", skipped: true, revision: registration.revision, expiresAt: Date.now() + 86400000
@@ -101,7 +101,7 @@
             const response = await fetch("/api/audience/" + config.path.slice(1) + "/registration", {
               method: "POST", headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                audienceId: getAudienceId(), name,
+                audienceId, name,
                 email: document.getElementById("audienceWelcomeEmail").value,
                 phone: document.getElementById("audienceWelcomePhone").value,
                 company: document.getElementById("audienceWelcomeCompany").value,
