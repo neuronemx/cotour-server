@@ -47,6 +47,8 @@ test('Impact facts require measured evidence and retain stable opaque keys per e
 test('Impact keeps historical records with filters and exports numeric values and payment status', async () => {
   const report = buildReport(fixture, parseRange({ period: 'today' }, now));
   const value = id => report.metrics.find(metric => metric.id === id);
+  assert.equal(value('attendance').label, 'Participantes acumulados');
+  assert.equal(value('averageAttendance').label, 'Promedio de participantes');
   assert.equal(value('attendance').historical, 100);
   assert.equal(value('attendance').value, 10);
   assert.equal(value('averageAttendance').historical, 25);
@@ -55,7 +57,8 @@ test('Impact keeps historical records with filters and exports numeric values an
   assert.equal(value('averageDuration').value, 45);
   assert.equal(value('sales').state, 'integration');
   assert.equal(value('sales').value, null);
-  assert.deepEqual(report.records[0], { label: 'Mayor audiencia en una sesión', value: 73, day: '2026-10-04' });
+  assert.deepEqual(report.records[0], { label: 'Mayor número de participantes en una sesión', value: 73, day: '2026-10-04' });
+  assert.deepEqual(report.records.at(-1), { label: 'Mayor total de participantes acumulados en un día', value: 90, day: '2026-10-04' });
 
   const stream = new PassThrough();
   const chunks = [];
@@ -64,7 +67,7 @@ test('Impact keeps historical records with filters and exports numeric values an
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(Buffer.concat(chunks));
   const rows = workbook.getWorksheet('Indicadores').getSheetValues();
-  const participation = rows.find(cells => cells?.[1] === 'Asistencias acumuladas');
+  const participation = rows.find(cells => cells?.[1] === 'Participantes acumulados');
   const sales = rows.find(cells => cells?.[1] === 'Ventas de Live Shopping');
   assert.equal(participation[2], 10);
   assert.equal(participation[3], 100);

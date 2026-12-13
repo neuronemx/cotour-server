@@ -2,14 +2,14 @@ const { DEFAULT_TIME_ZONE, formatDataDate } = require('../data-time');
 
 const groups = [
   { label: 'Alcance', metrics: ['accounts', 'decks', 'presentations', 'events', 'attendance'] },
-  { label: 'Contenido y audiencia', metrics: ['presentationHours', 'audienceHours', 'slidesShown', 'slideImpressions'] },
+  { label: 'Contenido y participantes', metrics: ['presentationHours', 'audienceHours', 'slidesShown', 'slideImpressions'] },
   { label: 'Participación', metrics: ['interactions', 'reactions', 'sponsorImpressions', 'streams'] },
   { label: 'Live Shopping', metrics: ['sales', 'gmv'] }
 ];
 
 const details = [
   { label: 'Cuentas y crecimiento', metrics: ['newAccounts', 'verifiedAccounts', 'activeAccounts', 'recurringAccounts'] },
-  { label: 'Presentaciones y audiencia', metrics: ['usedDecks', 'averageDuration', 'averageAttendance', 'averagePermanence', 'storedSlides', 'downloads'] },
+  { label: 'Presentaciones y participantes', metrics: ['usedDecks', 'averageDuration', 'averageAttendance', 'averagePermanence', 'storedSlides', 'downloads'] },
   { label: 'Interacciones registradas', metrics: ['questions', 'pollAnswers', 'triviaAnswers', 'assessmentAnswers', 'raffleEntries', 'sponsorClicks', 'referrals', 'pulseSessions'] },
   { label: 'Live Shopping', metrics: ['shopActivations', 'couponRedemptions', 'giftsDelivered', 'averageOrder', 'commissions'] }
 ];
@@ -33,12 +33,12 @@ const metrics = {
   usedDecks: measured('Decks utilizados', 'Decks distintos con una presentación registrada en el rango. La gráfica muestra los Decks distintos de cada día.'),
   presentations: measured('Presentaciones realizadas', 'Sesiones con inicio de grabación en la fuente actual. Incluye pruebas y demos registradas.'),
   events: measured('Eventos realizados', 'Eventos de Event Hub con actividad iniciada. Se cuentan una vez, al inicio de su primera actividad.'),
-  attendance: measured('Asistencias acumuladas', 'Una asistencia por participante y sesión en el registro de Público de cada Deck.'),
+  attendance: measured('Participantes acumulados', 'Cada persona cuenta una vez por sesión. Si participa en varias sesiones, cuenta una vez en cada una.'),
   presentationHours: measured('Horas de presentación', 'Tiempo entre el inicio de grabación y el cierre registrado. Incluye posibles pausas e inactividad.', 'hours'),
   averageDuration: measured('Duración promedio', 'Promedio entre las sesiones con grabación y cierre válido.', 'minutes'),
-  averageAttendance: measured('Asistencia promedio', 'Promedio por sesión con evidencia de medición de Público.', 'average'),
+  averageAttendance: measured('Promedio de participantes', 'Promedio de participantes por sesión con registro de Público.', 'average'),
   averagePermanence: future('Permanencia promedio'),
-  audienceHours: future('Horas-persona de audiencia'),
+  audienceHours: future('Horas-persona de conexión', 'Suma del tiempo de conexión de todos los participantes.'),
   slidesShown: future('Slides presentados'),
   slideImpressions: future('Impresiones de slides'),
   storedSlides: future('Slides almacenados', 'El inventario de slides requiere consolidar los manifiestos de los Decks.'),
@@ -65,13 +65,13 @@ const metrics = {
 };
 
 const records = [
-  { label: 'Mayor audiencia en una sesión', metric: 'attendance', field: 'highest' },
+  { label: 'Mayor número de participantes en una sesión', metric: 'attendance', field: 'highest' },
   { label: 'Mayor número de conexiones simultáneas globales' },
   { label: 'Mayor pico simultáneo en una sesión', metric: 'sessionPeak', field: 'highest' },
   { label: 'Mayor número de reacciones en una sesión', metric: 'reactions', field: 'highest' },
   { label: 'Mayor número de interacciones en una sesión', metric: 'interactions', field: 'highest' },
   { label: 'Mayor número de presentaciones en un día', metric: 'presentations', field: 'total' },
-  { label: 'Mayor número de asistencias en un día', metric: 'attendance', field: 'total' }
+  { label: 'Mayor total de participantes acumulados en un día', metric: 'attendance', field: 'total' }
 ];
 
 function validDay(value) {

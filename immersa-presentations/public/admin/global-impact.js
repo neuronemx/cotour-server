@@ -2,15 +2,15 @@
   const api = '/api/admin/global-impact';
   const overview = {
     presentations: null,
-    attendance: 'Una asistencia por persona y sesión',
+    attendance: 'Una vez por persona en cada sesión',
     interactions: 'Participación del público'
   };
   const reach = ['accounts', 'decks', 'events'];
   const preferredRecords = new Map([
     ['Mayor número de interacciones en una sesión', 'Interacciones en una sesión'],
     ['Mayor número de reacciones en una sesión', 'Reacciones en una sesión'],
-    ['Mayor número de asistencias en un día', 'Asistencias en un día'],
-    ['Mayor audiencia en una sesión', 'Audiencia en una sesión']
+    ['Mayor total de participantes acumulados en un día', 'Participantes acumulados en un día'],
+    ['Mayor número de participantes en una sesión', 'Participantes en una sesión']
   ]);
   const $ = id => document.getElementById(id);
   const form = $('filters');
