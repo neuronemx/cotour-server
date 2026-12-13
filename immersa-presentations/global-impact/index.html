@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>IMMERSA Global Impact</title>
   <link rel="stylesheet" href="/admin/accounts.css?v=3">
-  <link rel="stylesheet" href="/admin/global-impact.css?v=2">
-  <script defer src="/admin/global-impact.js?v=2"></script>
+  <link rel="stylesheet" href="/admin/global-impact.css?v=3">
+  <script defer src="/admin/global-impact.js?v=3"></script>
 </head>
 <body class="impact">
   <header class="admin-header">
@@ -19,39 +19,48 @@
   </header>
   <main class="impact-main">
     <section class="impact-heading" aria-labelledby="impact-title">
-      <div><p class="impact-kicker">IMMERSA · Beta</p><h2 id="impact-title">Impacto global</h2></div>
-      <a class="impact-export" id="export" href="/api/admin/global-impact.xlsx" hidden>Exportar Excel</a>
+      <div class="impact-heading-text">
+        <h2 id="impact-title">Impacto global</h2>
+        <div class="impact-meta" role="status">
+          <span id="feedback">Cargando estadísticas de Beta…</span>
+          <span id="coverage" class="impact-coverage" hidden>Cobertura parcial en los datos</span>
+        </div>
+      </div>
+      <form class="impact-filters" id="filters" aria-label="Filtros de estadísticas">
+        <label>Periodo
+          <select name="period" id="period">
+            <option value="all">Histórico completo</option>
+            <option value="today">Hoy</option>
+            <option value="7d">Últimos 7 días</option>
+            <option value="30d">Últimos 30 días</option>
+            <option value="year">Este año</option>
+            <option value="custom">Periodo personalizado</option>
+          </select>
+        </label>
+        <label>Plan <select name="plan" id="plan"><option value="">Todos</option></select></label>
+        <a class="impact-export" id="export" href="/api/admin/global-impact.xlsx" hidden>Exportar Excel</a>
+        <fieldset id="dates" hidden>
+          <legend>Periodo personalizado</legend>
+          <label>Desde <input type="date" name="from" id="from"></label>
+          <label>Hasta <input type="date" name="to" id="to"></label>
+          <button type="submit">Aplicar</button>
+        </fieldset>
+      </form>
     </section>
-    <form class="impact-filters" id="filters" aria-label="Filtros de estadísticas">
-      <label>Periodo
-        <select name="period" id="period">
-          <option value="all">Histórico completo</option>
-          <option value="today">Hoy</option>
-          <option value="7d">Últimos 7 días</option>
-          <option value="30d">Últimos 30 días</option>
-          <option value="year">Este año</option>
-          <option value="custom">Periodo personalizado</option>
-        </select>
-      </label>
-      <label>Plan <select name="plan" id="plan"><option value="">Todos</option></select></label>
-      <fieldset id="dates" hidden>
-        <legend>Periodo personalizado</legend>
-        <label>Desde <input type="date" name="from" id="from"></label>
-        <label>Hasta <input type="date" name="to" id="to"></label>
-        <button type="submit">Aplicar</button>
-      </fieldset>
-    </form>
-    <p id="feedback" class="impact-feedback" role="status">Cargando estadísticas de Beta…</p>
     <div id="dashboard" hidden>
-      <div id="overview"></div>
-      <div id="groups"></div>
-      <section class="impact-section" aria-labelledby="record-title">
+      <section class="impact-hero" id="overview" aria-label="En resumen"></section>
+      <div id="overview-detail" class="impact-detail-slot" hidden></div>
+      <section class="impact-columns" id="groups" aria-label="Detalle del periodo"></section>
+      <div id="groups-detail" class="impact-detail-slot" hidden></div>
+      <section class="impact-records" aria-labelledby="record-title">
         <h2 id="record-title">Récords históricos</h2>
-        <div class="impact-records" id="records"></div>
+        <div class="impact-record-grid" id="records"></div>
+        <div class="impact-minor-records" id="minor-records"></div>
       </section>
       <details class="impact-more">
-        <summary><h2>Más indicadores</h2></summary>
-        <div id="more"></div>
+        <summary>Más indicadores</summary>
+        <div id="more" class="impact-columns"></div>
+        <div id="more-detail" class="impact-detail-slot" hidden></div>
       </details>
     </div>
   </main>

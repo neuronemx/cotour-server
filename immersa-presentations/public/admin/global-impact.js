@@ -1,21 +1,28 @@
 (() => {
   const api = '/api/admin/global-impact';
-  const overview = { label: 'En resumen', metrics: ['presentations', 'attendance', 'interactions'] };
+  const overview = {
+    presentations: null,
+    attendance: 'Una asistencia por persona y sesión',
+    interactions: 'Participación del público'
+  };
+  const reach = ['accounts', 'decks', 'events'];
+  const preferredRecords = new Map([
+    ['Mayor número de interacciones en una sesión', 'Interacciones en una sesión'],
+    ['Mayor número de reacciones en una sesión', 'Reacciones en una sesión'],
+    ['Mayor número de asistencias en un día', 'Asistencias en un día'],
+    ['Mayor audiencia en una sesión', 'Audiencia en una sesión']
+  ]);
   const $ = id => document.getElementById(id);
   const form = $('filters');
   const valueText = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 2 });
   const dateText = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeZone: 'UTC' });
   const timeText = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Mexico_City' });
-  const labels = {
-    pending: 'Pendiente de medición',
-    integration: 'Pendiente de integración',
-    unavailable: 'Sin datos registrados',
-    partial: 'Cobertura parcial'
-  };
+  const statusText = { pending: 'Por medir', integration: 'Por integrar', unavailable: 'Sin registros' };
+  const dayMs = 86_400_000;
 
   let pending;
-  let chartObserver;
   let expanded;
+  let detailSlot;
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -24,177 +31,212 @@
     return node;
   }
 
-  function formattedDate(day) {
-    return dateText.format(new Date(day + 'T12:00:00Z'));
+  function dayTime(day) {
+    return Date.parse(day + 'T00:00:00Z');
+  }
+
+  function formatDay(day) {
+    return dateText.format(new Date(dayTime(day)));
   }
 
   function display(metric, value) {
-    if (value == null) return '—';
+    if (value == null) return statusText[metric.state] || 'Sin registros';
     const unit = { hours: ' h', minutes: ' min' }[metric.unit] || '';
     return valueText.format(value) + unit;
   }
 
-  function plot(canvas, series) {
-    const ratio = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth;
-    const height = 204;
-    if (!width) return;
-    canvas.width = width * ratio;
-    canvas.height = height * ratio;
-    const ctx = canvas.getContext('2d');
-    ctx.scale(ratio, ratio);
-    const left = 46;
-    const right = width - 12;
-    const top = 20;
-    const bottom = 157;
-    const maximum = Math.max(1, ...series.map(row => row.value));
-    ctx.font = '11px system-ui';
-    ctx.fillStyle = '#5c5770';
-    ctx.strokeStyle = '#e7e1ef';
-    for (let i = 0; i <= 4; i++) {
-      const y = bottom - (bottom - top) * i / 4;
-      ctx.beginPath();
-      ctx.moveTo(left, y);
-      ctx.lineTo(right, y);
-      ctx.stroke();
-      ctx.fillText(valueText.format(maximum * i / 4), 0, y + 4, left - 7);
+  function valueTable(metric) {
+    const expandable = el('details', 'impact-data-table');
+    expandable.append(el('summary', '', 'Ver valores por fecha'));
+    const table = el('table');
+    const head = table.createTHead().insertRow();
+    for (const column of ['Fecha', 'Valor']) {
+      const cell = el('th', '', column);
+      cell.scope = 'col';
+      head.append(cell);
     }
-    const points = series.map(row => ({
-      day: Number(new Date(row.day + 'T00:00:00Z')),
-      y: bottom - (bottom - top) * row.value / maximum
-    }));
-    const span = points.at(-1).day - points[0].day;
-    const x = point => span ? left + (right - left) * (point.day - points[0].day) / span : (left + right) / 2;
-    ctx.beginPath();
-    points.forEach((point, i) => i ? ctx.lineTo(x(point), point.y) : ctx.moveTo(x(point), point.y));
-    ctx.strokeStyle = '#7837c6';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    if (points.length < 24) {
-      ctx.fillStyle = '#7837c6';
-      for (const point of points) {
-        ctx.beginPath();
-        ctx.arc(x(point), point.y, 3, 0, 2 * Math.PI);
-        ctx.fill();
-      }
+    const body = table.createTBody();
+    for (const row of metric.series) {
+      const entry = body.insertRow();
+      entry.insertCell().textContent = formatDay(row.day);
+      entry.insertCell().textContent = display(metric, row.value);
     }
-    ctx.fillStyle = '#5c5770';
-    ctx.fillText(formattedDate(series[0].day), left, 184);
-    if (span && width > 250) {
-      ctx.textAlign = 'right';
-      ctx.fillText(formattedDate(series.at(-1).day), right, 184);
-    }
+    expandable.append(table);
+    return expandable;
   }
 
-  function detail(metric) {
-    const panel = el('div', 'impact-detail');
+  function chart(metric, range) {
+    if (!metric.series.length) {
+      return el('p', 'impact-empty impact-caption', 'Sin serie diaria para este indicador en el periodo seleccionado.');
+    }
+    const graph = el('div', 'impact-chart');
+    graph.setAttribute('role', 'img');
+    graph.setAttribute('aria-label', 'Evolución de ' + metric.label + ' por día');
+
+    const firstDay = range.from || metric.series[0].day;
+    const lastDay = range.to || metric.series.at(-1).day;
+    const firstTime = dayTime(firstDay);
+    const days = (dayTime(lastDay) - firstTime) / dayMs + 1;
+    const maximum = metric.series.reduce((highest, row) => Math.max(highest, row.value), 1);
+    graph.style.setProperty('--bar-width', 82 / days + '%');
+    for (const row of metric.series) {
+      const bar = el('div', 'impact-bar');
+      const offset = (dayTime(row.day) - firstTime) / dayMs;
+      bar.style.setProperty('--bar-position', (offset + .5) / days * 100 + '%');
+      bar.style.setProperty('--bar-height', Math.max(.65, row.value / maximum * 84) + '%');
+      bar.title = formatDay(row.day) + ' · ' + display(metric, row.value);
+      if (days <= 31 && row.value > 0) bar.append(el('span', 'impact-bar-value', display(metric, row.value)));
+      graph.append(bar);
+    }
+    const dates = el('div', 'impact-axis');
+    dates.append(el('span', '', formatDay(firstDay)));
+    if (firstDay !== lastDay) dates.append(el('span', '', formatDay(lastDay)));
+    const view = el('div');
+    view.append(graph, dates, valueTable(metric));
+    return view;
+  }
+
+  function closeDetail(restoreFocus = false) {
+    const previous = expanded;
+    previous?.setAttribute('aria-expanded', 'false');
+    previous?.removeAttribute('aria-controls');
+    if (detailSlot) {
+      detailSlot.hidden = true;
+      detailSlot.replaceChildren();
+    }
+    expanded = null;
+    detailSlot = null;
+    if (restoreFocus) previous?.focus({ preventScroll: true });
+  }
+
+  function detail(metric, range) {
+    const panel = el('section', 'impact-detail');
     panel.id = 'metric-detail';
-    const summary = el('div', 'impact-detail-summary');
+    panel.setAttribute('aria-labelledby', 'metric-detail-title');
+    const summary = el('div', 'impact-detail-head');
     const description = el('div');
-    description.append(el('h3', '', metric.label), el('p', '', metric.note));
-    const totals = el('div');
-    totals.append(el('strong', '', display(metric, metric.historical)), el('span', '', 'Histórico del filtro de plan'));
+    const title = el('h3', '', metric.label);
+    title.id = 'metric-detail-title';
+    title.tabIndex = -1;
+    description.append(title, el('span', 'impact-caption', 'Periodo seleccionado'));
+    const totals = el('div', 'impact-detail-total');
+    const close = el('button', 'impact-detail-close', '×');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Cerrar detalle');
+    close.addEventListener('click', () => closeDetail(true));
+    panel.addEventListener('keydown', event => {
+      if (event.key === 'Escape') closeDetail(true);
+    });
+    totals.append(el('strong', '', display(metric, metric.value)), close);
     summary.append(description, totals);
-    panel.append(summary);
-    if (metric.since) panel.append(el('p', 'impact-caption', 'Primer registro: ' + formattedDate(metric.since)));
-    if (metric.series.length) {
-      const chart = el('canvas', 'impact-chart');
-      chart.setAttribute('role', 'img');
-      chart.setAttribute('aria-label', 'Evolución de ' + metric.label);
-      panel.append(chart);
-      chartObserver = new ResizeObserver(() => plot(chart, metric.series));
-      chartObserver.observe(chart);
 
-      const expandable = el('details', 'impact-data-table');
-      expandable.append(el('summary', '', 'Ver valores por fecha'));
-      const table = el('table');
-      const head = table.createTHead().insertRow();
-      for (const column of ['Fecha', 'Valor']) {
-        const cell = el('th', '', column);
-        cell.scope = 'col';
-        head.append(cell);
-      }
-      const body = table.createTBody();
-      for (const row of metric.series) {
-        const entry = body.insertRow();
-        entry.insertCell().textContent = formattedDate(row.day);
-        entry.insertCell().textContent = display(metric, row.value);
-      }
-      expandable.append(table);
-      panel.append(expandable);
-    } else if (metric.state === 'partial') {
-      panel.append(el('p', 'impact-caption', 'Sin registros en el periodo seleccionado.'));
+    panel.append(summary, chart(metric, range), el('p', 'impact-detail-note impact-caption', metric.note));
+    if (metric.since) {
+      const history = display(metric, metric.historical) + ' en el histórico del plan · Primer registro ' + formatDay(metric.since);
+      panel.append(el('p', 'impact-detail-note impact-caption', history));
     }
-    return panel;
+    return { panel, title };
   }
 
-  function activate(button, section, metric) {
+  function activate(button, slot, metric, range) {
     const wasOpen = expanded === button;
-    expanded?.setAttribute('aria-expanded', 'false');
-    expanded?.removeAttribute('aria-controls');
-    chartObserver?.disconnect();
-    $('metric-detail')?.remove();
-    expanded = wasOpen ? null : button;
-    if (expanded) {
-      expanded.setAttribute('aria-expanded', 'true');
-      expanded.setAttribute('aria-controls', 'metric-detail');
-      section.append(detail(metric));
-    }
+    closeDetail();
+    if (wasOpen) return;
+    expanded = button;
+    detailSlot = slot;
+    const { panel, title } = detail(metric, range);
+    expanded.setAttribute('aria-expanded', 'true');
+    expanded.setAttribute('aria-controls', panel.id);
+    slot.replaceChildren(panel);
+    slot.hidden = false;
+    title.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: 'nearest' });
   }
 
-  function metricGroup(group, metrics, style = 'standard') {
-    const section = el('section', 'impact-section impact-section--' + style);
-    section.append(el(style === 'compact' ? 'h3' : 'h2', '', group.label));
-    const grid = el('div', 'impact-grid');
-    for (const id of group.metrics) {
-      const metric = metrics.get(id);
-      const card = el('button', 'impact-card');
-      card.type = 'button';
-      card.dataset.state = metric.state;
-      card.setAttribute('aria-expanded', 'false');
-      const title = el('span', 'impact-card-heading');
-      const arrow = el('span', 'impact-card-arrow');
-      arrow.setAttribute('aria-hidden', 'true');
-      title.append(el('span', 'impact-card-label', metric.label), arrow);
-      card.append(title);
-      if (metric.state === 'partial') {
-        card.append(el('strong', 'impact-value', display(metric, metric.value)));
-        card.append(el('span', 'impact-caption', labels.partial));
-      } else {
-        card.append(el('span', 'impact-unavailable', labels[metric.state]));
-      }
-      card.addEventListener('click', () => activate(card, section, metric));
-      grid.append(card);
+  function metricCard(metric, range, slot, subtitle) {
+    const card = el('button', 'impact-card');
+    card.type = 'button';
+    card.setAttribute('aria-expanded', 'false');
+    const title = el('span', 'impact-card-label', metric.label);
+    const arrow = el('span', 'impact-card-arrow');
+    arrow.setAttribute('aria-hidden', 'true');
+    const value = el('strong', metric.value == null ? 'impact-unavailable' : 'impact-value', display(metric, metric.value));
+    if (subtitle) {
+      const heading = el('span', 'impact-card-heading');
+      heading.append(title, arrow);
+      card.append(heading, value, el('span', 'impact-caption', subtitle));
+      if (metric.id === 'interactions') card.classList.add('impact-card--accent');
+    } else {
+      card.append(title, value, arrow);
     }
-    section.append(grid);
+    card.addEventListener('click', () => activate(card, slot, metric, range));
+    return card;
+  }
+
+  function category(label, metrics, range, slot, heading = 'h2') {
+    const section = el('section', 'impact-category');
+    const grid = el('div', 'impact-rows');
+    grid.append(...metrics.map(metric => metricCard(metric, range, slot)));
+    section.append(el(heading, '', label), grid);
     return section;
   }
 
-  function render(report) {
-    chartObserver?.disconnect();
-    expanded = null;
-    const metrics = new Map(report.metrics.map(metric => [metric.id, metric]));
-    $('overview').replaceChildren(metricGroup(overview, metrics, 'overview'));
-    $('groups').replaceChildren(...report.groups.map(group => metricGroup({
-      ...group,
-      metrics: group.metrics.filter(id => !overview.metrics.includes(id))
-    }, metrics)));
-    $('more').replaceChildren(...report.details.map(group => metricGroup(group, metrics, 'compact')));
-    $('records').replaceChildren(...report.records.map(record => {
+  function renderRecords(records) {
+    const byLabel = new Map(records.map(record => [record.label, record]));
+    const featured = Array.from(preferredRecords, ([label, shortLabel]) => {
+      const record = byLabel.get(label);
+      if (record?.value == null) return null;
       const card = el('div', 'impact-record');
-      card.append(el('span', 'impact-card-label', record.label));
-      card.append(record.value === null
-        ? el('span', 'impact-unavailable', 'Sin registros disponibles')
-        : el('strong', 'impact-value', valueText.format(record.value)));
-      if (record.day) card.append(el('span', 'impact-caption', formattedDate(record.day)));
+      card.append(el('strong', 'impact-value', valueText.format(record.value)),
+        el('span', '', shortLabel), el('span', 'impact-caption', formatDay(record.day)));
       return card;
+    }).filter(Boolean);
+
+    $('records').replaceChildren(...featured);
+    $('records').hidden = featured.length === 0;
+    $('minor-records').replaceChildren(...records.filter(record => !preferredRecords.has(record.label) || record.value == null).map(record => {
+      const item = el('span', 'impact-caption');
+      if (record.value == null) {
+        item.textContent = record.label + ' · Sin registros';
+      } else {
+        item.append(el('strong', '', valueText.format(record.value)), ' ' + record.label, ' · ' + formatDay(record.day));
+      }
+      return item;
     }));
+    $('minor-records').hidden = $('minor-records').childElementCount === 0;
+  }
+
+  function render(report) {
+    closeDetail();
+    const metrics = new Map(report.metrics.map(metric => [metric.id, metric]));
+    const periodLabel = $('period').selectedOptions[0].textContent;
+    const overviewCards = Object.entries(overview).map(([id, subtitle]) =>
+      metricCard(metrics.get(id), report.range, $('overview-detail'), subtitle || periodLabel));
+    $('overview').replaceChildren(...overviewCards);
+
+    const order = [...reach, 'reactions', 'sponsorImpressions', 'presentationHours'];
+    const supporting = [...new Set([...order, ...report.groups.flatMap(group => group.metrics)])]
+      .filter(id => !Object.hasOwn(overview, id)).map(id => metrics.get(id));
+    const isPending = metric => metric.state === 'pending' || metric.state === 'integration';
+    const prepared = supporting.filter(metric => !isPending(metric));
+    const groups = [
+      ['Alcance', prepared.filter(metric => reach.includes(metric.id))],
+      ['Participación', prepared.filter(metric => !reach.includes(metric.id))],
+      ['En preparación', supporting.filter(isPending)]
+    ];
+    $('groups').replaceChildren(...groups.filter(([, items]) => items.length)
+      .map(([label, items]) => category(label, items, report.range, $('groups-detail'))));
+    $('more').replaceChildren(...report.details.map(group =>
+      category(group.label, group.metrics.map(id => metrics.get(id)), report.range, $('more-detail'), 'h3')));
+    renderRecords(report.records);
+
     const plan = $('plan');
     const previous = plan.value;
     plan.replaceChildren(new Option('Todos', ''), ...report.plans.map(item => new Option(item.label, item.id)));
     if ([...plan.options].some(option => option.value === previous)) plan.value = previous;
     $('dashboard').hidden = false;
-    $('feedback').textContent = 'Datos actualizados ' + timeText.format(new Date(report.refreshedAt)) + ' · Hora de Ciudad de México';
+    $('feedback').textContent = 'Actualizado ' + timeText.format(new Date(report.refreshedAt)) + ' (CDMX)';
+    $('coverage').hidden = !report.metrics.some(metric => metric.state === 'partial');
   }
 
   function params() {
@@ -214,6 +256,7 @@
     const search = params().toString();
     $('dashboard').setAttribute('aria-busy', 'true');
     $('export').hidden = true;
+    $('coverage').hidden = true;
     $('feedback').textContent = 'Cargando estadísticas de Beta…';
     try {
       const response = await fetch(api + '?' + search, { signal: request.signal });
