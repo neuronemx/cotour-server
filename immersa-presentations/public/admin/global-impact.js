@@ -1,5 +1,6 @@
 (() => {
   const api = '/api/admin/global-impact';
+  const overview = { label: 'En resumen', metrics: ['presentations', 'attendance', 'interactions'] };
   const $ = id => document.getElementById(id);
   const form = $('filters');
   const valueText = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 2 });
@@ -130,18 +131,20 @@
   function activate(button, section, metric) {
     const wasOpen = expanded === button;
     expanded?.setAttribute('aria-expanded', 'false');
+    expanded?.removeAttribute('aria-controls');
     chartObserver?.disconnect();
     $('metric-detail')?.remove();
     expanded = wasOpen ? null : button;
     if (expanded) {
       expanded.setAttribute('aria-expanded', 'true');
+      expanded.setAttribute('aria-controls', 'metric-detail');
       section.append(detail(metric));
     }
   }
 
-  function metricGroup(group, metrics, primary) {
-    const section = el('section', primary ? 'impact-section' : 'impact-more-group');
-    section.append(el(primary ? 'h2' : 'h3', '', group.label));
+  function metricGroup(group, metrics, style = 'standard') {
+    const section = el('section', 'impact-section impact-section--' + style);
+    section.append(el(style === 'compact' ? 'h3' : 'h2', '', group.label));
     const grid = el('div', 'impact-grid');
     for (const id of group.metrics) {
       const metric = metrics.get(id);
@@ -149,7 +152,11 @@
       card.type = 'button';
       card.dataset.state = metric.state;
       card.setAttribute('aria-expanded', 'false');
-      card.append(el('span', 'impact-card-label', metric.label));
+      const title = el('span', 'impact-card-heading');
+      const arrow = el('span', 'impact-card-arrow');
+      arrow.setAttribute('aria-hidden', 'true');
+      title.append(el('span', 'impact-card-label', metric.label), arrow);
+      card.append(title);
       if (metric.state === 'partial') {
         card.append(el('strong', 'impact-value', display(metric, metric.value)));
         card.append(el('span', 'impact-caption', labels.partial));
@@ -167,10 +174,14 @@
     chartObserver?.disconnect();
     expanded = null;
     const metrics = new Map(report.metrics.map(metric => [metric.id, metric]));
-    $('groups').replaceChildren(...report.groups.map(group => metricGroup(group, metrics, true)));
-    $('more').replaceChildren(...report.details.map(group => metricGroup(group, metrics, false)));
+    $('overview').replaceChildren(metricGroup(overview, metrics, 'overview'));
+    $('groups').replaceChildren(...report.groups.map(group => metricGroup({
+      ...group,
+      metrics: group.metrics.filter(id => !overview.metrics.includes(id))
+    }, metrics)));
+    $('more').replaceChildren(...report.details.map(group => metricGroup(group, metrics, 'compact')));
     $('records').replaceChildren(...report.records.map(record => {
-      const card = el('div', 'impact-card impact-record');
+      const card = el('div', 'impact-record');
       card.append(el('span', 'impact-card-label', record.label));
       card.append(record.value === null
         ? el('span', 'impact-unavailable', 'Sin registros disponibles')
