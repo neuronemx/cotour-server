@@ -444,7 +444,11 @@ function summarizePulse(chunks) {
     bestPeak: best("peak")?.number ?? null,
     samples: samples.sort((a, b) => a.at - b.at),
     markers: markers.sort((a, b) => a.at - b.at),
-    periods: series.map(({ id, slide, startedAt, endedAt }) => ({ id, slide: slide.number, startedAt, endedAt })),
+    periods: series.map(period => {
+      const { id, slide, startedAt, endedAt } = period;
+      const { average, peak, counts } = describe(period, period.attendees.size);
+      return { id, slide: slide.number, startedAt, endedAt, average, peak, reactions: counts.reaction || 0 };
+    }),
     slides: slideMetrics
   };
 }

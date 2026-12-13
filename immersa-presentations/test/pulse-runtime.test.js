@@ -164,6 +164,11 @@ test("records delayed exploration and asynchronous responses on the exposed slid
   await repository.flush(pulse.finish(), { final: true });
   const data = summarizePulse(chunks);
   assert.deepEqual(data.periods.map(row => row.slide), [1, 2, 1]);
+  assert.deepEqual(data.periods.map(row => row.reactions), [0, 4, 0]);
+  assert.equal(data.periods[0].average, 15);
+  assert.equal(data.periods[0].peak, 15);
+  assert.ok(data.periods[1].peak > data.periods[1].average);
+  assert.ok(data.periods[2].average > data.periods[0].average);
   assert.deepEqual(data.slides.map(row => row.duration), [4000, 3000]);
   assert.deepEqual(data.slides.map(row => row.counts), [{ download: 1, question: 1, poll: 1 }, { reaction: 4 }]);
   assert.equal(data.audience, 2);
