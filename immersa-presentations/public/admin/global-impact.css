@@ -1,8 +1,8 @@
 .impact [hidden] { display: none !important; }
 .impact { background: #f7f5fb; }
-.impact-main { max-width: 1240px; padding-bottom: 52px; }
-.impact-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; padding: 24px 0 26px; }
-.impact-heading h2 { margin: 2px 0 0; font-size: clamp(2rem, 5vw, 3.55rem); letter-spacing: -.05em; }
+.impact-main { max-width: 1240px; padding-bottom: 64px; }
+.impact-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; padding: 20px 0 22px; }
+.impact-heading h2 { margin: 2px 0 0; font-size: clamp(2rem, 5vw, 3.55rem); letter-spacing: -.055em; }
 .impact-kicker { margin: 0; color: #6532a5; font-size: .8rem; font-weight: 800; }
 .impact-export, .impact-filters button { padding: 11px 16px; border: 0; border-radius: 9px; background: #6631ab; color: white; font-size: .9rem; font-weight: 700; text-decoration: none; cursor: pointer; }
 .impact-export { white-space: nowrap; }
@@ -33,8 +33,6 @@ button.impact-card:hover, .impact-card[aria-expanded="true"] { border-color: #94
 .impact-data-table summary { cursor: pointer; color: #552994; font-weight: 700; }
 .impact-data-table table { width: 100%; margin-top: 10px; border-collapse: collapse; }
 .impact-data-table th, .impact-data-table td { padding: 7px; text-align: left; border-bottom: 1px solid #e7e0ef; }
-.impact-more-group { margin: 18px 0; }
-.impact-more-group h3 { margin: 0 0 9px; font-size: .95rem; }
 .impact :focus-visible { outline: 2px solid #7535bb; outline-offset: 2px; }
 @media (max-width: 530px) {
   .impact-main { margin-top: 18px; padding-inline: 15px; }
@@ -42,4 +40,105 @@ button.impact-card:hover, .impact-card[aria-expanded="true"] { border-color: #94
   .impact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .impact-card { min-height: 100px; padding: 12px; }
   .impact-detail-summary { flex-direction: column; }
+}
+
+/* Overview */
+.impact-section--overview {
+  margin: 8px 0 35px;
+  padding: clamp(16px, 3vw, 28px);
+  border-radius: 21px;
+  background: linear-gradient(118deg, #20133a, #38205e 72%, #4d2876);
+  color: #fff;
+}
+.impact-section--overview h2 { margin-bottom: 14px; color: #f8f1ff; }
+.impact-section--overview .impact-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.impact-section--overview .impact-card {
+  gap: 12px;
+  min-height: 152px;
+  padding: clamp(14px, 2.5vw, 22px);
+  border-color: #ffffff32;
+  border-radius: 14px;
+  color: #fff;
+  background: #ffffff0c;
+}
+.impact-section--overview .impact-card:hover,
+.impact-section--overview .impact-card[aria-expanded="true"] { border-color: #dfbbff; background: #ffffff1c; }
+.impact-section--overview .impact-card:focus-visible { outline-color: #e4c9ff; }
+.impact-section--overview .impact-card-label { color: #f8efff; font-size: .95rem; }
+.impact-section--overview .impact-value { color: #fff; font-size: clamp(2.15rem, 4.35vw, 3.55rem); }
+.impact-section--overview .impact-card :is(.impact-caption, .impact-unavailable) { color: #ead9fa; }
+.impact-section--overview .impact-detail { color: #1f1630; }
+
+/* Supporting metrics */
+.impact-card-heading { display: flex; align-items: start; justify-content: space-between; gap: 8px; width: 100%; }
+.impact-card-arrow {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  margin: 4px 3px 0 0;
+  border-top: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+  color: #7854a4;
+  transform: rotate(45deg);
+}
+.impact-section--overview .impact-card-arrow { color: #e5caff; }
+.impact-card[aria-expanded="true"] .impact-card-arrow { transform: rotate(135deg); }
+#groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 22px; }
+.impact-section--standard { min-width: 0; margin: 0; }
+.impact-section--standard .impact-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
+.impact-section--standard .impact-value { color: #50307b; }
+.impact-section--standard .impact-card:not([data-state="partial"]),
+.impact-section--compact .impact-card:not([data-state="partial"]) { background: #faf8fc; }
+.impact-section--standard .impact-card:not([data-state="partial"]):hover,
+.impact-section--compact .impact-card:not([data-state="partial"]):hover { background: #f6effc; }
+
+/* Records and drill-down */
+.impact-records {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 219px), 1fr));
+  gap: 10px;
+}
+.impact-record {
+  display: flex;
+  flex-direction: column;
+  justify-content: start;
+  gap: 7px;
+  padding: 12px 14px;
+  border-left: 2px solid #d7c3ec;
+  border-radius: 0 8px 8px 0;
+  background: #f0eaf8;
+}
+.impact-record .impact-value { font-size: 1.25rem; }
+.impact-more { border: 1px solid #e5deef; border-radius: 14px; background: #fff; }
+.impact-more > summary { padding: 16px 18px; color: #44305a; cursor: pointer; }
+.impact-more > summary h2 { display: inline; margin: 0 0 0 5px; font-size: 1rem; }
+.impact-more[open] > summary { border-bottom: 1px solid #eee7f5; }
+.impact-more #more { padding: 0 16px; }
+.impact-section--compact { margin: 19px 0; }
+.impact-section--compact h3 { margin: 0 0 9px; font-size: .9rem; }
+.impact-section--compact .impact-card { min-height: 88px; padding: 11px; }
+.impact-section--compact .impact-value { font-size: 1.25rem; }
+
+@media (max-width: 920px) {
+  #groups { grid-template-columns: 1fr; }
+}
+@media (max-width: 690px) {
+  .impact-section--overview .impact-grid { grid-template-columns: 1fr; gap: 8px; }
+  .impact-section--overview .impact-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    align-items: center;
+    min-height: 72px;
+  }
+  .impact-section--overview .impact-card-heading { grid-column: 1; grid-row: 1; }
+  .impact-section--overview .impact-card-arrow { display: none; }
+  .impact-section--overview .impact-value,
+  .impact-section--overview .impact-unavailable { grid-column: 2; grid-row: 1 / span 2; }
+  .impact-section--overview .impact-unavailable { max-width: 105px; text-align: right; }
+  .impact-section--overview .impact-card .impact-caption { grid-column: 1; }
+}
+@media (max-width: 530px) {
+  .impact-section--standard .impact-grid,
+  .impact-records { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

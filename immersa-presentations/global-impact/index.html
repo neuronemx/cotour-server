@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>IMMERSA Global Impact</title>
   <link rel="stylesheet" href="/admin/accounts.css?v=3">
-  <link rel="stylesheet" href="/admin/global-impact.css?v=1">
-  <script defer src="/admin/global-impact.js?v=1"></script>
+  <link rel="stylesheet" href="/admin/global-impact.css?v=2">
+  <script defer src="/admin/global-impact.js?v=2"></script>
 </head>
 <body class="impact">
   <header class="admin-header">
@@ -43,15 +43,16 @@
     </form>
     <p id="feedback" class="impact-feedback" role="status">Cargando estadísticas de Beta…</p>
     <div id="dashboard" hidden>
+      <div id="overview"></div>
       <div id="groups"></div>
       <section class="impact-section" aria-labelledby="record-title">
         <h2 id="record-title">Récords históricos</h2>
-        <div class="impact-grid" id="records"></div>
+        <div class="impact-records" id="records"></div>
       </section>
-      <section class="impact-section" aria-labelledby="detail-title">
-        <h2 id="detail-title">Más indicadores</h2>
+      <details class="impact-more">
+        <summary><h2>Más indicadores</h2></summary>
         <div id="more"></div>
-      </section>
+      </details>
     </div>
   </main>
 </body>
