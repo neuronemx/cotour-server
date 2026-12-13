@@ -15,6 +15,12 @@
     cart: "Productos agregados al carrito", coupon: "Cupones reclamados", purchase: "Compras confirmadas",
     demoPurchase: "Compras simuladas", referral: "Invitaciones de referido aceptadas"
   };
+  const heatScale = [
+    [0, [38, 132, 237]], [36, [21, 166, 120]],
+    [64, [190, 132, 21]], [100, [211, 52, 87]]
+  ];
+  const sampleInterval = 5000;
+  const maxSampleGap = 11000;
   let request;
   let observer;
 
@@ -45,7 +51,20 @@
     return grid;
   }
 
-  function draw(canvas, data, start, end) {
+  function rgb(channels) {
+    return "rgb(" + channels.join(", ") + ")";
+  }
+
+  function temperatureColor(value) {
+    const index = heatScale.findIndex(([limit]) => value <= limit);
+    if (index <= 0) return rgb(heatScale[index === 0 ? 0 : heatScale.length - 1][1]);
+    const [low, lowColor] = heatScale[index - 1];
+    const [high, highColor] = heatScale[index];
+    const fraction = (value - low) / (high - low);
+    return rgb(lowColor.map((channel, i) => Math.round(channel + (highColor[i] - channel) * fraction)));
+  }
+
+  function prepareCanvas(canvas) {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     if (!width || !height) return;
@@ -55,6 +74,97 @@
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.scale(ratio, ratio);
+    return { width, height, ctx };
+  }
+
+  function renderHeatmap(data, start, end) {
+    const section = element("section", undefined, "pulse-heatmap");
+    section.setAttribute("aria-labelledby", "pulseHeatmapTitle");
+    const heading = element("div", undefined, "pulse-heatmap-heading");
+    const title = element("h5", "Mapa de calor");
+    title.id = "pulseHeatmapTitle";
+    const legend = element("div", undefined, "pulse-heatmap-legend");
+    const scale = element("span", undefined, "pulse-heatmap-scale");
+    const stops = heatScale.map(([value, channels]) => rgb(channels) + " " + value + "%");
+    scale.style.backgroundImage = "linear-gradient(90deg, " + stops.join(", ") + ")";
+    legend.append(element("span", "Baja"), scale, element("span", "Alta"), element("span", "Sin datos", "pulse-heatmap-no-data"));
+    heading.append(title, legend);
+    const canvas = element("canvas", undefined, "pulse-heatmap-track");
+    canvas.setAttribute("aria-hidden", "true");
+    const detail = element("div", undefined, "pulse-heatmap-detail");
+    const label = element("label", "Exposición");
+    label.htmlFor = "pulseHeatmapPeriod";
+    const select = element("select");
+    select.id = label.htmlFor;
+    for (const [index, period] of data.periods.entries()) {
+      const at = clock(period.startedAt - start) + "–" + clock(period.endedAt - start);
+      select.add(new Option("Slide " + period.slide + " · " + at, String(index)));
+    }
+    const stats = element("div");
+    stats.setAttribute("aria-live", "polite");
+    detail.append(label, select, stats);
+    section.append(heading, canvas, detail);
+
+    function drawTrack() {
+      const viewport = prepareCanvas(canvas);
+      if (!viewport) return;
+      const { ctx, width, height } = viewport;
+      const x = at => Math.round(width * (at - start) / (end - start));
+      data.samples.forEach((sample, index) => {
+        if (!Number.isFinite(sample.value)) return;
+        const next = data.samples[index + 1]?.at ?? end;
+        const until = Math.min(end, next - sample.at > maxSampleGap ? sample.at + sampleInterval : next);
+        const from = x(sample.at);
+        const span = x(until) - from;
+        if (span <= 0) return;
+        ctx.fillStyle = temperatureColor(sample.value);
+        ctx.fillRect(from, 0, span, height);
+      });
+      ctx.fillStyle = "#ffffffb3";
+      for (const period of data.periods) {
+        const from = x(period.startedAt);
+        const to = x(period.endedAt);
+        if (from > 0) ctx.fillRect(from, 0, 1, height);
+        if (to < width) ctx.fillRect(to, 0, 1, height);
+      }
+      const selected = data.periods[select.selectedIndex];
+      const from = Math.min(width - 2, x(selected.startedAt));
+      const to = x(selected.endedAt);
+      const span = Math.max(2, to - from);
+      ctx.strokeStyle = "#171a35";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(from + 1, 1, span - 2, height - 2);
+    }
+
+    function showPeriod() {
+      const period = data.periods[select.selectedIndex];
+      stats.replaceChildren(statGrid([
+        ["Promedio", format(period.average)],
+        ["Pico", format(period.peak)],
+        ["Reacciones", format(period.reactions)]
+      ]));
+      drawTrack();
+    }
+
+    canvas.addEventListener("click", event => {
+      const bounds = canvas.getBoundingClientRect();
+      if (!bounds.width) return;
+      const fraction = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+      const at = start + fraction * (end - start);
+      const index = data.periods.findIndex(period => at >= period.startedAt && (at < period.endedAt || at === end && period.endedAt === end));
+      if (index < 0 || index === select.selectedIndex) return;
+      select.selectedIndex = index;
+      showPeriod();
+    });
+    select.addEventListener("change", showPeriod);
+    showPeriod();
+    return { section, drawTrack };
+  }
+
+  function draw(canvas, data, start, end) {
+    const viewport = prepareCanvas(canvas);
+    if (!viewport) return;
+    const { ctx, width, height } = viewport;
     ctx.font = "11px Inter, sans-serif";
     const left = 34, right = width - 16, top = 21, bottom = height - 26;
     const span = Math.max(1, end - start);
@@ -91,10 +201,7 @@
       ctx.fill();
     }
     const gradient = ctx.createLinearGradient(0, bottom, 0, top);
-    gradient.addColorStop(0, "#2684ed");
-    gradient.addColorStop(0.36, "#15a678");
-    gradient.addColorStop(0.64, "#be8415");
-    gradient.addColorStop(1, "#d33457");
+    for (const [value, channels] of heatScale) gradient.addColorStop(value / 100, rgb(channels));
     ctx.strokeStyle = gradient;
     ctx.lineWidth = 2.5;
     ctx.lineJoin = "round";
@@ -105,7 +212,7 @@
         previous = undefined;
         continue;
       }
-      if (!previous || sample.at - previous.at > 11000) {
+      if (!previous || sample.at - previous.at > maxSampleGap) {
         ctx.moveTo(x(sample.at), y(sample.value));
         ctx.lineTo(x(sample.at) + 0.5, y(sample.value));
       } else {
@@ -147,13 +254,20 @@
       const list = element("ol");
       for (const event of events) list.append(element("li", clock(event.at - start) + " · " + event.label));
       timeline.append(list);
-      content.append(canvas, timeline);
+      const heatmap = data.periods.length && end > start ? renderHeatmap(data, start, end) : null;
+      content.append(canvas);
+      if (heatmap) content.append(heatmap.section);
+      content.append(timeline);
+      const redraw = () => {
+        draw(canvas, data, start, end);
+        heatmap?.drawTrack();
+      };
       observer?.disconnect();
       if (window.ResizeObserver) {
-        observer = new ResizeObserver(() => draw(canvas, data, start, end));
+        observer = new ResizeObserver(redraw);
         observer.observe(canvas);
       }
-      draw(canvas, data, start, end);
+      redraw();
     }
     if (!data.slides.length) return;
     const slides = element("div", undefined, "pulse-slides");
