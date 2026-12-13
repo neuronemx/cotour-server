@@ -19,6 +19,7 @@
     [0, [38, 132, 237]], [36, [21, 166, 120]],
     [64, [190, 132, 21]], [100, [211, 52, 87]]
   ];
+  const chartInsets = { left: 34, right: 16, bottom: 26 };
   const sampleInterval = 5000;
   const maxSampleGap = 11000;
   let request;
@@ -78,19 +79,9 @@
   }
 
   function renderHeatmap(data, start, end) {
-    const section = element("section", undefined, "pulse-heatmap");
-    section.setAttribute("aria-labelledby", "pulseHeatmapTitle");
-    const heading = element("div", undefined, "pulse-heatmap-heading");
-    const title = element("h5", "Mapa de calor");
-    title.id = "pulseHeatmapTitle";
-    const legend = element("div", undefined, "pulse-heatmap-legend");
-    const scale = element("span", undefined, "pulse-heatmap-scale");
-    const stops = heatScale.map(([value, channels]) => rgb(channels) + " " + value + "%");
-    scale.style.backgroundImage = "linear-gradient(90deg, " + stops.join(", ") + ")";
-    legend.append(element("span", "Baja"), scale, element("span", "Alta"), element("span", "Sin datos", "pulse-heatmap-no-data"));
-    heading.append(title, legend);
-    const canvas = element("canvas", undefined, "pulse-heatmap-track");
-    canvas.setAttribute("aria-hidden", "true");
+    const target = element("div", undefined, "pulse-heatmap-target");
+    target.setAttribute("aria-hidden", "true");
+    target.style.inset = "auto " + chartInsets.right + "px " + chartInsets.bottom + "px " + chartInsets.left + "px";
     const detail = element("div", undefined, "pulse-heatmap-detail");
     const label = element("label", "Exposición");
     label.htmlFor = "pulseHeatmapPeriod";
@@ -103,37 +94,32 @@
     const stats = element("div");
     stats.setAttribute("aria-live", "polite");
     detail.append(label, select, stats);
-    section.append(heading, canvas, detail);
 
-    function drawTrack() {
-      const viewport = prepareCanvas(canvas);
-      if (!viewport) return;
-      const { ctx, width, height } = viewport;
-      const x = at => Math.round(width * (at - start) / (end - start));
+    function drawAxis(ctx, x, baseline) {
+      const left = x(start), width = x(end) - left;
+      const height = 6, top = baseline - height / 2;
+      ctx.save();
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(left, top, width, height, height / 2);
+      else ctx.rect(left, top, width, height);
+      ctx.clip();
+      ctx.fillStyle = "#e5e7f2";
+      ctx.fillRect(left, top, width, height);
       data.samples.forEach((sample, index) => {
         if (!Number.isFinite(sample.value)) return;
         const next = data.samples[index + 1]?.at ?? end;
         const until = Math.min(end, next - sample.at > maxSampleGap ? sample.at + sampleInterval : next);
-        const from = x(sample.at);
-        const span = x(until) - from;
+        const from = Math.round(x(sample.at));
+        const span = Math.round(x(until)) - from;
         if (span <= 0) return;
         ctx.fillStyle = temperatureColor(sample.value);
-        ctx.fillRect(from, 0, span, height);
+        ctx.fillRect(from, top, span, height);
       });
       ctx.fillStyle = "#ffffffb3";
       for (const period of data.periods) {
-        const from = x(period.startedAt);
-        const to = x(period.endedAt);
-        if (from > 0) ctx.fillRect(from, 0, 1, height);
-        if (to < width) ctx.fillRect(to, 0, 1, height);
+        if (period.startedAt > start) ctx.fillRect(Math.round(x(period.startedAt)), top, 1, height);
       }
-      const selected = data.periods[select.selectedIndex];
-      const from = Math.min(width - 2, x(selected.startedAt));
-      const to = x(selected.endedAt);
-      const span = Math.max(2, to - from);
-      ctx.strokeStyle = "#171a35";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(from + 1, 1, span - 2, height - 2);
+      ctx.restore();
     }
 
     function showPeriod() {
@@ -143,11 +129,10 @@
         ["Pico", format(period.peak)],
         ["Reacciones", format(period.reactions)]
       ]));
-      drawTrack();
     }
 
-    canvas.addEventListener("click", event => {
-      const bounds = canvas.getBoundingClientRect();
+    target.addEventListener("click", event => {
+      const bounds = target.getBoundingClientRect();
       if (!bounds.width) return;
       const fraction = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
       const at = start + fraction * (end - start);
@@ -158,15 +143,16 @@
     });
     select.addEventListener("change", showPeriod);
     showPeriod();
-    return { section, drawTrack };
+    return { target, detail, drawAxis };
   }
 
-  function draw(canvas, data, start, end) {
+  function draw(canvas, data, start, end, drawAxis) {
     const viewport = prepareCanvas(canvas);
     if (!viewport) return;
     const { ctx, width, height } = viewport;
     ctx.font = "11px Inter, sans-serif";
-    const left = 34, right = width - 16, top = 21, bottom = height - 26;
+    const left = chartInsets.left, right = width - chartInsets.right;
+    const top = 21, bottom = height - chartInsets.bottom;
     const span = Math.max(1, end - start);
     const x = at => left + (right - left) * (at - start) / span;
     const y = value => bottom - (bottom - top) * value / 100;
@@ -197,7 +183,7 @@
     ctx.fillStyle = "#a86621";
     for (const marker of data.markers) {
       ctx.beginPath();
-      ctx.arc(x(marker.at), bottom + 3, 2.5, 0, Math.PI * 2);
+      ctx.arc(x(marker.at), bottom + (drawAxis ? 7 : 3), 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
     const gradient = ctx.createLinearGradient(0, bottom, 0, top);
@@ -221,6 +207,7 @@
       previous = sample;
     }
     ctx.stroke();
+    drawAxis?.(ctx, x, bottom);
     const ticks = width < 380 ? 3 : 5;
     ctx.fillStyle = "#555d77";
     ctx.textAlign = "center";
@@ -255,13 +242,13 @@
       for (const event of events) list.append(element("li", clock(event.at - start) + " · " + event.label));
       timeline.append(list);
       const heatmap = data.periods.length && end > start ? renderHeatmap(data, start, end) : null;
-      content.append(canvas);
-      if (heatmap) content.append(heatmap.section);
+      const frame = element("div", undefined, "pulse-chart-frame");
+      frame.append(canvas);
+      if (heatmap) frame.append(heatmap.target);
+      content.append(frame);
+      if (heatmap) content.append(heatmap.detail);
       content.append(timeline);
-      const redraw = () => {
-        draw(canvas, data, start, end);
-        heatmap?.drawTrack();
-      };
+      const redraw = () => draw(canvas, data, start, end, heatmap?.drawAxis);
       observer?.disconnect();
       if (window.ResizeObserver) {
         observer = new ResizeObserver(redraw);
