@@ -167,4 +167,4 @@ function createSessionDataHandlers(repository) {
   };
 }
 
-module.exports = { writeSessionWorkbook, createSessionDataHandlers };
+module.exports = { sheet, writeSessionWorkbook, createSessionDataHandlers };

@@ -53,7 +53,9 @@ function createBetterAuthCompatibilityBridge(options = {}) {
     if (!runtimePromise) {
       runtimePromise = Promise.resolve(loadRuntime()).then((runtimeModule) => {
         database = databaseFactory();
-        const runtime = runtimeModule.createBetterAuthRuntime({ database, env, emailSender: emailSenderFactory(env) });
+        const runtime = runtimeModule.createBetterAuthRuntime({
+          database, env, emailSender: emailSenderFactory(env), preserveImpact: options.preserveImpact
+        });
         if (unverifiedCleanupEnabled) startUnverifiedCleanup(runtime);
         startDowngradeNotifications(runtime);
         return runtime;
@@ -281,9 +283,9 @@ function createBetterAuthCompatibilityBridge(options = {}) {
     });
   }
 
-  async function unregisterDeck(req, deckId) {
+  async function unregisterDeck(req, deckId, options) {
     const runtime = await initialize();
-    const result = await runtime.workspaces.unregisterDeck(req.accountContext.user.id, deckId);
+    const result = await runtime.workspaces.unregisterDeck(req.accountContext.user.id, deckId, options);
     void runtime.downgradeNotifier?.runDue?.();
     return result;
   }

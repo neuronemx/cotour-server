@@ -63,9 +63,10 @@ function adjustmentRequiredError() {
 }
 
 class WorkspaceRepository {
-  constructor(pool, { env = process.env } = {}) {
+  constructor(pool, { env = process.env, preserveImpact } = {}) {
     if (!pool) throw new Error("A MySQL pool is required for Immersa workspaces");
     this.pool = pool;
+    this.preserveImpact = preserveImpact;
     this.commercialCatalog = commercialEnabled(env) ? new CommercialRepository(pool) : null;
   }
 
@@ -540,7 +541,7 @@ class WorkspaceRepository {
     }
   }
 
-  async unregisterDeck(userId, deckId) {
+  async unregisterDeck(userId, deckId, { recordImpact = true } = {}) {
     const connection = await this.pool.getConnection();
     try {
       await connection.beginTransaction();
@@ -555,6 +556,7 @@ class WorkspaceRepository {
       );
       const workspace = rows?.[0];
       if (!workspace) { await connection.rollback(); return false; }
+      if (recordImpact) await this.preserveImpact?.(connection, "deck", deckId);
       await connection.execute("DELETE FROM decks WHERE workspace_id = ? AND deck_id = ?", [workspace.id, String(deckId)]);
       if (workspace.pending_plan) {
         const [usageRows] = await connection.execute(
@@ -654,6 +656,7 @@ class WorkspaceRepository {
           await connection.rollback();
           continue;
         }
+        await this.preserveImpact?.(connection, "account", userId);
         await connection.execute("DELETE FROM workspaces WHERE personal_owner_user_id = ?", [userId]);
         const [result] = await connection.execute("DELETE FROM `user` WHERE id = ? AND emailVerified = 0", [userId]);
         await connection.commit();
