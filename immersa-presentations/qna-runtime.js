@@ -31,7 +31,7 @@ function createQnaRuntime(options = {}) {
   if (!qnaEnabled(env)) return disabledRuntime();
 
   const pool = options.pool || (options.createPool || createMysqlPool)({ env });
-  const repository = options.repository || new QnaRepository(pool);
+  const repository = options.repository || new QnaRepository(pool, { preserveImpact: options.preserveImpact });
   const executionCoordinator = options.executionCoordinator || new QnaExecutionCoordinator(repository);
   const logger = options.logger || console;
 

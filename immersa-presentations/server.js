@@ -60,6 +60,8 @@ const {
   createPresentationLifecycleRuntime
 } = require("./presentation-lifecycle");
 const { PresentationMetricsRepository, createPresentationMetricsHandlers } = require("./presentation-metrics");
+const { GlobalImpactRepository } = require("./global-impact/repository");
+const { createGlobalImpactHandlers } = require("./global-impact/http");
 const { createNonRecordingLifecycle } = require("./non-recording-lifecycle");
 const { ReactionRuntime } = require("./reaction-runtime");
 const { createBrandMentionHandlers } = require("./brand-mentions-api");
@@ -173,7 +175,8 @@ const liveShopRuntime = createLiveShopRuntime({
   }
 });
 const gameQueueStore = new GameQueueStore();
-const betterAuthCompatibilityBridge = createBetterAuthCompatibilityBridge();
+const preserveImpact = commercialEnabled() ? (connection, kind, id) => globalImpact?.preserve(connection, kind, id) : undefined;
+const betterAuthCompatibilityBridge = createBetterAuthCompatibilityBridge({ preserveImpact });
 let presentationMetricsRepository = null;
 let sessionDataRepository = null;
 let eventHubRepository = null;
@@ -219,6 +222,7 @@ const deckInteractionHandlers = createDeckInteractionHandlers({
 });
 const qnaRuntime = createQnaRuntime({
   io,
+  preserveImpact,
   capturePulseAction,
   getRoleRoomKey,
   getRoomKey,
@@ -238,6 +242,7 @@ const knowledgeActivityRuntime = createKnowledgeActivityRuntime({
 const lifecyclePool = qnaRuntime.pool || knowledgeActivityRuntime.pool || null;
 const pulseRepository = pulseBetaEnabled && lifecyclePool ? new PulseRepository(lifecyclePool) : null;
 const commercialRepository = lifecyclePool && commercialEnabled() ? new CommercialRepository(lifecyclePool) : null;
+const globalImpact = commercialRepository ? new GlobalImpactRepository(lifecyclePool, process.env.RAILWAY_ENVIRONMENT_ID) : null;
 const businessBenefits = commercialRepository ? new BusinessBenefits(lifecyclePool, commercialRepository) : null;
 const referralRepository = referralsEnabled() && lifecyclePool ? new ReferralRepository(lifecyclePool) : null;
 const referralProof = referralRepository ? createSessionProof(process.env.BETTER_AUTH_SECRET) : null;
@@ -2343,13 +2348,23 @@ app.get("/admin/accounts", betterAuthCompatibilityBridge.requirePageAuth(), requ
     const html = await fs.promises.readFile(accountsPage, "utf8");
     const links = [
       referralRepository ? '<a href="/admin/referidos">Referidos</a>' : '',
-      commercialRepository ? '<a href="/admin/comercial">Comercial</a>' : ''
+      commercialRepository ? '<a href="/admin/comercial">Comercial</a>' : '',
+      globalImpact ? '<a href="/admin/global-impact">Global Impact</a>' : ''
     ];
     return res.type("html").send(html.replace("</nav>", links.join("") + "</nav>"));
   } catch (error) {
     return next(error);
   }
 });
+if (globalImpact) {
+  const impact = createGlobalImpactHandlers(globalImpact, commercialRepository);
+  app.get("/admin/global-impact", betterAuthCompatibilityBridge.requirePageAuth(), requireImmersaAdmin, (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.sendFile(path.join(__dirname, "global-impact", "index.html"));
+  });
+  app.get("/api/admin/global-impact", requireAccount, requireImmersaAdmin, impact.json);
+  app.get("/api/admin/global-impact.xlsx", requireAccount, requireImmersaAdmin, impact.excel);
+}
 app.get("/admin/event-hub", betterAuthCompatibilityBridge.requirePageAuth(), requireImmersaAdmin, (_req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, "admin", "event-hub.html"));
 });
@@ -2878,7 +2893,7 @@ app.get("/api/conversion-health", async (_req, res) => {
 const newDeckHooks = {
   onDeckCreateStart: ({ req, deck }) => reserveUploadedDeck(req, deck),
   onDeckCreateFinalized: ({ req, deck }) => betterAuthCompatibilityBridge.replaceDeckSource(req, deck),
-  onDeckCreateFailed: ({ req, deck }) => betterAuthCompatibilityBridge.unregisterDeck(req, deck.deckId)
+  onDeckCreateFailed: ({ req, deck }) => betterAuthCompatibilityBridge.unregisterDeck(req, deck.deckId, { recordImpact: false })
 };
 app.post("/api/upload-pptx", requireAccount, requireAccountAdjustmentCleared, createUploadHandler(newDeckHooks));
 app.post("/api/upload-slide-images", requireAccount, requireAccountAdjustmentCleared,
@@ -3763,6 +3778,8 @@ server.listen(PORT, () => {
   console.log("Session inactivity shutdown:", Math.round(SESSION_INACTIVITY_MS / 60_000), "minutes");
   logConversionHealth();
 });
+
+globalImpact?.start();
 
 knowledgeActivityRuntime.start().catch((error) => {
   console.error("Unable to start contest and assessment runtime", error);

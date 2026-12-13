@@ -126,7 +126,7 @@ export function createBetterAuthOptions(options = {}) {
 }
 
 export function createBetterAuthRuntime(options = {}) {
-  const workspaces = options.workspaces || new WorkspaceRepository(options.database, { env: options.env });
+  const workspaces = options.workspaces || new WorkspaceRepository(options.database, { env: options.env, preserveImpact: options.preserveImpact });
   const profiles = options.profiles || new ProfileRepository(options.database);
   const accountNotifier = options.accountNotifier || new AccountActivationNotifier(options.database, {
     emailSender: options.emailSender,
