@@ -57,6 +57,28 @@ class SessionDataRepository {
     return rows.map(row => ({ ... (typeof row.snapshot_json === "string" ? JSON.parse(row.snapshot_json) : row.snapshot_json), executionId: row.raffle_id }));
   }
 
+  async recordSlideDownload({ deckId, sessionId, slideNumber, locale }) {
+    await this.pool.execute(
+      `INSERT INTO presentation_slide_downloads (presentation_session_id, slide_number, locale, download_count)
+       SELECT id, ?, ?, 1 FROM presentation_sessions
+       WHERE deck_id = ? AND source_session_id = ? AND recording_started_at IS NOT NULL AND ended_at IS NULL
+       ORDER BY recording_started_at DESC, id DESC LIMIT 1
+       ON DUPLICATE KEY UPDATE download_count = presentation_slide_downloads.download_count + 1`,
+      [slideNumber, locale, deckId, sessionId]
+    );
+  }
+
+  async slideDownloads(sessionId) {
+    const [rows] = await this.pool.execute(
+      `SELECT slide_number, locale, download_count
+       FROM presentation_slide_downloads WHERE presentation_session_id = ?
+       ORDER BY slide_number, locale`, [sessionId]
+    );
+    return rows.map(row => ({
+      slideNumber: Number(row.slide_number), locale: row.locale, count: Number(row.download_count)
+    }));
+  }
+
   async summary(deckId, sessionId) {
     const sessions = await this.metrics.listDeckSessions(deckId);
     const session = sessions.find(s => s.id === sessionId);
@@ -96,7 +118,7 @@ class SessionDataRepository {
     const minimum = estimatedRaffle ? Math.max(ids.size, estimatedRaffle.participantsEstimate) : ids.size;
     const maximum = estimatedRaffle ? Math.min(session.participants.connected, ids.size + estimatedRaffle.participantsEstimate) : ids.size;
     return {
-      ...session, deckId, recordedSince: (await this.engagement.session(deckId, sessionId))?.engagement_started_at,
+      ...session, deckId, slideDownloads: await this.slideDownloads(sessionId), recordedSince: (await this.engagement.session(deckId, sessionId))?.engagement_started_at,
       participation: { active: ids.size, percentage: session.participants.connected ? Math.round(ids.size / session.participants.connected * 100) : 0,
         ...(estimatedRaffle ? { estimated: true, minimum, maximum, percentageMinimum: Math.round(minimum / session.participants.connected * 100),
           percentageMaximum: Math.round(maximum / session.participants.connected * 100) } : {}) },

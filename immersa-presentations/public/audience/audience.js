@@ -317,7 +317,24 @@ function applyLiveMessage(overlays = {}) {
 }
 function render(state) { const index = state.liveSlideIndex ?? state.slideIndex; const nextIndex = Math.max(0, Math.min(index, manifest.slides.length - 1)); const previousIndex = currentSlideIndex; const changed = nextIndex !== previousIndex; if (changed) resetZoom(); currentSlideIndex = nextIndex; const item = manifest.slides[currentSlideIndex]; const src = slideUrl(currentSlideIndex); if (changed && window.ImmersaSlideTransitions?.swap) window.ImmersaSlideTransitions.swap(slide, src, manifest.slideTransition, nextIndex - previousIndex); else slide.src = src; window.ImmersaSlideTransitions?.preload([currentSlideIndex - 1, currentSlideIndex + 1].filter((slideIndex) => manifest.slides[slideIndex]).map(slideUrl)); applySlideOrientation(item, src); window.ImmersaDemoPlanBadge?.update(viewport, item, manifest); applyLiveMessage(state.overlays || {}); drawingOverlay?.refresh(); }
 function popReaction(emoji) { const node = document.createElement("span"); node.className = "reaction"; node.textContent = emoji; node.style.left = Math.round(15 + Math.random() * 70) + "vw"; document.getElementById("reactions").appendChild(node); setTimeout(() => node.remove(), 2700); }
-function takeSnapshot() { if (!manifest || snapshot?.disabled) return; audiencePulse?.action("download", true); const url = slideUrl(currentSlideIndex); const filename = "immersa-slide-" + (currentSlideIndex + 1) + ".jpg"; if ("download" in HTMLAnchorElement.prototype) { const link = document.createElement("a"); link.href = url; link.download = filename; link.rel = "noopener"; document.body.appendChild(link); link.click(); link.remove(); return; } window.open(url, "_blank", "noopener"); }
+function takeSnapshot() {
+  const slideIndex = currentSlideIndex;
+  if (!manifest?.slides?.[slideIndex] || snapshot?.disabled) return;
+  const url = slideUrl(slideIndex);
+  if ("download" in HTMLAnchorElement.prototype) {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "immersa-slide-" + (slideIndex + 1) + ".jpg";
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } else {
+    window.open(url, "_blank", "noopener");
+  }
+  if (socket.connected) socket.emit("slide:download", { slideIndex });
+  audiencePulse?.action("download", true);
+}
 function distance(a, b) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
 function center(a, b) { return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }; }
 function attachImageZoom(surface, image, { onChange, doubleTapScale = 1 } = {}) {
