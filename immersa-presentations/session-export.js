@@ -27,6 +27,7 @@ async function writeSessionWorkbook(repository, summary, stream, options = {}) {
     raffles: sheet(book, "Sorteos", [...common, ["ID sorteo", "raffleId", 38], ["Sorteo", "title"], ["Estado", "state"], ["ID asistente", "id", 38], ["Nombre", "name"],
       ["Boleto", "ticket", 12], ["Opción", "option"], ["Ingreso", "enteredAt"], ["Ganador", "winner", 12], ["Fecha ganador", "winnerAt", 40], ["Veces ganador", "wins", 16]]),
     brands: sheet(book, "Marcas", [...common, ["ID marca", "id", 38], ["Marca", "name"], ["Despliegues", "displays", 16], ["Vistas", "impressions", 12], ["Espectadores únicos", "viewers", 22], ["Clics", "clicks", 12], ["Personas con clic", "clickers", 20], ["Impresiones globales estimadas", "estimatedImpressions", 28]]),
+    slides: sheet(book, "Slides descargados", [...common, ["Slide", "slideNumber", 12], ["Idioma", "locale", 14], ["Descargas iniciadas", "count", 23]]),
     events: sheet(book, "Actividad de marcas", [...common, ["ID asistente", "id", 38], ["ID marca", "brandId", 38], ["Marca", "name"], ["ID despliegue", "displayId", 38], ["Tipo", "kind"], ["Fecha", "at"], ["Destino", "url", 48]])
   };
   const base = { sessionId: summary.id, deckId: summary.deckId };
@@ -46,6 +47,7 @@ async function writeSessionWorkbook(repository, summary, stream, options = {}) {
     page.addRow(values).commit();
     rowCounts.set(page.name, count + 1);
   }
+  for (const row of summary.slideDownloads || []) add(sheets.slides, { ...row, locale: row.locale.toUpperCase() });
   const pollAnswers = summary.polls.reduce((n, p) => n + p.totalResponses, 0);
   const metrics = { "Zona horaria": timeZone, "Inicio": summary.startedAt, "Fin": summary.endedAt, "Duración en segundos": summary.durationSeconds,
     "Duración originalmente registrada (s)": summary.recordedDurationSeconds ?? summary.durationSeconds,

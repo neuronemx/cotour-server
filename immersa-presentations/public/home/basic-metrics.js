@@ -155,6 +155,28 @@
     return article;
   }
 
+  function renderSlideDownloads(downloads) {
+    const section = document.createElement("section");
+    section.className = "basic-metrics-brands";
+    const heading = document.createElement("h4");
+    heading.textContent = "Slides descargados";
+    section.append(heading);
+    if (!downloads.length) {
+      const empty = document.createElement("p");
+      empty.className = "basic-metrics-inline-empty";
+      empty.textContent = "Sin descargas registradas en esta sesión.";
+      section.append(empty);
+      return section;
+    }
+    const rows = document.createElement("div");
+    rows.className = "basic-metrics-detail-stats";
+    for (const { slideNumber, locale, count } of downloads) {
+      rows.append(metric(`Slide ${slideNumber} · ${locale.toUpperCase()}`, quantity(count, "descarga iniciada", "descargas iniciadas")));
+    }
+    section.append(rows);
+    return section;
+  }
+
   async function selectSession() {
     const mine = ++detailVersion;
     const session = sessions.find(item => item.id === select.value);
@@ -227,7 +249,7 @@
         article.append(name, grid);
         brands.append(article);
       }
-      body.append(brands);
+      body.append(renderSlideDownloads(data.slideDownloads || []), brands);
     } catch (error) {
       if (mine !== detailVersion) return;
       const message = document.createElement("p");

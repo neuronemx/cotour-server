@@ -5,10 +5,11 @@ const ExcelJS = require("exceljs");
 const { writeSessionWorkbook } = require("../session-export");
 const { SessionDataRepository } = require("../session-data");
 
-test("Session Excel exports every attendee page into eight linked sheets and preserves user text as text", async () => {
+test("Session Excel exports every attendee page and slide downloads into linked sheets and preserves user text as text", async () => {
   const pages = [];
   const summary = { id:"session",deckId:"deck",participants:{connected:1001,peak:500},participation:{active:1,percentage:0},
-    polls:[],qna:{received:1,projected:0},reactions:{total:1},knowledge:[],raffles:{total:1,entries:1,winners:1},brands:[] };
+    polls:[],qna:{received:1,projected:0},reactions:{total:1},knowledge:[],raffles:{total:1,entries:1,winners:1},brands:[],
+    slideDownloads:[{slideNumber:7,locale:"en",count:3}] };
   const repository = {
     pool:{async execute(){return [[]];}},
     async raffles(){return [{executionId:"raffle",title:"Premio",state:"closed",entries:[{audienceId:"p1000",name:"Ana",ticketNumber:1}],winners:[{audienceId:"p1000"}]}];},
@@ -26,7 +27,8 @@ test("Session Excel exports every attendee page into eight linked sheets and pre
   await writeSessionWorkbook(repository,summary,stream);
   const book=new ExcelJS.Workbook();
   await book.xlsx.load(Buffer.concat(chunks));
-  assert.equal(book.worksheets.length,8);
+  assert.equal(book.worksheets.length,9);
+  assert.deepEqual(book.getWorksheet("Slides descargados").getRow(2).values.slice(1), ["session", "deck", 7, "EN", 3]);
   assert.equal(book.getWorksheet("Asistentes").rowCount,1002);
   assert.equal(book.getWorksheet("Respuestas").rowCount,1002);
   assert.deepEqual(pages,[0,1,2,3,4,5,6,7,8,9,10]);

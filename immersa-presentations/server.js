@@ -3669,6 +3669,19 @@ io.on("connection", (socket) => {
     });
   });
 
+  socket.on("slide:download", (payload) => {
+    if (currentRole !== "audience" || !currentAudienceId || !canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC)) return;
+    const session = getSessionByRoomKey(currentRoomKey);
+    const audience = session?.audience.get(currentAudienceId);
+    const slideIndex = payload?.slideIndex;
+    if (audience?.socketId !== socket.id || !Number.isInteger(slideIndex) || slideIndex < 0 || slideIndex >= session.slideCount) return;
+
+    void sessionDataRepository?.recordSlideDownload({
+      deckId: currentDeckId, sessionId: currentSessionId, slideNumber: slideIndex + 1,
+      locale: audience.locale === "en" ? "en" : "es"
+    }).catch(error => console.error("Unable to record slide download", error.code || error.name));
+  });
+
   socket.on("brand_mention:engagement", async (payload, acknowledge) => {
     const respond = typeof acknowledge === "function" ? acknowledge : () => {};
     if (currentRole !== "audience" || !currentAudienceId || currentFeatureAccess.capabilities?.[SPONSORS] === false) {
