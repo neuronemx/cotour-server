@@ -497,7 +497,7 @@
       const active = !permission.revokedAt && expiresAt > Date.now();
       const lastDay = new Date(expiresAt - 1).toLocaleDateString("es-MX");
       const item = make("li", [
-        permissionTitles.get(permission.deckId) || permission.deckId,
+        permission.deckId ? "Deck " + (permissionTitles.get(permission.deckId) || permission.deckId) : "Toda la cuenta",
         permissionFeatures[permission.capability] || permission.capability,
         "Hasta el " + lastDay,
         permission.revokedAt ? "Retirado" : active ? "Vigente" : "Vencido"
@@ -527,17 +527,17 @@
       status("temporaryPermissionStatus", error.message, true);
     } finally {
       businessAccount.disabled = false;
-      permissionSubmit.disabled = !permissionTitles.size;
+      permissionSubmit.disabled = false;
     }
   }
 
   permissionForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    const { deckId, capability, expiresOn } = permissionForm.elements;
+    const { capability, expiresOn } = permissionForm.elements;
     const expires = new Date(expiresOn.value + "T00:00:00");
     expires.setDate(expires.getDate() + 1);
     void updatePermissions("", "POST", {
-      deckId: deckId.value, capability: capability.value, expiresAt: expires.toISOString()
+      capability: capability.value, expiresAt: expires.toISOString()
     }, "Permiso otorgado.");
   });
 
@@ -650,14 +650,13 @@
     permissionFeatures = features;
     permissionPanel.hidden = !Object.keys(features).length;
     if (!permissionPanel.hidden) {
-      const { deckId, capability, expiresOn } = permissionForm.elements;
-      deckId.replaceChildren(option("", "Seleccionar Deck"), ...decks.map(({ id, title }) => option(id, title)));
+      const { capability, expiresOn } = permissionForm.elements;
       capability.replaceChildren(...Object.entries(features).map(([id, label]) => option(id, label)));
       const today = new Date();
       expiresOn.min = localDate(today);
       today.setDate(today.getDate() + 6);
       expiresOn.value = localDate(today);
-      permissionSubmit.disabled = !decks.length;
+      permissionSubmit.disabled = false;
       renderPermissions(permissions);
     }
     selectedDecks.length = 0;

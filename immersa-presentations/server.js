@@ -71,7 +71,7 @@ const { commercialEnabled, catalogError, demoFeatureAccess, productFeatureAccess
 const { BusinessBenefits } = require("./commercial/business-benefits");
 const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
 const { createCommercialRouter } = require("./commercial/http");
-const { DeckPermissions } = require("./commercial/deck-permissions");
+const { TemporaryPermissions } = require("./commercial/temporary-permissions");
 const { FULL_SESSION_ID, ROLE_CODES, fullSessionId, validRoomProof, roomState } = require("./commercial/full-room");
 const { createBetterAuthCompatibilityBridge } = require("./auth/better-auth-bridge");
 const { createProfileHandlers } = require("./profile-api");
@@ -245,7 +245,7 @@ const pulseRepository = pulseBetaEnabled && lifecyclePool ? new PulseRepository(
 const commercialRepository = lifecyclePool && commercialEnabled() ? new CommercialRepository(lifecyclePool) : null;
 const globalImpact = commercialRepository ? new GlobalImpactRepository(lifecyclePool, process.env.RAILWAY_ENVIRONMENT_ID) : null;
 const businessBenefits = commercialRepository ? new BusinessBenefits(lifecyclePool, commercialRepository) : null;
-const deckPermissions = commercialRepository ? new DeckPermissions(lifecyclePool) : null;
+const temporaryPermissions = commercialRepository ? new TemporaryPermissions(lifecyclePool) : null;
 const referralRepository = referralsEnabled() && lifecyclePool ? new ReferralRepository(lifecyclePool) : null;
 const referralProof = referralRepository ? createSessionProof(process.env.BETTER_AUTH_SECRET) : null;
 function decorateReferralPage(html, mode = "live") {
@@ -446,7 +446,7 @@ async function getStageFeatureAccess(deckId, link = null) {
     return {
       ...access,
       individualPulse,
-      ...(individualMedia?.[FX] === false && deckPermissions ? { temporaryFxUntil: await deckPermissions.activeUntil(deckId, FX) } : {}),
+      ...(individualMedia?.[FX] === false && temporaryPermissions ? { temporaryFxUntil: await temporaryPermissions.activeUntil(deckId, FX) } : {}),
       capabilities: { ...access.capabilities, ...individualCapabilities },
       features: { ...access.features, ...individualCapabilities }
     };
@@ -1784,21 +1784,30 @@ function invalidateBusinessDecks(ids) {
   }
 }
 
-function publishDeckPermission(deckId) {
-  void deckPermissions.activeUntil(deckId, FX).then((expiresAt) => {
+async function publishTemporaryPermission({ workspaceId, deckId }) {
+  try {
+    const deckIds = new Set(deckId === null ? await betterAuthCompatibilityBridge.listWorkspaceDeckIds(workspaceId) : [deckId]);
+    const expiryByDeck = new Map();
     for (const [roomKey, session] of sessions) {
-      if (session.deckId === deckId && session.temporaryFxEligible) {
+      if (!deckIds.has(session.deckId) || !session.temporaryFxEligible) continue;
+      if (!expiryByDeck.has(session.deckId)) {
+        expiryByDeck.set(session.deckId, temporaryPermissions.activeUntil(session.deckId, FX));
+      }
+      const expiresAt = await expiryByDeck.get(session.deckId);
+      if (sessions.get(roomKey) === session && session.temporaryFxEligible) {
         io.to(getRoleRoomKey(roomKey, "presenter")).emit("commercial:fx-until", expiresAt);
       }
     }
-  }).catch((error) => console.error("[commercial] No se pudo actualizar el permiso de FX", error.code || error.name));
+  } catch (error) {
+    console.error("[commercial] No se pudo actualizar el permiso de FX", error.code || error.name);
+  }
 }
 
 if (commercialRepository) {
   app.use(createCommercialRouter({
     repository: commercialRepository,
     businessBenefits,
-    deckPermissions,
+    temporaryPermissions,
     requireAccount,
     requirePage: betterAuthCompatibilityBridge.requirePageAuth(),
     requireAdmin: requireImmersaAdmin,
@@ -1809,7 +1818,7 @@ if (commercialRepository) {
     beforeFullSwitch,
     publishFullSwitch,
     onBusinessSeatChange: invalidateBusinessDecks,
-    onDeckPermissionChange: publishDeckPermission,
+    onTemporaryPermissionChange: publishTemporaryPermission,
     prepareDeck: async (deckId) => {
       try {
         const manifest = await readManifest(deckId);
@@ -3458,7 +3467,7 @@ io.on("connection", (socket) => {
       try {
         const resolved = await accessLinkHandlers.resolveRoleLink(roleToken, linkRole);
         if (resolved?.deck.deckId !== deckId || resolved?.accessLink.session_id !== sessionId) return false;
-        const expiresAt = await deckPermissions.activeUntil(deckId, FX);
+        const expiresAt = await temporaryPermissions.activeUntil(deckId, FX);
         return expiresAt > Date.now();
       } catch (error) {
         console.error("[commercial] No se pudo validar el permiso de FX", error.code || error.name);
