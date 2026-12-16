@@ -7,14 +7,16 @@ const { WorkspaceRepository } = require("../auth/workspace-repository");
 const { CAPABILITIES } = require("../auth/plan-features");
 const { PLAN_LIMITS } = require("../auth/plan-limits");
 const { baseCatalog, commercialEnabled, FLOATING_VIDEO, FX } = require("../commercial/catalog");
+const { DeckPermissions } = require("../commercial/deck-permissions");
 const { createMysqlPool } = require("../db/mysql");
 
-test("Beta applies catalog connections, media permissions and PULSE to new Individual accounts", {
+test("Beta applies catalog connections, PULSE and Deck-scoped FX to Individual accounts", {
   skip: !(process.env.IMMERSA_TEST_INDIVIDUAL_CONNECTIONS === "1" && commercialEnabled()),
   timeout: 20_000
 }, async () => {
   const pool = createMysqlPool();
   const repository = new WorkspaceRepository(pool);
+  const permissions = new DeckPermissions(pool);
   const legacyRepository = new WorkspaceRepository(pool, { env: {} });
   const catalog = structuredClone(baseCatalog);
   const individual = catalog.products.find(({ id }) => id === "individual");
@@ -32,7 +34,7 @@ test("Beta applies catalog connections, media permissions and PULSE to new Indiv
   const io = require(path.join(path.dirname(require.resolve("socket.io")), "../client-dist/socket.io.js"));
   const sockets = [];
 
-  async function join(event, role = "audience") {
+  async function join(event, role = "audience", targetDeck = deckId) {
     const socket = io(origin, { transports: ["websocket"], reconnection: false });
     sockets.push(socket);
     let timer;
@@ -42,7 +44,7 @@ test("Beta applies catalog connections, media permissions and PULSE to new Indiv
         socket.once("connect_error", reject);
         socket.once(event, resolve);
         socket.once("connect", () => socket.emit("join_presentation", {
-          role, deck: deckId, session: deckId, audienceId: randomUUID()
+          role, deck: targetDeck, session: targetDeck, audienceId: randomUUID()
         }));
       });
     } finally {
@@ -79,6 +81,35 @@ test("Beta applies catalog connections, media permissions and PULSE to new Indiv
     assert.equal(freeMedia[FX], false);
     assert.equal(freeMedia[CAPABILITIES.PULSE], false);
     await join("pulse:unavailable", "presenter");
+    const secondDeckId = deckId + "-second";
+    await repository.reserveDeck({ ...account, deckId: secondDeckId, sessionId: secondDeckId, sourceSizeBytes: 1024 });
+    const expiresAt = new Date(Date.now() + 60_000);
+    const grant = { workspaceId: workspace.id, deckId, capability: FX, expiresAt: expiresAt.toISOString(), actor: user.id };
+    await assert.rejects(permissions.grant({ ...grant, workspaceId: legacy.id }), { statusCode: 404 });
+    await permissions.grant(grant);
+    await permissions.grant(grant);
+    const grants = await permissions.list(workspace.id);
+    assert.equal(grants.length, 1);
+    const [permission] = grants;
+    assert.equal(permission.revokedAt, null);
+    assert.equal(await permissions.activeUntil(secondDeckId, FX), 0);
+    assert.equal(await permissions.activeUntil(deckId, FLOATING_VIDEO), 0);
+    const withGrant = await join("plan:features", "presenter");
+    assert.equal(withGrant.temporaryFxUntil, expiresAt.getTime());
+    assert.equal(withGrant.capabilities[FLOATING_VIDEO], false);
+    assert.equal((await join("plan:features", "presenter", secondDeckId)).temporaryFxUntil, 0);
+    await assert.rejects(permissions.revoke({ workspaceId: legacy.id, id: permission.id, actor: user.id }), { statusCode: 404 });
+    const revoke = { workspaceId: workspace.id, id: permission.id, actor: user.id };
+    assert.equal(await permissions.revoke(revoke), deckId);
+    assert.equal(await permissions.revoke(revoke), null);
+    assert.equal((await join("plan:features", "presenter")).temporaryFxUntil, 0);
+    assert.ok((await permissions.list(workspace.id))[0].revokedAt);
+    await permissions.grant(grant);
+    await pool.execute(
+      "UPDATE commercial_deck_permissions SET expires_at = UTC_TIMESTAMP(3) WHERE workspace_id = ? AND deck_id = ? AND revoked_at IS NULL",
+      [workspace.id, deckId]
+    );
+    assert.equal((await join("plan:features", "presenter")).temporaryFxUntil, 0);
     for (const socket of sockets.splice(0)) socket.disconnect();
 
     for (const [plan, limit] of [["SPEAKER", 75], ["SPEAKER_PRO", 150]]) {

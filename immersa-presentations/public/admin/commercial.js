@@ -289,6 +289,12 @@
   const businessContract = byId("businessContract");
   const businessEvent = byId("businessEvent");
   const businessTerms = byId("businessTerms");
+  const permissionPanel = byId("temporaryPermissions");
+  const permissionForm = byId("temporaryPermissionForm");
+  const permissionList = byId("temporaryPermissionList");
+  const permissionSubmit = permissionForm.querySelector("button");
+  let permissionTitles = new Map();
+  let permissionFeatures = {};
   const standalonePanel = byId("standaloneFull");
   const standaloneForm = byId("standaloneFullForm");
   const standaloneList = byId("standaloneFullList");
@@ -484,6 +490,57 @@
     return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
   }
 
+  function renderPermissions(permissions) {
+    permissionList.hidden = !permissions.length;
+    permissionList.replaceChildren(...permissions.map((permission) => {
+      const expiresAt = Date.parse(permission.expiresAt);
+      const active = !permission.revokedAt && expiresAt > Date.now();
+      const lastDay = new Date(expiresAt - 1).toLocaleDateString("es-MX");
+      const item = make("li", [
+        permissionTitles.get(permission.deckId) || permission.deckId,
+        permissionFeatures[permission.capability] || permission.capability,
+        "Hasta el " + lastDay,
+        permission.revokedAt ? "Retirado" : active ? "Vigente" : "Vencido"
+      ].join(" · "));
+      if (active) {
+        const button = make("button", "Retirar permiso");
+        button.type = "button";
+        button.addEventListener("click", () => updatePermissions(
+          "/" + encodeURIComponent(permission.id), "DELETE", undefined, "Permiso retirado."
+        ));
+        item.append(" ", button);
+      }
+      return item;
+    }));
+  }
+
+  async function updatePermissions(suffix, method, values, message) {
+    if (businessAccount.disabled || !businessAccount.value) return;
+    businessAccount.disabled = true;
+    permissionSubmit.disabled = true;
+    status("temporaryPermissionStatus", "");
+    try {
+      const result = await request(businessPath() + "/temporary-permissions" + suffix, method, values);
+      renderPermissions(result.permissions);
+      status("temporaryPermissionStatus", message);
+    } catch (error) {
+      status("temporaryPermissionStatus", error.message, true);
+    } finally {
+      businessAccount.disabled = false;
+      permissionSubmit.disabled = !permissionTitles.size;
+    }
+  }
+
+  permissionForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const { deckId, capability, expiresOn } = permissionForm.elements;
+    const expires = new Date(expiresOn.value + "T00:00:00");
+    expires.setDate(expires.getDate() + 1);
+    void updatePermissions("", "POST", {
+      deckId: deckId.value, capability: capability.value, expiresAt: expires.toISOString()
+    }, "Permiso otorgado.");
+  });
+
   function appendScheduleEditor(item, event, dateLabel) {
     if (!event.id || new Date(event.startsAt).getTime() <= Date.now()) return;
     const url = "/full/" + encodeURIComponent(businessAccount.value) + "/" + encodeURIComponent(event.id) + "/schedule";
@@ -586,9 +643,23 @@
     }
   });
 
-  function renderTerms({ terms, decks, seats, fullPlans, fullEvents }) {
+  function renderTerms({ terms, decks, seats, fullPlans, fullEvents, permissions = [], permissionFeatures: features = {} }) {
     const titles = new Map(decks.map(({ id, title }) => [id, title]));
     const titleFor = (id) => titles.get(id) || id;
+    permissionTitles = titles;
+    permissionFeatures = features;
+    permissionPanel.hidden = !Object.keys(features).length;
+    if (!permissionPanel.hidden) {
+      const { deckId, capability, expiresOn } = permissionForm.elements;
+      deckId.replaceChildren(option("", "Seleccionar Deck"), ...decks.map(({ id, title }) => option(id, title)));
+      capability.replaceChildren(...Object.entries(features).map(([id, label]) => option(id, label)));
+      const today = new Date();
+      expiresOn.min = localDate(today);
+      today.setDate(today.getDate() + 6);
+      expiresOn.value = localDate(today);
+      permissionSubmit.disabled = !decks.length;
+      renderPermissions(permissions);
+    }
     selectedDecks.length = 0;
     firstFullDeck.textContent = "";
     businessTerms.hidden = !terms.length;
@@ -629,6 +700,9 @@
     standalonePanel.hidden = true;
     businessTerms.hidden = true;
     seatPanel.hidden = true;
+    permissionPanel.hidden = true;
+    permissionPanel.open = false;
+    status("temporaryPermissionStatus", "");
     whiteLabelPanel.hidden = true;
     whiteLabelPanel.open = false;
     whiteLabelForm.hidden = true;
