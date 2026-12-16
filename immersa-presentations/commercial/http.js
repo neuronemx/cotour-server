@@ -4,11 +4,11 @@ const { constants: { MAX_LOGO_BYTES } } = require("../brand-mentions-api");
 const path = require("path");
 const { availableDemos, availableFullPlans, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
 const { validRoomProof } = require("./full-room");
-const { DECK_PERMISSION_FEATURES } = require("./deck-permissions");
+const { TEMPORARY_PERMISSION_FEATURES } = require("./temporary-permissions");
 
-function createCommercialRouter({ repository, businessBenefits, deckPermissions, requireAccount, requirePage, requireAdmin, demoDeckAvailable,
+function createCommercialRouter({ repository, businessBenefits, temporaryPermissions, requireAccount, requirePage, requireAdmin, demoDeckAvailable,
   listWorkspaceDeckIds, prepareDeck, beforeFullSwitch, publishFullSwitch, fullRoomState, describeFullDeck, onBusinessSeatChange,
-  onDeckPermissionChange }) {
+  onTemporaryPermissionChange }) {
   const router = express.Router();
   const run = (handler) => async (req, res) => {
     try {
@@ -59,30 +59,33 @@ function createCommercialRouter({ repository, businessBenefits, deckPermissions,
       const { workspaceId } = req.params;
       const [terms, seats, deckIds, fullEvents, { catalog }, permissions] = await Promise.all([
         businessBenefits.list(workspaceId), businessBenefits.listSeats(workspaceId), listWorkspaceDeckIds(workspaceId),
-        businessBenefits.listFullEvents(workspaceId), repository.readCatalog(), deckPermissions?.list(workspaceId)
+        businessBenefits.listFullEvents(workspaceId), repository.readCatalog(), temporaryPermissions?.list(workspaceId)
       ]);
       const fullPlans = availableFullPlans(catalog).map(({ id, name, conditions }) => ({
         id, name, connections: conditions.connections, validityDays: conditions.validityDays
       }));
       return res.json({
         terms, seats, decks: await Promise.all(deckIds.map(describeFullDeck)), fullEvents, fullPlans,
-        ...(deckPermissions ? { permissions, permissionFeatures: DECK_PERMISSION_FEATURES } : {})
+        ...(temporaryPermissions ? { permissions, permissionFeatures: TEMPORARY_PERMISSION_FEATURES } : {})
       });
     }));
-    if (deckPermissions) {
+    if (temporaryPermissions) {
       const permissionsPath = route + "/temporary-permissions";
       router.post(permissionsPath, ...admin, run(async (req, res) => {
         const { workspaceId } = req.params;
         const { deckId, capability, expiresAt } = req.body || {};
-        const changedDeck = await deckPermissions.grant({ workspaceId, deckId, capability, expiresAt, actor: req.accountContext.user.id });
-        onDeckPermissionChange?.(changedDeck);
-        return res.status(201).json({ permissions: await deckPermissions.list(workspaceId) });
+        if (deckId !== undefined) {
+          return res.status(400).json({ error: "Actualiza Comercial para otorgar el permiso a la cuenta." });
+        }
+        await temporaryPermissions.grant({ workspaceId, capability, expiresAt, actor: req.accountContext.user.id });
+        await onTemporaryPermissionChange?.({ workspaceId, deckId: null });
+        return res.status(201).json({ permissions: await temporaryPermissions.list(workspaceId) });
       }));
       router.delete(permissionsPath + "/:id", ...admin, run(async (req, res) => {
         const { workspaceId, id } = req.params;
-        const changedDeck = await deckPermissions.revoke({ workspaceId, id, actor: req.accountContext.user.id });
-        if (changedDeck) onDeckPermissionChange?.(changedDeck);
-        return res.json({ permissions: await deckPermissions.list(workspaceId) });
+        const change = await temporaryPermissions.revoke({ workspaceId, id, actor: req.accountContext.user.id });
+        if (change) await onTemporaryPermissionChange?.(change);
+        return res.json({ permissions: await temporaryPermissions.list(workspaceId) });
       }));
     }
     const whiteLabelPath = route + "/white-label";

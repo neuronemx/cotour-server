@@ -32,6 +32,17 @@
       <div class="commercial-row">
         <label>Cuenta <select id="businessAccount" disabled></select></label>
       </div>
+      <details id="temporaryPermissions" class="commercial-group" hidden>
+        <summary>Permisos temporales</summary>
+        <p>El permiso se aplica a todas las presentaciones Individual de esta cuenta, incluidos los Decks que se suban después.</p>
+        <form id="temporaryPermissionForm" class="commercial-row">
+          <label>Función <select name="capability" required></select></label>
+          <label>Último día de vigencia <input type="date" name="expiresOn" required></label>
+          <button type="submit" disabled>Otorgar permiso</button>
+        </form>
+        <ul id="temporaryPermissionList" hidden></ul>
+        <p id="temporaryPermissionStatus" role="status"></p>
+      </details>
       <form id="businessContract" class="commercial-row" hidden>
         <label>Inicio del contrato anual (UTC) <input name="startsOn" type="date" required></label>
         <label>Licencias contratadas <input name="licenseCount" type="number" min="1" max="4294967295" required></label>
@@ -48,18 +59,6 @@
         <button type="submit">Asignar evento anual</button>
       </form>
       <ul id="businessTerms" hidden></ul>
-      <details id="temporaryPermissions" class="commercial-group" hidden>
-        <summary>Permisos temporales</summary>
-        <p>Habilita una función para un Deck de Individual durante los días que elijas.</p>
-        <form id="temporaryPermissionForm" class="commercial-row">
-          <label>Deck <select name="deckId" required></select></label>
-          <label>Función <select name="capability" required></select></label>
-          <label>Último día de vigencia <input type="date" name="expiresOn" required></label>
-          <button type="submit" disabled>Otorgar permiso</button>
-        </form>
-        <ul id="temporaryPermissionList" hidden></ul>
-        <p id="temporaryPermissionStatus" role="status"></p>
-      </details>
       <div id="businessSeats" class="commercial-group" hidden>
         <h3>Asignaciones Business</h3>
         <form id="businessSeat" class="commercial-row">
@@ -131,6 +130,6 @@
       </details>
     </section>
   </main>
-  <script src="/admin/commercial.js?v=11"></script>
+  <script src="/admin/commercial.js?v=12"></script>
 </body>
 </html>
