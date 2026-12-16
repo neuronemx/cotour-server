@@ -4,9 +4,11 @@ const { constants: { MAX_LOGO_BYTES } } = require("../brand-mentions-api");
 const path = require("path");
 const { availableDemos, availableFullPlans, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
 const { validRoomProof } = require("./full-room");
+const { DECK_PERMISSION_FEATURES } = require("./deck-permissions");
 
-function createCommercialRouter({ repository, businessBenefits, requireAccount, requirePage, requireAdmin, demoDeckAvailable,
-  listWorkspaceDeckIds, prepareDeck, beforeFullSwitch, publishFullSwitch, fullRoomState, describeFullDeck, onBusinessSeatChange }) {
+function createCommercialRouter({ repository, businessBenefits, deckPermissions, requireAccount, requirePage, requireAdmin, demoDeckAvailable,
+  listWorkspaceDeckIds, prepareDeck, beforeFullSwitch, publishFullSwitch, fullRoomState, describeFullDeck, onBusinessSeatChange,
+  onDeckPermissionChange }) {
   const router = express.Router();
   const run = (handler) => async (req, res) => {
     try {
@@ -55,15 +57,34 @@ function createCommercialRouter({ repository, businessBenefits, requireAccount, 
     const route = "/api/admin/commercial/business/:workspaceId";
     router.get(route, ...admin, run(async (req, res) => {
       const { workspaceId } = req.params;
-      const [terms, seats, deckIds, fullEvents, { catalog }] = await Promise.all([
+      const [terms, seats, deckIds, fullEvents, { catalog }, permissions] = await Promise.all([
         businessBenefits.list(workspaceId), businessBenefits.listSeats(workspaceId), listWorkspaceDeckIds(workspaceId),
-        businessBenefits.listFullEvents(workspaceId), repository.readCatalog()
+        businessBenefits.listFullEvents(workspaceId), repository.readCatalog(), deckPermissions?.list(workspaceId)
       ]);
       const fullPlans = availableFullPlans(catalog).map(({ id, name, conditions }) => ({
         id, name, connections: conditions.connections, validityDays: conditions.validityDays
       }));
-      return res.json({ terms, seats, decks: await Promise.all(deckIds.map(describeFullDeck)), fullEvents, fullPlans });
+      return res.json({
+        terms, seats, decks: await Promise.all(deckIds.map(describeFullDeck)), fullEvents, fullPlans,
+        ...(deckPermissions ? { permissions, permissionFeatures: DECK_PERMISSION_FEATURES } : {})
+      });
     }));
+    if (deckPermissions) {
+      const permissionsPath = route + "/temporary-permissions";
+      router.post(permissionsPath, ...admin, run(async (req, res) => {
+        const { workspaceId } = req.params;
+        const { deckId, capability, expiresAt } = req.body || {};
+        const changedDeck = await deckPermissions.grant({ workspaceId, deckId, capability, expiresAt, actor: req.accountContext.user.id });
+        onDeckPermissionChange?.(changedDeck);
+        return res.status(201).json({ permissions: await deckPermissions.list(workspaceId) });
+      }));
+      router.delete(permissionsPath + "/:id", ...admin, run(async (req, res) => {
+        const { workspaceId, id } = req.params;
+        const changedDeck = await deckPermissions.revoke({ workspaceId, id, actor: req.accountContext.user.id });
+        if (changedDeck) onDeckPermissionChange?.(changedDeck);
+        return res.json({ permissions: await deckPermissions.list(workspaceId) });
+      }));
+    }
     const whiteLabelPath = route + "/white-label";
     const uploadLogo = multer({
       storage: multer.memoryStorage(), limits: { files: 1, fileSize: MAX_LOGO_BYTES, fields: 6, fieldSize: 1024 }

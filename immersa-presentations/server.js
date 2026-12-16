@@ -71,6 +71,7 @@ const { commercialEnabled, catalogError, demoFeatureAccess, productFeatureAccess
 const { BusinessBenefits } = require("./commercial/business-benefits");
 const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
 const { createCommercialRouter } = require("./commercial/http");
+const { DeckPermissions } = require("./commercial/deck-permissions");
 const { FULL_SESSION_ID, ROLE_CODES, fullSessionId, validRoomProof, roomState } = require("./commercial/full-room");
 const { createBetterAuthCompatibilityBridge } = require("./auth/better-auth-bridge");
 const { createProfileHandlers } = require("./profile-api");
@@ -244,6 +245,7 @@ const pulseRepository = pulseBetaEnabled && lifecyclePool ? new PulseRepository(
 const commercialRepository = lifecyclePool && commercialEnabled() ? new CommercialRepository(lifecyclePool) : null;
 const globalImpact = commercialRepository ? new GlobalImpactRepository(lifecyclePool, process.env.RAILWAY_ENVIRONMENT_ID) : null;
 const businessBenefits = commercialRepository ? new BusinessBenefits(lifecyclePool, commercialRepository) : null;
+const deckPermissions = commercialRepository ? new DeckPermissions(lifecyclePool) : null;
 const referralRepository = referralsEnabled() && lifecyclePool ? new ReferralRepository(lifecyclePool) : null;
 const referralProof = referralRepository ? createSessionProof(process.env.BETTER_AUTH_SECRET) : null;
 function decorateReferralPage(html, mode = "live") {
@@ -444,6 +446,7 @@ async function getStageFeatureAccess(deckId, link = null) {
     return {
       ...access,
       individualPulse,
+      ...(individualMedia?.[FX] === false && deckPermissions ? { temporaryFxUntil: await deckPermissions.activeUntil(deckId, FX) } : {}),
       capabilities: { ...access.capabilities, ...individualCapabilities },
       features: { ...access.features, ...individualCapabilities }
     };
@@ -1781,10 +1784,21 @@ function invalidateBusinessDecks(ids) {
   }
 }
 
+function publishDeckPermission(deckId) {
+  void deckPermissions.activeUntil(deckId, FX).then((expiresAt) => {
+    for (const [roomKey, session] of sessions) {
+      if (session.deckId === deckId && session.temporaryFxEligible) {
+        io.to(getRoleRoomKey(roomKey, "presenter")).emit("commercial:fx-until", expiresAt);
+      }
+    }
+  }).catch((error) => console.error("[commercial] No se pudo actualizar el permiso de FX", error.code || error.name));
+}
+
 if (commercialRepository) {
   app.use(createCommercialRouter({
     repository: commercialRepository,
     businessBenefits,
+    deckPermissions,
     requireAccount,
     requirePage: betterAuthCompatibilityBridge.requirePageAuth(),
     requireAdmin: requireImmersaAdmin,
@@ -1795,6 +1809,7 @@ if (commercialRepository) {
     beforeFullSwitch,
     publishFullSwitch,
     onBusinessSeatChange: invalidateBusinessDecks,
+    onDeckPermissionChange: publishDeckPermission,
     prepareDeck: async (deckId) => {
       try {
         const manifest = await readManifest(deckId);
@@ -2977,6 +2992,7 @@ io.on("connection", (socket) => {
   let currentRole = null;
   let currentSessionId = null;
   let currentDeckId = null;
+  let currentRoleToken = "";
   let currentAudienceId = null;
   let currentFeatureAccess = featureAccessForPlan("FREE");
   let currentBusinessAccessVersion;
@@ -3153,6 +3169,7 @@ io.on("connection", (socket) => {
     currentRole = role;
     currentSessionId = joinedSessionId;
     currentDeckId = joinedDeckId;
+    currentRoleToken = typeof liveShopToken === "string" ? liveShopToken : "";
     let session = getSessionByRoomKey(currentRoomKey);
     try {
       if (session && isSessionInactive(session, Date.now(), SESSION_INACTIVITY_MS)) {
@@ -3172,6 +3189,7 @@ io.on("connection", (socket) => {
     if (currentCommercialDemo) session.commercialDemo = currentCommercialDemo;
     if (currentFeatureAccess.commercialEvent) session.commercialEventAccess = currentFeatureAccess;
     session.commercialBusinessAccess = currentFeatureAccess.commercialBusiness ? currentFeatureAccess : null;
+    session.temporaryFxEligible = currentFeatureAccess.temporaryFxUntil !== undefined;
     if (session.slideRevision !== slideRevision) {
       session.slideRevision = slideRevision;
       session.presenterSlideIndex = 0;
@@ -3426,10 +3444,26 @@ io.on("connection", (socket) => {
       emitState(currentRoomKey, session);
     };
     const commercialProduct = currentCommercialDemo || currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness;
-    const canPlayResource = (resource) => {
+    const role = currentRole;
+    const sessionId = currentSessionId;
+    const deckId = currentDeckId;
+    const roleToken = currentRoleToken;
+    const stillInRoom = () => socket.connected && currentRoomKey === globalContext.roomKey && currentRole === role;
+    const canPlayResource = async (resource) => {
       if (resource.type !== "video") return true;
       const capability = isAudiovisualFx(resource) ? FX : FLOATING_VIDEO;
-      return currentFeatureAccess.capabilities[capability] ?? !commercialProduct;
+      if (currentFeatureAccess.capabilities[capability] ?? !commercialProduct) return true;
+      if (capability !== FX || currentFeatureAccess.temporaryFxUntil === undefined || !roleToken) return false;
+      const linkRole = role === "presenter" ? "speaker" : role;
+      try {
+        const resolved = await accessLinkHandlers.resolveRoleLink(roleToken, linkRole);
+        if (resolved?.deck.deckId !== deckId || resolved?.accessLink.session_id !== sessionId) return false;
+        const expiresAt = await deckPermissions.activeUntil(deckId, FX);
+        return expiresAt > Date.now();
+      } catch (error) {
+        console.error("[commercial] No se pudo validar el permiso de FX", error.code || error.name);
+        return false;
+      }
     };
 
     if (action === "select" || action === "select-playlist") {
@@ -3437,7 +3471,7 @@ io.on("connection", (socket) => {
       const localResource = (session.localAudiovisual || []).find((item) => String(item.id) === requestedId);
       const playlistItems = action === "select-playlist" && requestedType ? localPlaylistItems(session, payload.playlistId, requestedType) : [];
       const resource = playlistItems[0] || localResource || remoteResource;
-      if (!resource || !canPlayResource(resource)) return;
+      if (!resource) return;
       if (resource === remoteResource) {
         try {
           const configuration = await deckInteractionHandlers.readDeckConfig(session.deckId);
@@ -3446,6 +3480,7 @@ io.on("connection", (socket) => {
           return;
         }
       }
+      if (!await canPlayResource(resource) || !stillInRoom()) return;
       const type = resource.type;
       const current = channels[type];
       const savedVolume = Number(session.audiovisualVolume);
@@ -3497,7 +3532,7 @@ io.on("connection", (socket) => {
       publish();
       return;
     }
-    if (!canPlayResource(current.resource)) return;
+    if (!await canPlayResource(current.resource) || !stillInRoom() || channels[type] !== current) return;
 
     const now = Date.now();
     const currentPosition = current.status === "playing" && current.startedAt ? Math.max(0, Number(current.position || 0) + ((now - current.startedAt) / 1000)) : Number(current.position || 0);
