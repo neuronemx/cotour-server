@@ -99,6 +99,7 @@ class PulseRuntime {
     this.scoreBeforeTutorial = null;
     this.tutorialViewers = new Map();
     this.playback = null;
+    this.media = {};
     this.lastSampleAt = at;
     this.lastIntegratedAt = at;
     this.visible = 0;
@@ -203,6 +204,9 @@ class PulseRuntime {
     for (const id of this.attendees.keys()) this.collector.chunk.attendees.add(this.key(id));
     this.setSlide(slide, at);
     this.sample(at);
+    for (const current of Object.values(this.media)) {
+      if (current) this.marker(current.kind, at, { label: current.label, phase: "start" });
+    }
   }
 
   finish(at = this.now()) {
@@ -280,9 +284,23 @@ class PulseRuntime {
     }
   }
 
-  marker(kind, at = this.now()) {
+  setMedia(video, live, at = this.now()) {
+    for (const [channel, next] of [["video", video], ["live", live]]) {
+      const previous = this.media[channel];
+      if (previous?.kind === next?.kind && previous?.label === next?.label) continue;
+      if (previous) this.marker(previous.kind, at, { label: previous.label, phase: "end" });
+      if (next) this.marker(next.kind, at, { label: next.label, phase: "start" });
+      this.media[channel] = next;
+    }
+  }
+
+  marker(kind, at = this.now(), { label, phase } = {}) {
     if (!this.collector || this.collector.chunk.markers.length >= 120) return;
-    this.collector.chunk.markers.push({ kind, at });
+    this.collector.chunk.markers.push({
+      kind, at,
+      ...(typeof label === "string" && label.trim() ? { label: label.trim().slice(0, 100) } : {}),
+      ...(phase ? { phase } : {})
+    });
   }
 
   saveScore(exposure, at) {

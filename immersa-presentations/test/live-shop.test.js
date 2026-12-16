@@ -72,7 +72,7 @@ test("the editable catalog persists changes per Deck, protects hidden images and
   assert.equal(productsForClient("deck-a", free).some(product => product.id === "curso"), false);
 });
 
-function harness() {
+function harness(onSimulation) {
   const sent = [];
   const sessions = new Map();
   const runtime = createLiveShopRuntime({
@@ -88,6 +88,7 @@ function harness() {
     getSession: key => sessions.get(key),
     authorize: async (_socket, _context, token) => token === "allowed",
     touch() {},
+    onSimulation,
     celebrationGap: 0
   });
 
@@ -186,20 +187,23 @@ test("magic coupons reveal their secret product only within the assigned wave", 
 });
 
 test("simulations validate the active session and products and count a retried purchase once", async () => {
-  const h = harness();
+  const simulations = [];
+  const h = harness(async (context, receipt) => simulations.push({ room: context.roomKey, ...receipt }));
   const speaker = await h.client("presenter");
   const unauthenticated = await h.client("presenter", "room-a", "wrong-token");
   const audience = await h.client("audience");
   const other = await h.client("audience", "room-b");
   const state = audience.session.liveShop;
-  const order = { requestId: randomUUID(), instance: state.instance, lines: [{ id: "book", quantity: 3 }] };
+  const order = { requestId: randomUUID(), instance: state.instance, lines: [{ id: "book", quantity: 3, priceCents: 1 }] };
   assert.equal((await unauthenticated.control("toggle", true)).ok, false);
   assert.equal((await audience.buy(order)).ok, false);
   assert.equal((await speaker.control("toggle", true)).ok, true);
   assert.equal((await audience.buy({ ...order, lines: [{ id: "hidden", quantity: 1 }] })).ok, false);
   assert.equal((await other.buy(order)).ok, false);
-  assert.equal((await audience.buy(order)).ok, true);
-  assert.equal((await audience.buy(order)).ok, true);
+  assert.deepEqual(await Promise.all([audience.buy(order), audience.buy(order)]), [{ ok: true }, { ok: true }]);
+  assert.deepEqual(simulations, [{
+    room: "room-a", receiptKey: JSON.stringify([audience.audienceId, order.requestId]), units: 3, amountCents: 3000
+  }]);
   assert.equal(state.count, 1);
   assert.equal(other.session.liveShop.count, 0);
   assert.deepEqual(h.sent.find(message => message.event === "live-shop:celebration"), {

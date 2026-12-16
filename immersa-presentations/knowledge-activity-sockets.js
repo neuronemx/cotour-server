@@ -120,7 +120,7 @@ function createKnowledgeActivitySocketHandlers({
           definitionId: definitionId || definition_id,
           category
         });
-        pulseMarker?.(context, execution.category === "assessment" ? "evaluation" : "trivia");
+        pulseMarker?.(context, execution.category === "assessment" ? "evaluation" : "trivia", execution.title);
         socket.emit("interaction:execution:opened", roleState(execution, context.role));
       } catch (error) {
         reject(socket, "interaction:execution:open", error);

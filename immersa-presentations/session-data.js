@@ -1,10 +1,12 @@
 const { createHash } = require("node:crypto");
 
 class SessionDataRepository {
-  constructor(pool, metrics, engagement) {
+  constructor(pool, metrics, engagement, { shopMetrics = false, pulse = null } = {}) {
     this.pool = pool;
     this.metrics = metrics;
     this.engagement = engagement;
+    this.shopMetrics = shopMetrics;
+    this.pulse = pulse;
     this.rafflePending = new Map();
     this.raffleWinners = new Map();
     this.flushing = null;
@@ -79,8 +81,32 @@ class SessionDataRepository {
     }));
   }
 
+  async recordShopSimulation({ deckId, sessionId, presentationSessionId }, { receiptKey, units, amountCents }) {
+    if (!presentationSessionId) return;
+    const receiptId = createHash("sha256").update(receiptKey).digest("hex");
+    await this.pool.execute(
+      `INSERT INTO presentation_shop_simulations (presentation_session_id, receipt_id, units, amount_cents)
+       SELECT id, ?, ?, ? FROM presentation_sessions
+       WHERE id = ? AND deck_id = ? AND source_session_id = ? AND recording_started_at IS NOT NULL
+       ON DUPLICATE KEY UPDATE receipt_id = VALUES(receipt_id)`,
+      [receiptId, units, amountCents, presentationSessionId, deckId, sessionId]
+    );
+  }
+
+  async shopResults(deckId, session) {
+    const [[row]] = await this.pool.execute(
+      `SELECT COUNT(*) AS purchases, SUM(units) AS units, SUM(amount_cents) AS amount_cents
+       FROM presentation_shop_simulations WHERE presentation_session_id = ?`, [session.id]
+    );
+    if (Number(row.purchases)) {
+      return { purchases: Number(row.purchases), units: Number(row.units), amountCents: Number(row.amount_cents) };
+    }
+    const historical = session.hasPulse ? await this.pulse?.details(deckId, session.id) : null;
+    return historical?.counts?.demoPurchase ? { observedPurchases: historical.counts.demoPurchase } : null;
+  }
+
   async summary(deckId, sessionId) {
-    const sessions = await this.metrics.listDeckSessions(deckId);
+    const sessions = await this.metrics.listDeckSessions(deckId, { includePulse: Boolean(this.shopMetrics && this.pulse) });
     const session = sessions.find(s => s.id === sessionId);
     if (!session) return null;
     const [knowledge] = await this.pool.execute(
@@ -119,6 +145,7 @@ class SessionDataRepository {
     const maximum = estimatedRaffle ? Math.min(session.participants.connected, ids.size + estimatedRaffle.participantsEstimate) : ids.size;
     return {
       ...session, deckId, slideDownloads: await this.slideDownloads(sessionId), recordedSince: (await this.engagement.session(deckId, sessionId))?.engagement_started_at,
+      ...(this.shopMetrics ? { shop: await this.shopResults(deckId, session) } : {}),
       participation: { active: ids.size, percentage: session.participants.connected ? Math.round(ids.size / session.participants.connected * 100) : 0,
         ...(estimatedRaffle ? { estimated: true, minimum, maximum, percentageMinimum: Math.round(minimum / session.participants.connected * 100),
           percentageMaximum: Math.round(maximum / session.participants.connected * 100) } : {}) },

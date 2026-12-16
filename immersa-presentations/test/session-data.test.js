@@ -64,3 +64,25 @@ test("Repeated draws keep every confirmed winner through close", () => {
   repository.releaseSession(context);
   assert.equal(repository.raffleWinners.size,0);
 });
+
+test("simulated receipts belong to the recording and historical Pulse counts carry no amount", async () => {
+  const queries = [];
+  let result = { purchases: 1, units: 2, amount_cents: 0 };
+  const repository = new SessionDataRepository({
+    async execute(sql, params) {
+      queries.push({ sql, params });
+      return [[result]];
+    }
+  }, {}, {}, { pulse: { async details() { return { counts: { demoPurchase: 2 } }; } } });
+  const context = { deckId: "deck", sessionId: "room", presentationSessionId: "recording" };
+  const receipt = { receiptKey: "purchase-1", units: 2, amountCents: 0 };
+  await repository.recordShopSimulation({ ...context, presentationSessionId: null }, receipt);
+  assert.equal(queries.length, 0);
+  await repository.recordShopSimulation(context, receipt);
+  assert.match(queries[0].sql, /WHERE id = \? AND deck_id = \? AND source_session_id = \?/);
+  assert.deepEqual(queries[0].params.slice(1), [2, 0, "recording", "deck", "room"]);
+  assert.deepEqual(await repository.shopResults("deck", { id: "recording", hasPulse: true }), { purchases: 1, units: 2, amountCents: 0 });
+  result = { purchases: 0 };
+  assert.deepEqual(await repository.shopResults("deck", { id: "older", hasPulse: true }), { observedPurchases: 2 });
+  assert.equal(await repository.shopResults("deck", { id: "none" }), null);
+});

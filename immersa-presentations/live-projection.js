@@ -10,14 +10,19 @@ function createLiveProjection({ onAirChanged } = {}) {
       projections.set(room, { owner, onAir: false });
       return true;
     },
-    markOnAir(sessionId, deckId, owner) {
+    markOnAir(sessionId, deckId, owner, kind = "live") {
       const current = projections.get(key(sessionId, deckId));
       if (!current || current.owner !== owner || current.onAir) return;
       current.onAir = true;
+      current.kind = kind;
       onAirChanged?.(sessionId, deckId);
     },
     isOnAir(sessionId, deckId) {
       return projections.get(key(sessionId, deckId))?.onAir === true;
+    },
+    onAirKind(sessionId, deckId) {
+      const current = projections.get(key(sessionId, deckId));
+      return current?.onAir ? current.kind : null;
     },
     release(sessionId, deckId, owner) {
       const room = key(sessionId, deckId);
