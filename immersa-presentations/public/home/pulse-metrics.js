@@ -317,7 +317,7 @@
       const response = await fetch(url, { cache: "no-store", signal: current.signal });
       if (request !== current) return;
       if (response.status === 404) {
-        status.textContent = "Esta sesión todavía no tiene registros de PULSE.";
+        clear();
         return;
       }
       if (!response.ok) throw new Error("PULSE no disponible");

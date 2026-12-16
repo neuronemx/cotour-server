@@ -186,7 +186,11 @@
       window.ImmersaPulseMetrics?.clear();
       return;
     }
-    if (canReadPulse) void window.ImmersaPulseMetrics?.load(activeDeck.deckId, session.id);
+    if (canReadPulse && session.hasPulse !== false) {
+      void window.ImmersaPulseMetrics?.load(activeDeck.deckId, session.id);
+    } else {
+      window.ImmersaPulseMetrics?.clear();
+    }
     const card = renderSession(session);
     sessionsHost.append(card);
     const body = card.querySelector(".basic-metrics-session-body");

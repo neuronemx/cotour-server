@@ -110,6 +110,23 @@ test("basic metrics combine session, attendance, polls and Q&A", async () => {
   assert.deepEqual(session.polls[0].options.map((option) => option.percentage), [60, 40]);
   assert.deepEqual(session.qna, { received: 7, projected: 3 });
   assert.deepEqual(session.reactions, { total: 85, byEmoji: { "❤️": 85 } });
+  assert.equal(Object.hasOwn(session, "hasPulse"), false);
+});
+
+test("Beta lists PULSE availability per session alongside basic metrics", async () => {
+  const repository = new PresentationMetricsRepository({
+    async execute(sql, params) {
+      if (!/FROM presentation_sessions ps/.test(sql)) return [[]];
+      assert.match(sql, /EXISTS\s*\(\s*SELECT 1 FROM presentation_pulse_checkpoints pc WHERE pc.presentation_session_id = ps.id/);
+      assert.deepEqual(params, ["deck-1"]);
+      return [[{ id: "session-with-pulse", has_pulse: 1 }, { id: "session-without-pulse", has_pulse: 0 }]];
+    }
+  });
+  const sessions = await repository.listDeckSessions("deck-1", { includePulse: true });
+  assert.deepEqual(sessions.map(({ id, hasPulse }) => [id, hasPulse]), [
+    ["session-with-pulse", true],
+    ["session-without-pulse", false]
+  ]);
 });
 
 test("server exposes Speaker basic metrics only through deck ownership and plan capability", () => {
