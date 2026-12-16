@@ -7,68 +7,82 @@
   background: #fff;
   color: var(--ink);
 }
-.pulse-metrics h4, .pulse-metrics h5 { margin: 0 0 10px; font-family: var(--font-display); }
+.pulse-metrics h4 { margin: 0 0 10px; font-family: var(--font-display); }
 .pulse-metrics p { margin: 0; font-size: 12px; color: var(--muted); }
 .pulse-metrics p:empty { display: none; }
-.pulse-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(122px, 1fr)); gap: 8px; margin: 0; }
+.pulse-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .pulse-stats div { padding: 9px 10px; border-radius: 8px; background: #f4f5fb; }
 .pulse-stats dt { font-size: 11px; color: #525978; }
 .pulse-stats dd { font-weight: 700; font-size: 15px; margin: 2px 0 0; }
-.pulse-chart-frame { position: relative; margin-top: 14px; }
-.pulse-chart { display: block; width: 100%; height: 205px; }
-.pulse-timeline { font-size: 12px; color: #525978; }
-.pulse-timeline ol { max-height: 160px; overflow: auto; padding-left: 28px; }
-.pulse-timeline li { line-height: 1.6; }
-.pulse-slides { display: grid; gap: 8px; margin-top: 15px; }
-.pulse-slides h5 { margin: 0; }
-.pulse-slide { border: 1px solid var(--line); border-radius: 10px; }
-.pulse-slide-header { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 9px; }
-.pulse-slide-header::after {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border: solid #596080;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-  margin-inline: auto 6px;
+.pulse-stats .pulse-stat-temperature {
+  background: color-mix(in srgb, var(--pulse-temperature) 14%, #fff);
+  box-shadow: inset 3px 0 var(--pulse-temperature);
 }
-.pulse-slide[open] .pulse-slide-header::after { transform: rotate(225deg); }
-.pulse-slide-header img { width: 68px; height: 44px; border-radius: 4px; object-fit: contain; background: #eef0f8; }
-.pulse-slide-header div { display: grid; gap: 2px; font-size: 12px; }
-.pulse-slide-header span, .pulse-slide-header small { color: #525978; }
-.pulse-slide .pulse-stats { padding: 0 9px 9px; }
+.pulse-stat-temperature dt { color: color-mix(in srgb, var(--pulse-temperature) 55%, #171a35); }
 
-.pulse-heatmap-target {
+.pulse-chart-frame {
+  display: block;
+  position: relative;
+  width: 100%;
+  margin-top: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: zoom-in;
+}
+.pulse-chart-frame:focus-visible, .pulse-chart-dismiss:focus-visible { outline: 2px solid #7057ff; outline-offset: 3px; }
+.pulse-chart-expand-label {
   position: absolute;
-  height: 28px;
-  transform: translateY(50%);
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
+  inset: 0 2px auto auto;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #f4f5fb;
+  color: #525978;
+  font: 600 11px var(--font-body, Inter, sans-serif);
 }
-.pulse-heatmap-detail {
-  margin: 0 16px 12px 34px;
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-}
-.pulse-heatmap-detail label { color: #525978; font-size: 11px; }
-.pulse-heatmap-detail select {
-  min-width: 0;
-  max-width: 100%;
-  min-height: 36px;
-  width: max-content;
-  padding: 5px 8px;
-  border: 1px solid #d9deec;
-  border-radius: 7px;
+.pulse-chart { display: block; width: 100%; height: 205px; }
+
+.pulse-chart-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
   background: #fff;
-  color: #171a35;
-  font: inherit;
-  font-size: 12px;
+  color: var(--ink, #171a35);
 }
-.pulse-heatmap-detail > div { grid-column: 1 / -1; }
-.pulse-heatmap-detail .pulse-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-@media (max-width: 420px) {
-  .pulse-heatmap-detail .pulse-stats div { padding-inline: 6px; }
+.pulse-chart-expanded {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: clamp(12px, 3vw, 36px);
+  background: #fff;
+}
+.pulse-chart-expanded header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pulse-chart-expanded h2 { margin: 0; font: 700 clamp(18px, 3vw, 28px) var(--font-display, Inter, sans-serif); }
+.pulse-chart-expanded .pulse-chart { height: 100%; }
+.pulse-chart-dismiss {
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: #f4f5fb;
+  color: #171a35;
+  font: 400 28px/1 Arial, sans-serif;
+  cursor: pointer;
 }
