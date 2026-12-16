@@ -4,26 +4,14 @@
   const content = section.querySelector("[data-pulse-content]");
   const status = section.querySelector("[role=status]");
   const number = new Intl.NumberFormat("es-MX", { maximumFractionDigits: 1 });
-  const activityNames = {
-    poll: "Encuesta", trivia: "Trivia", evaluation: "Evaluación", raffle: "Sorteo",
-    video: "Video", live: "LIVE", fx: "FX"
-  };
-  const interactionNames = {
-    poll: "Respuestas a encuestas", trivia: "Respuestas a trivias", evaluation: "Respuestas a evaluaciones",
-    raffle: "Participaciones en sorteos", game: "Participaciones en juegos", resource: "Recursos consultados",
-    link: "Enlaces abiertos", sponsor: "Clics en patrocinadores", product: "Exploración de producto",
-    cart: "Productos agregados al carrito", coupon: "Cupones reclamados", purchase: "Compras confirmadas",
-    demoPurchase: "Compras simuladas", referral: "Invitaciones de referido aceptadas"
-  };
   const heatScale = [
     [0, [38, 132, 237]], [36, [21, 166, 120]],
     [64, [190, 132, 21]], [100, [211, 52, 87]]
   ];
-  const chartInsets = { left: 34, right: 16, bottom: 26 };
-  const sampleInterval = 5000;
   const maxSampleGap = 11000;
   let request;
-  let observer;
+  let stopRedrawing;
+  let closeFullscreenChart;
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -44,8 +32,12 @@
 
   function statGrid(rows) {
     const grid = element("dl", undefined, "pulse-stats");
-    for (const [name, value] of rows) {
+    for (const [name, value, color] of rows) {
       const cell = element("div");
+      if (color) {
+        cell.className = "pulse-stat-temperature";
+        cell.style.setProperty("--pulse-temperature", color);
+      }
       cell.append(element("dt", name), element("dd", value));
       grid.append(cell);
     }
@@ -78,81 +70,15 @@
     return { width, height, ctx };
   }
 
-  function renderHeatmap(data, start, end) {
-    const target = element("div", undefined, "pulse-heatmap-target");
-    target.setAttribute("aria-hidden", "true");
-    target.style.inset = "auto " + chartInsets.right + "px " + chartInsets.bottom + "px " + chartInsets.left + "px";
-    const detail = element("div", undefined, "pulse-heatmap-detail");
-    const label = element("label", "Exposición");
-    label.htmlFor = "pulseHeatmapPeriod";
-    const select = element("select");
-    select.id = label.htmlFor;
-    for (const [index, period] of data.periods.entries()) {
-      const at = clock(period.startedAt - start) + "–" + clock(period.endedAt - start);
-      select.add(new Option("Slide " + period.slide + " · " + at, String(index)));
-    }
-    const stats = element("div");
-    stats.setAttribute("aria-live", "polite");
-    detail.append(label, select, stats);
-
-    function drawAxis(ctx, x, baseline) {
-      const left = x(start), width = x(end) - left;
-      const height = 6, top = baseline - height / 2;
-      ctx.save();
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(left, top, width, height, height / 2);
-      else ctx.rect(left, top, width, height);
-      ctx.clip();
-      ctx.fillStyle = "#e5e7f2";
-      ctx.fillRect(left, top, width, height);
-      data.samples.forEach((sample, index) => {
-        if (!Number.isFinite(sample.value)) return;
-        const next = data.samples[index + 1]?.at ?? end;
-        const until = Math.min(end, next - sample.at > maxSampleGap ? sample.at + sampleInterval : next);
-        const from = Math.round(x(sample.at));
-        const span = Math.round(x(until)) - from;
-        if (span <= 0) return;
-        ctx.fillStyle = temperatureColor(sample.value);
-        ctx.fillRect(from, top, span, height);
-      });
-      ctx.fillStyle = "#ffffffb3";
-      for (const period of data.periods) {
-        if (period.startedAt > start) ctx.fillRect(Math.round(x(period.startedAt)), top, 1, height);
-      }
-      ctx.restore();
-    }
-
-    function showPeriod() {
-      const period = data.periods[select.selectedIndex];
-      stats.replaceChildren(statGrid([
-        ["Promedio", format(period.average)],
-        ["Pico", format(period.peak)],
-        ["Reacciones", format(period.reactions)]
-      ]));
-    }
-
-    target.addEventListener("click", event => {
-      const bounds = target.getBoundingClientRect();
-      if (!bounds.width) return;
-      const fraction = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
-      const at = start + fraction * (end - start);
-      const index = data.periods.findIndex(period => at >= period.startedAt && (at < period.endedAt || at === end && period.endedAt === end));
-      if (index < 0 || index === select.selectedIndex) return;
-      select.selectedIndex = index;
-      showPeriod();
-    });
-    select.addEventListener("change", showPeriod);
-    showPeriod();
-    return { target, detail, drawAxis };
-  }
-
-  function draw(canvas, data, start, end, drawAxis) {
+  function draw(canvas, samples, start, end, expanded = false) {
     const viewport = prepareCanvas(canvas);
     if (!viewport) return;
     const { ctx, width, height } = viewport;
-    ctx.font = "11px Inter, sans-serif";
-    const left = chartInsets.left, right = width - chartInsets.right;
-    const top = 21, bottom = height - chartInsets.bottom;
+    ctx.font = (expanded ? 16 : 11) + "px Inter, sans-serif";
+    const left = expanded ? 42 : 34;
+    const right = width - (expanded ? 28 : 18);
+    const top = expanded ? 18 : 26;
+    const bottom = height - (expanded ? 36 : 24);
     const span = Math.max(1, end - start);
     const x = at => left + (right - left) * (at - start) / span;
     const y = value => bottom - (bottom - top) * value / 100;
@@ -167,33 +93,14 @@
       ctx.lineTo(right, y(value));
       ctx.stroke();
     }
-    data.periods.forEach((period, index) => {
-      const from = x(period.startedAt), to = x(period.endedAt);
-      ctx.fillStyle = index % 2 ? "#f3f0fe" : "#eef5ff";
-      ctx.globalAlpha = 0.65;
-      ctx.fillRect(from, top, Math.max(1, to - from), bottom - top);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = "#5c6180";
-      ctx.fillRect(from, top, 1, bottom - top);
-      if (to - from > 45) {
-        ctx.textAlign = "left";
-        ctx.fillText("Slide " + period.slide, from + 4, top - 9);
-      }
-    });
-    ctx.fillStyle = "#a86621";
-    for (const marker of data.markers) {
-      ctx.beginPath();
-      ctx.arc(x(marker.at), bottom + (drawAxis ? 7 : 3), 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
     const gradient = ctx.createLinearGradient(0, bottom, 0, top);
     for (const [value, channels] of heatScale) gradient.addColorStop(value / 100, rgb(channels));
     ctx.strokeStyle = gradient;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = expanded ? 3 : 2.5;
     ctx.lineJoin = "round";
     ctx.beginPath();
     let previous;
-    for (const sample of data.samples) {
+    for (const sample of samples) {
       if (sample.value === null) {
         previous = undefined;
         continue;
@@ -207,99 +114,127 @@
       previous = sample;
     }
     ctx.stroke();
-    drawAxis?.(ctx, x, bottom);
-    const ticks = width < 380 ? 3 : 5;
+    const ticks = width < 380 ? 3 : expanded && width > 800 ? 9 : 5;
     ctx.fillStyle = "#555d77";
     ctx.textAlign = "center";
     for (let i = 0; i < ticks; i += 1) {
       const at = start + span * i / (ticks - 1);
-      ctx.fillText(clock(at - start), x(at), bottom + 16);
+      ctx.fillText(clock(at - start), x(at), bottom + (expanded ? 22 : 15));
+    }
+  }
+
+  function watchChart(canvas, redraw) {
+    if (window.ResizeObserver) {
+      const observer = new ResizeObserver(redraw);
+      observer.observe(canvas);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", redraw);
+    return () => window.removeEventListener("resize", redraw);
+  }
+
+  function expandChart(opener, renderChart) {
+    if (closeFullscreenChart) return;
+    const dialog = element("dialog", undefined, "pulse-chart-dialog");
+    dialog.setAttribute("aria-labelledby", "pulseFullscreenTitle");
+    const pane = element("div", undefined, "pulse-chart-expanded");
+    const toolbar = element("header");
+    const title = element("h2", "PULSE");
+    title.id = "pulseFullscreenTitle";
+    const dismiss = element("button", "×", "pulse-chart-dismiss");
+    dismiss.type = "button";
+    dismiss.setAttribute("aria-label", "Cerrar gráfica ampliada");
+    const canvas = element("canvas", undefined, "pulse-chart");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "Evolución de la temperatura de la audiencia durante la sesión");
+    toolbar.append(title, dismiss);
+    pane.append(toolbar, canvas);
+    dialog.append(pane);
+
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+    let wasFullscreen = false;
+    const redraw = () => renderChart(canvas, true);
+    const stop = watchChart(canvas, redraw);
+    const close = () => {
+      if (closeFullscreenChart !== close) return;
+      closeFullscreenChart = undefined;
+      listeners.abort();
+      stop();
+      if (fullscreenElement() === pane) {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) Promise.resolve(exit.call(document)).catch(() => {});
+      }
+      dialog.close();
+      dialog.remove();
+      if (opener.isConnected) opener.focus({ preventScroll: true });
+    };
+    closeFullscreenChart = close;
+    dismiss.addEventListener("click", close, options);
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      close();
+    }, options);
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }, options);
+
+    const syncFullscreen = () => {
+      if (fullscreenElement() === pane) wasFullscreen = true;
+      else if (wasFullscreen) close();
+    };
+    document.addEventListener("fullscreenchange", syncFullscreen, options);
+    document.addEventListener("webkitfullscreenchange", syncFullscreen, options);
+    document.body.append(dialog);
+    dialog.showModal();
+    dismiss.focus({ preventScroll: true });
+    redraw();
+    const requestFullscreen = pane.requestFullscreen || pane.webkitRequestFullscreen;
+    try {
+      if (requestFullscreen) Promise.resolve(requestFullscreen.call(pane)).catch(() => {});
+    } catch {
+      // The dialog already fills the browser viewport.
     }
   }
 
   function render(data) {
+    const averageColor = Number.isFinite(data.average) ? temperatureColor(data.average) : undefined;
     const overview = statGrid([
-      ["Temperatura promedio", format(data.average)], ["Temperatura máxima", format(data.peak)],
-      ["Permanencia activa", format(data.active, "%")], ["Público que participó", format(data.participation, "%")],
-      ["Slide con mayor promedio", data.bestAverage === null ? "—" : "Slide " + data.bestAverage],
-      ["Slide con mayor pico", data.bestPeak === null ? "—" : "Slide " + data.bestPeak]
+      ["Temperatura promedio", format(data.average), averageColor], ["Temperatura máxima", format(data.peak)],
+      ["Permanencia activa", format(data.active, "%")], ["Público que participó", format(data.participation, "%")]
     ]);
     content.replaceChildren(overview);
-    if (data.samples.length) {
-      const start = Math.min(data.samples[0].at, data.periods[0]?.startedAt ?? Infinity);
-      const lastExposure = data.periods.reduce((latest, period) => Math.max(latest, period.endedAt), start);
-      const end = Math.max(data.samples.at(-1).at, data.markers.at(-1)?.at || 0, lastExposure);
-      const canvas = element("canvas", undefined, "pulse-chart");
-      canvas.setAttribute("role", "img");
-      canvas.setAttribute("aria-label", "Evolución de la temperatura de 0 a 100 a lo largo de la sesión");
-      const timeline = element("details", undefined, "pulse-timeline");
-      timeline.append(element("summary", "Periodos de exposición y actividades"));
-      const events = [
-        ...data.periods.map(period => ({ at: period.startedAt, label: "Slide " + period.slide + " · " + clock(period.endedAt - period.startedAt) + " de exposición" })),
-        ...data.markers.map(mark => ({ at: mark.at, label: activityNames[mark.kind] || mark.kind }))
-      ].sort((a, b) => a.at - b.at);
-      const list = element("ol");
-      for (const event of events) list.append(element("li", clock(event.at - start) + " · " + event.label));
-      timeline.append(list);
-      const heatmap = data.periods.length && end > start ? renderHeatmap(data, start, end) : null;
-      const frame = element("div", undefined, "pulse-chart-frame");
-      frame.append(canvas);
-      if (heatmap) frame.append(heatmap.target);
-      content.append(frame);
-      if (heatmap) content.append(heatmap.detail);
-      content.append(timeline);
-      const redraw = () => draw(canvas, data, start, end, heatmap?.drawAxis);
-      observer?.disconnect();
-      if (window.ResizeObserver) {
-        observer = new ResizeObserver(redraw);
-        observer.observe(canvas);
-      }
-      redraw();
-    }
-    if (!data.slides.length) return;
-    const slides = element("div", undefined, "pulse-slides");
-    slides.append(element("h5", "PULSE por slide"));
-    for (const slide of data.slides) {
-      const details = element("details", undefined, "pulse-slide");
-      const summary = element("summary", undefined, "pulse-slide-header");
-      if (slide.thumbnail) {
-        const image = element("img");
-        image.src = slide.thumbnail;
-        image.alt = "";
-        image.loading = "lazy";
-        image.addEventListener("error", () => image.remove());
-        summary.append(image);
-      }
-      const heading = element("div");
-      heading.append(
-        element("strong", "Slide " + slide.number),
-        element("span", clock(slide.duration) + " de exposición"),
-        element("small", "Promedio " + format(slide.average) + " · Máxima " + format(slide.peak))
-      );
-      summary.append(heading);
-      const counts = slide.counts || {};
-      const activities = ["poll", "trivia", "evaluation", "raffle", "game"].reduce((total, kind) => total + (counts[kind] || 0), 0);
-      const otherCounts = Object.entries(interactionNames).filter(([kind]) => counts[kind]).map(([kind, label]) => [label, format(counts[kind])]);
-      const grid = statGrid([
-        ["Entrada", format(slide.entry)], ["Salida", format(slide.exit)], ["Permanencia activa", format(slide.active, "%")],
-        ["Participantes", format(slide.participants) + (slide.participation === null ? "" : " · " + format(slide.participation, "%"))],
-        ["Reacciones", format(counts.reaction || 0)], ["Participación en actividades", format(activities)],
-        ["Consultas al perfil", format(counts.profile || 0)], ["Descargas de slides", format(counts.download || 0)],
-        ["QR abiertos para compartir", format(counts.share || 0)],
-        ["Preguntas y aportaciones", format((counts.question || 0) + (counts.selfie || 0))],
-        ...otherCounts
-      ]);
-      details.append(summary, grid);
-      slides.append(details);
-    }
-    content.append(slides);
+    if (!data.samples.length) return;
+
+    const start = Math.min(data.samples[0].at, data.periods[0]?.startedAt ?? Infinity);
+    const lastExposure = data.periods.reduce((latest, period) => Math.max(latest, period.endedAt), start);
+    const end = Math.max(data.samples.at(-1).at, data.markers.at(-1)?.at || 0, lastExposure);
+    const redraw = (canvas, expanded) => draw(canvas, data.samples, start, end, expanded);
+    const opener = element("button", undefined, "pulse-chart-frame");
+    opener.type = "button";
+    opener.setAttribute("aria-label", "Ver gráfica de PULSE en pantalla completa");
+    opener.setAttribute("aria-haspopup", "dialog");
+    const canvas = element("canvas", undefined, "pulse-chart");
+    canvas.setAttribute("aria-hidden", "true");
+    const expand = element("span", "Ampliar", "pulse-chart-expand-label");
+    expand.setAttribute("aria-hidden", "true");
+    opener.append(canvas, expand);
+    opener.addEventListener("click", () => expandChart(opener, redraw));
+    content.append(opener);
+    stopRedrawing = watchChart(canvas, () => redraw(canvas));
+    redraw(canvas);
   }
 
   function clear() {
     request?.abort();
     request = undefined;
-    observer?.disconnect();
-    observer = undefined;
+    closeFullscreenChart?.();
+    stopRedrawing?.();
+    stopRedrawing = undefined;
     section.hidden = true;
     content.replaceChildren();
     status.textContent = "";
