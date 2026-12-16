@@ -434,10 +434,17 @@ async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) 
 }
 
 async function getStageFeatureAccess(deckId, link = null) {
-  const access = await getDeckFeatureAccess(deckId, { live: true, link });
+  const { individualMedia, ...access } = await getDeckFeatureAccess(deckId, { live: true, link });
   if (link?.commercialFull) return access;
   const stageControl = await eventHubRepository?.getStageControlForDeck(deckId);
-  if (!stageControl) return access;
+  if (!stageControl) {
+    if (!individualMedia) return access;
+    return {
+      ...access,
+      capabilities: { ...access.capabilities, ...individualMedia },
+      features: { ...access.features, ...individualMedia }
+    };
+  }
   return {
     ...access,
     capabilities: { ...access.capabilities, [CAPABILITIES.ACCESS_BACKSTAGE]: true },
@@ -3402,17 +3409,19 @@ io.on("connection", (socket) => {
       io.to(currentRoomKey).emit("audiovisual:state", session.audiovisual);
       emitState(currentRoomKey, session);
     };
+    const commercialProduct = currentCommercialDemo || currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness;
+    const canPlayResource = (resource) => {
+      if (resource.type !== "video") return true;
+      const capability = isAudiovisualFx(resource) ? FX : FLOATING_VIDEO;
+      return currentFeatureAccess.capabilities[capability] ?? !commercialProduct;
+    };
 
     if (action === "select" || action === "select-playlist") {
       const remoteResource = listAudiovisualResources().find((item) => String(item.id) === requestedId);
       const localResource = (session.localAudiovisual || []).find((item) => String(item.id) === requestedId);
       const playlistItems = action === "select-playlist" && requestedType ? localPlaylistItems(session, payload.playlistId, requestedType) : [];
       const resource = playlistItems[0] || localResource || remoteResource;
-      if (!resource) return;
-      if ((currentCommercialDemo || currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness) && resource.type === "video") {
-        const capability = isAudiovisualFx(resource) ? FX : FLOATING_VIDEO;
-        if (!currentFeatureAccess.capabilities[capability]) return;
-      }
+      if (!resource || !canPlayResource(resource)) return;
       if (resource === remoteResource) {
         try {
           const configuration = await deckInteractionHandlers.readDeckConfig(session.deckId);
@@ -3472,6 +3481,7 @@ io.on("connection", (socket) => {
       publish();
       return;
     }
+    if (!canPlayResource(current.resource)) return;
 
     const now = Date.now();
     const currentPosition = current.status === "playing" && current.startedAt ? Math.max(0, Number(current.position || 0) + ((now - current.startedAt) / 1000)) : Number(current.position || 0);

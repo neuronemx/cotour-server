@@ -437,8 +437,8 @@ function renderAudiovisualPanel(force = false) {
   if (!force && audiovisualRevealResourceId) return;
   ensureAudiovisualUi();
   if (audiovisualTab === "react") audiovisualTab = "audio";
-  const videoAllowed = !usesCommercialCapabilities || planCapabilities["floating-video"] === true;
-  const fxAllowed = !usesCommercialCapabilities || planCapabilities.fx === true;
+  const videoAllowed = planCapabilities["floating-video"] ?? !usesCommercialCapabilities;
+  const fxAllowed = planCapabilities.fx ?? !usesCommercialCapabilities;
   if ((audiovisualTab === "video" && !videoAllowed) || (audiovisualTab === "fx" && !fxAllowed)) audiovisualTab = "audio";
   const isFxTab = audiovisualTab === "fx";
   const type = audiovisualTab === "video" || isFxTab ? "video" : "audio";

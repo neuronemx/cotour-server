@@ -5,10 +5,10 @@ const { randomUUID } = require("node:crypto");
 const test = require("node:test");
 const { WorkspaceRepository } = require("../auth/workspace-repository");
 const { PLAN_LIMITS } = require("../auth/plan-limits");
-const { baseCatalog, commercialEnabled } = require("../commercial/catalog");
+const { baseCatalog, commercialEnabled, FLOATING_VIDEO, FX } = require("../commercial/catalog");
 const { createMysqlPool } = require("../db/mysql");
 
-test("Beta applies catalog connections to new Individual accounts while retaining prior terms", {
+test("Beta applies catalog connections and media permissions to new Individual accounts", {
   skip: !(process.env.IMMERSA_TEST_INDIVIDUAL_CONNECTIONS === "1" && commercialEnabled()),
   timeout: 20_000
 }, async () => {
@@ -16,7 +16,9 @@ test("Beta applies catalog connections to new Individual accounts while retainin
   const repository = new WorkspaceRepository(pool);
   const legacyRepository = new WorkspaceRepository(pool, { env: {} });
   const catalog = structuredClone(baseCatalog);
-  const free = catalog.products.find(({ id }) => id === "individual").plans.find(({ id }) => id === "free");
+  const individual = catalog.products.find(({ id }) => id === "individual");
+  const free = individual.plans.find(({ id }) => id === "free");
+  individual.plans.find(({ id }) => id === "speaker").capabilities[FLOATING_VIDEO] = true;
   free.conditions.connections = 2;
   repository.commercialCatalog.readCatalog = async () => ({ revision: 0, catalog });
   const user = { id: "individual-qa-" + randomUUID() };
@@ -27,7 +29,7 @@ test("Beta applies catalog connections to new Individual accounts while retainin
   const io = require(path.join(path.dirname(require.resolve("socket.io")), "../client-dist/socket.io.js"));
   const sockets = [];
 
-  async function join(event) {
+  async function join(event, role = "audience") {
     const socket = io(origin, { transports: ["websocket"], reconnection: false });
     sockets.push(socket);
     let timer;
@@ -37,7 +39,7 @@ test("Beta applies catalog connections to new Individual accounts while retainin
         socket.once("connect_error", reject);
         socket.once(event, resolve);
         socket.once("connect", () => socket.emit("join_presentation", {
-          role: "audience", deck: deckId, session: deckId, audienceId: randomUUID()
+          role, deck: deckId, session: deckId, audienceId: randomUUID()
         }));
       });
     } finally {
@@ -54,6 +56,7 @@ test("Beta applies catalog connections to new Individual accounts while retainin
     const account = { userId: user.id, workspaceId: workspace.id };
     assert.equal((await repository.getPlanUsage(account)).limits.audience, 2);
     free.conditions.connections = 3;
+    free.capabilities[FX] = true;
     assert.deepEqual(await repository.ensurePersonalWorkspace(user), workspace);
     assert.equal((await repository.getPlanUsage(account)).limits.audience, 2);
 
@@ -67,11 +70,19 @@ test("Beta applies catalog connections to new Individual accounts while retainin
     assert.equal((await join("audience_count")), 1);
     assert.equal((await join("audience_count")), 2);
     assert.equal((await join("plan:audience_limit")).limit, 2);
+    const freeMedia = (await join("plan:features", "presenter")).capabilities;
+    assert.equal(freeMedia[FLOATING_VIDEO], false);
+    assert.equal(freeMedia[FX], false);
 
     for (const [plan, limit] of [["SPEAKER", 75], ["SPEAKER_PRO", 150]]) {
       const current = await repository.changePlan({ workspaceId: workspace.id, plan, changedByUserId: user.id });
       assert.equal(current.limits.audience, limit);
-      assert.equal((await repository.getDeckPlanState(deckId)).individualAudienceLimit, limit);
+      const deckPlan = await repository.getDeckPlanState(deckId);
+      assert.equal(deckPlan.individualAudienceLimit, limit);
+      assert.deepEqual(deckPlan.individualMedia, { [FLOATING_VIDEO]: plan === "SPEAKER", [FX]: false });
+      const media = (await join("plan:features", "screen")).capabilities;
+      assert.equal(media[FLOATING_VIDEO], plan === "SPEAKER");
+      assert.equal(media[FX], false);
       const legacyPlan = await repository.changePlan({ workspaceId: legacy.id, plan, changedByUserId: user.id });
       assert.equal(legacyPlan.limits.audience, PLAN_LIMITS[plan].audience);
       assert.deepEqual(await repository.ensurePersonalWorkspace(legacyUser), { id: legacy.id, plan });
