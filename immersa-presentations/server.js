@@ -434,15 +434,18 @@ async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) 
 }
 
 async function getStageFeatureAccess(deckId, link = null) {
-  const { individualMedia, ...access } = await getDeckFeatureAccess(deckId, { live: true, link });
+  const { individualMedia, individualPulse, ...access } = await getDeckFeatureAccess(deckId, { live: true, link });
   if (link?.commercialFull) return access;
   const stageControl = await eventHubRepository?.getStageControlForDeck(deckId);
   if (!stageControl) {
-    if (!individualMedia) return access;
+    if (!individualMedia && individualPulse === undefined) return access;
+    const individualCapabilities = { ...individualMedia };
+    if (individualPulse !== undefined) individualCapabilities[PULSE] = pulseBetaEnabled && individualPulse;
     return {
       ...access,
-      capabilities: { ...access.capabilities, ...individualMedia },
-      features: { ...access.features, ...individualMedia }
+      individualPulse,
+      capabilities: { ...access.capabilities, ...individualCapabilities },
+      features: { ...access.features, ...individualCapabilities }
     };
   }
   return {
@@ -3302,22 +3305,35 @@ io.on("connection", (socket) => {
       && !currentFeatureAccess.eventHubStage && !brandSourceId.startsWith("event:");
     if(role==="audience"&&deckSpeakersEnabled())socket.emit("speaker-profiles:changed",{deckId:joinedDeckId});
     runPulse(() => {
-      if (!pulseManifest || !["presenter", "audience", "stage"].includes(role) ||
-        (currentCommercialDemo && !canUseFeature(currentFeatureAccess, PULSE))) return;
-      session.pulseSlides = pulseManifest.slides;
-      if (!pulseRooms.has(currentRoomKey)) {
-        const roomKey = currentRoomKey;
-        pulseRooms.set(roomKey, new PulseRuntime({
-          emit: value => io.to(getRoleRoomKey(roomKey, "presenter")).volatile.emit("pulse:state", { value })
-        }));
+      if (!pulseManifest || !["presenter", "audience", "stage"].includes(role)) return;
+      const pulseAllowed = currentCommercialDemo ? canUseFeature(currentFeatureAccess, PULSE)
+        : currentFeatureAccess.individualPulse !== false;
+      if (!pulseAllowed) {
+        if (pulseRooms.has(joinedRoomKey)) {
+          finishPulse(joinedRoomKey, true);
+          io.to(joinedRoomKey).emit("pulse:unavailable");
+        } else {
+          socket.emit("pulse:unavailable");
+        }
+        return;
       }
-      const pulse = pulseRooms.get(currentRoomKey);
+      session.pulseSlides = pulseManifest.slides;
+      let pulse = pulseRooms.get(joinedRoomKey);
+      const firstPulseJoin = !pulse;
+      if (firstPulseJoin) {
+        pulse = new PulseRuntime({
+          emit: value => io.to(getRoleRoomKey(joinedRoomKey, "presenter")).volatile.emit("pulse:state", { value })
+        });
+        pulseRooms.set(joinedRoomKey, pulse);
+        if (pulseRepository && session.recordingPresentationId) {
+          pulse.start(session.recordingPresentationId, pulseSlide(session));
+        }
+      }
       pulse.setSlide(pulseSlide(session));
       if (role === "presenter") socket.emit("pulse:state", { value: pulse.score });
-      if (role === "audience") {
-        pulse.setPresence(currentAudienceId, pulseVisible === true);
-        socket.emit("pulse:available");
-      }
+      if (role === "audience") pulse.setPresence(currentAudienceId, pulseVisible === true);
+      if (firstPulseJoin) io.to(getRoleRoomKey(joinedRoomKey, "audience")).emit("pulse:available");
+      else if (role === "audience") socket.emit("pulse:available");
     });
     emitState(currentRoomKey, session);
     socket.emit("audiovisual:state", session.audiovisual);

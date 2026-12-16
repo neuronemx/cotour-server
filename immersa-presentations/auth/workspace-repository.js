@@ -1,6 +1,6 @@
 const crypto = require("node:crypto");
 const { PLAN_LIMITS, getPlanLimits, summarizePlanUsage, assertCanReserveDeck, assertCanReplaceDeck } = require("./plan-limits");
-const { normalizePlan } = require("./plan-features");
+const { CAPABILITIES, normalizePlan } = require("./plan-features");
 const { commercialEnabled, FLOATING_VIDEO, FX } = require("../commercial/catalog");
 const { CommercialRepository } = require("../commercial/repository");
 
@@ -13,6 +13,7 @@ function individualCommercialTerms({ revision, catalog }) {
   const product = catalog.products.find(({ id, active }) => id === "individual" && active);
   const audienceByPlan = {};
   const mediaByPlan = {};
+  const pulseByPlan = {};
   for (const [plan, legacyLimits] of Object.entries(PLAN_LIMITS)) {
     const configured = product?.plans.find(({ id, active }) => active && normalizePlan(id) === plan);
     const connections = configured?.conditions.connections;
@@ -21,8 +22,9 @@ function individualCommercialTerms({ revision, catalog }) {
       [FLOATING_VIDEO]: configured?.capabilities[FLOATING_VIDEO] ?? product?.capabilities[FLOATING_VIDEO] ?? false,
       [FX]: configured?.capabilities[FX] ?? product?.capabilities[FX] ?? false
     };
+    pulseByPlan[plan] = configured?.capabilities[CAPABILITIES.PULSE] ?? product?.capabilities[CAPABILITIES.PULSE] ?? false;
   }
-  return { revision, audienceByPlan, mediaByPlan };
+  return { revision, audienceByPlan, mediaByPlan, pulseByPlan };
 }
 
 function readIndividualTerms(workspace) {
@@ -192,11 +194,13 @@ class WorkspaceRepository {
     const plan = normalizePlan(row.plan);
     const audience = individualAudienceLimit(terms, plan);
     const individualMedia = terms?.mediaByPlan?.[plan];
+    const individualPulse = terms?.pulseByPlan?.[plan];
     return {
       plan: String(row.plan).trim().toUpperCase(),
       adjustmentRequired: Boolean(row.pending_plan && deadline && deadline <= Date.now()),
       ...(audience === undefined ? {} : { individualAudienceLimit: audience }),
-      ...(individualMedia ? { individualMedia } : {})
+      ...(individualMedia ? { individualMedia } : {}),
+      ...(typeof individualPulse === "boolean" ? { individualPulse } : {})
     };
   }
 

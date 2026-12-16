@@ -26,6 +26,10 @@ socket.on("pulse:state", ({ value }) => {
   speakerPulse.hidden = false;
   updateSpeakerPulse(value);
 });
+socket.on("pulse:unavailable", () => {
+  if (speakerPulse) speakerPulse.hidden = true;
+  updateSpeakerPulse(null);
+});
 socket.on("disconnect", () => updateSpeakerPulse(null));
 window.ImmersaLiveShopSpeaker?.(socket);
 window.ImmersaReferrals?.speaker(socket);

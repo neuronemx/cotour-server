@@ -61,7 +61,7 @@ window.ImmersaPulseAudience = function setupPulseAudience(socket) {
     enabled = true;
     report();
   });
-  socket.on("disconnect", () => {
+  function disable() {
     enabled = false;
     visible = undefined;
     reportedTutorial = false;
@@ -71,7 +71,9 @@ window.ImmersaPulseAudience = function setupPulseAudience(socket) {
     timer = undefined;
     tutorialTimer = undefined;
     pending.clear();
-  });
+  }
+  socket.on("pulse:unavailable", disable);
+  socket.on("disconnect", disable);
   document.addEventListener("visibilitychange", () => report());
   window.addEventListener("pagehide", () => report(false));
   window.addEventListener("pageshow", () => report());
