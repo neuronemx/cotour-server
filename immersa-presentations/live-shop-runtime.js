@@ -22,7 +22,7 @@ function couponSchedule(audienceIds, now) {
   }));
 }
 
-function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touch, capturePulseAction, celebrationGap = 450 }) {
+function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touch, capturePulseAction, pulseMarker, onSimulation, celebrationGap = 450 }) {
   const couponGrants = new Map();
 
   function stateFor(session) {
@@ -280,6 +280,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
             }
             applyCatalog(state, deckId, catalog);
           }
+          if (value && !state.active) pulseMarker?.(context, "shop");
           state.active = value;
           if (!value) clearCoupon(roomKey, state);
           publish(roomKey, state, ["audience", "presenter", "screen"]);
@@ -288,6 +289,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
           if (!launchCoupon(roomKey, session, state, value)) {
             return ack({ ok: false, message: "Activa Shop, elige un producto secreto y espera a que haya público conectado." });
           }
+          pulseMarker?.(context, "coupon");
         } else if (["celebrations", "sound"].includes(action) && typeof value === "boolean") {
           state[action] = value;
           if (action === "celebrations" && !value) clearCelebrations(roomKey, state);
@@ -312,7 +314,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
       }
     });
 
-    socket.on("live-shop:purchase", (payload, ack) => {
+    socket.on("live-shop:purchase", async (payload, ack) => {
       if (typeof ack !== "function") return;
       const context = contextFor("audience");
       if (!context?.audienceId || context.audienceId !== binding.audienceId || !payload) {
@@ -324,7 +326,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
         return ack({ ok: false, message: "La sesión cambió. Revisa tu carrito." });
       }
       const receiptKey = JSON.stringify([audienceId, requestId]);
-      if (state.purchases.has(receiptKey)) return ack({ ok: true });
+      if (state.purchases.has(receiptKey)) return ack(await state.purchases.get(receiptKey));
       if (!state.active) return ack({ ok: false, message: "Shop está desactivado." });
       const visible = new Set(state.products.map(product => product.id));
       for (const productId of state.couponUnlocks.get(audienceId) || []) visible.add(productId);
@@ -333,11 +335,27 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
         || lines.some(line => !visible.has(line?.id) || !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > maxQuantity)) {
         return ack({ ok: false, message: "El catálogo cambió. Revisa los productos de tu carrito." });
       }
-      state.purchases.set(receiptKey, true);
-      capturePulseAction?.(context, socket)?.("demoPurchase");
-      celebrate(roomKey, state, binding.audienceName.trim());
-      touch(roomKey);
-      return ack({ ok: true });
+      const prices = new Map(state.catalog.products.map(product => [product.id, product.priceCents]));
+      const units = lines.reduce((total, line) => total + line.quantity, 0);
+      const amountCents = lines.reduce((total, line) => total + prices.get(line.id) * line.quantity, 0);
+      if (!Number.isSafeInteger(amountCents)) return ack({ ok: false, message: "Revisa los productos de tu carrito." });
+      const recordPulse = capturePulseAction?.(context, socket);
+      const audienceName = binding.audienceName.trim();
+      const purchase = Promise.resolve().then(async () => {
+        await onSimulation?.(context, { receiptKey, units, amountCents });
+        recordPulse?.("demoPurchase");
+        if (getSession(roomKey)?.liveShop === state) {
+          celebrate(roomKey, state, audienceName);
+          touch(roomKey);
+        }
+        return { ok: true };
+      }).catch(error => {
+        state.purchases.delete(receiptKey);
+        console.error("Live Shop simulation could not be recorded", error.code || error.name);
+        return { ok: false, message: "No se pudo registrar la simulación. Intenta de nuevo." };
+      });
+      state.purchases.set(receiptKey, purchase);
+      return ack(await purchase);
     });
 
     return { join };

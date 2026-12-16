@@ -199,6 +199,29 @@ test("a failed checkpoint retries the same key and preserves later samples", asy
   assert.deepEqual(sequences, [0, 0, 1]);
 });
 
+test("records media changes on the session timeline without duplicating continuing playback", () => {
+  const { pulse, advance } = room(1);
+  const video = { kind: "video", label: "Presentación del producto" };
+  const guest = { kind: "live-guest" };
+  pulse.setMedia(video, null);
+  pulse.start("session", slides[0]);
+  advance(1000);
+  pulse.setMedia(video, null);
+  pulse.marker("trivia", undefined, { label: "Preguntas del producto" });
+  advance(1000);
+  pulse.setSlide(slides[1]);
+  pulse.setMedia(null, guest);
+  advance(1000);
+  pulse.setMedia(null, null);
+  assert.deepEqual(pulse.collector.chunk.markers, [
+    { kind: "video", at: 100000, label: video.label, phase: "start" },
+    { kind: "trivia", at: 101000, label: "Preguntas del producto" },
+    { kind: "video", at: 102000, label: video.label, phase: "end" },
+    { kind: "live-guest", at: 102000, phase: "start" },
+    { kind: "live-guest", at: 103000, phase: "end" }
+  ]);
+});
+
 test("PULSE defines a separate capability and reserves it from paid plans", () => {
   for (const plan of ["FREE", "SPEAKER", "SPEAKER_PRO"]) {
     assert.equal(featureAccessForPlan(plan).capabilities[PULSE], false);

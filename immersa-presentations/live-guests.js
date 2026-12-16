@@ -264,7 +264,7 @@ function createLiveGuests({ io, dataDir, publicDir, origin, enabled, authorizeRo
       if (!call.countdown) {
         clearInterval(call.countdownTimer);
         call.phase = "live";
-        projection.markOnAir(room.sessionId, room.deckId, call.id);
+        projection.markOnAir(room.sessionId, room.deckId, call.id, "live-guest");
       }
       publish(room);
     }, 1000);

@@ -253,6 +253,23 @@
         article.append(name, grid);
         brands.append(article);
       }
+      if (data.shop) {
+        const shop = document.createElement("section");
+        shop.className = "basic-metrics-brands";
+        const label = document.createElement("h4");
+        label.textContent = "Live Shopping · Simulación";
+        const results = document.createElement("div");
+        results.className = "basic-metrics-detail-stats";
+        if (data.shop.observedPurchases) {
+          results.append(metric("Compras detectadas por PULSE", data.shop.observedPurchases));
+        } else {
+          const currency = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN", currencyDisplay: "code" });
+          results.append(metric("Compras simuladas", data.shop.purchases), metric("Unidades", data.shop.units),
+            metric("Importe simulado", currency.format(data.shop.amountCents / 100)));
+        }
+        shop.append(label, results);
+        body.append(shop);
+      }
       body.append(renderSlideDownloads(data.slideDownloads || []), brands);
     } catch (error) {
       if (mine !== detailVersion) return;

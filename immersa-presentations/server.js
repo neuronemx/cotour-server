@@ -162,6 +162,10 @@ const liveShopRuntime = createLiveShopRuntime({
   getSession: getSessionByRoomKey,
   touch: touchSession,
   capturePulseAction,
+  pulseMarker,
+  onSimulation: commercialEnabled() ? (context, receipt) => sessionDataRepository?.recordShopSimulation({
+    ...context, presentationSessionId: context.session.recordingPresentationId
+  }, receipt) : undefined,
   authorize: async (socket, context, token) => {
     if (typeof token !== "string" || !token) return false;
     const { role, deckId, sessionId } = context;
@@ -291,7 +295,9 @@ const audienceRegistrationEnabled = liveShopEnabled() || ["7c782d5a-b07f-4340-84
 const audienceRegistrationRepository = lifecyclePool && audienceRegistrationEnabled ? new AudienceRegistrationRepository(lifecyclePool) : null;
 const audienceRegistrationHandlers = audienceRegistrationRepository ? registrationHandlers(audienceRegistrationRepository) : null;
 const audienceEngagementRepository = lifecyclePool ? new AudienceEngagementRepository(lifecyclePool) : null;
-sessionDataRepository = lifecyclePool ? new SessionDataRepository(lifecyclePool, presentationMetricsRepository, audienceEngagementRepository) : null;
+sessionDataRepository = lifecyclePool ? new SessionDataRepository(lifecyclePool, presentationMetricsRepository, audienceEngagementRepository, {
+  shopMetrics: commercialEnabled(), pulse: pulseRepository
+}) : null;
 const sessionDataHandlers = sessionDataRepository ? createSessionDataHandlers(sessionDataRepository) : null;
 const presentationMetricsHandlers = presentationMetricsRepository
   ? createPresentationMetricsHandlers(presentationMetricsRepository, { includePulse: Boolean(pulseRepository) })
@@ -522,7 +528,6 @@ function attachDeckLiveCamera(pilot) {
     projection: liveProjection,
     eventHub: eventHubRepository,
     isEventLink: isEventLiveCameraLink,
-    onLive: (sessionId, deckId) => pulseMarker({ roomKey: getRoomKey(sessionId, deckId) }, "live"),
     canProject: (sessionId, deckId = pilot.deckId) => {
       const room = getRoomKey(sessionId, deckId);
       const video = getSessionByRoomKey(room)?.audiovisual?.video;
@@ -1488,12 +1493,15 @@ function pulseSlide(session) {
 function syncPulsePlayback(session, pulse, at = Date.now()) {
   if (!session.screenConnected || session.pulseVideoSlide !== session.liveSlideIndex) session.pulseVideoSlide = null;
   const { audio, video } = getAudiovisualChannels(session);
-  const mediaActive = [audio, video].some(channel =>
-    channel.resource && (channel.status === "playing" || channel.status === "fading")
-  );
+  const playing = channel => channel.resource && (channel.status === "playing" || channel.status === "fading");
+  const mediaActive = playing(audio) || playing(video);
   const screenMediaActive = session.screenConnected && (mediaActive || session.pulseVideoSlide !== null);
-  const streamOnAir = liveProjection.isOnAir(session.sessionId, session.deckId);
-  pulse.setPlayback(Boolean(screenMediaActive || streamOnAir), at);
+  const stream = liveProjection.onAirKind(session.sessionId, session.deckId);
+  const projectedMedia = session.screenConnected && playing(video)
+    ? { kind: isAudiovisualFx(video.resource) ? "fx" : "video", label: video.resource.name }
+    : session.pulseVideoSlide !== null ? { kind: "video", label: "Video del slide " + (session.pulseVideoSlide + 1) } : null;
+  pulse.setPlayback(Boolean(screenMediaActive || stream), at);
+  pulse.setMedia(projectedMedia, stream ? { kind: stream } : null, at);
 }
 
 function updatePulseLivePlayback(sessionId, deckId) {
@@ -1529,8 +1537,8 @@ function capturePulseAction(context, socket) {
   });
 }
 
-function pulseMarker(context, kind) {
-  if (pulseBetaEnabled) runPulse(() => pulseRooms.get(context?.roomKey)?.marker(kind));
+function pulseMarker(context, kind, label) {
+  if (pulseBetaEnabled) runPulse(() => pulseRooms.get(context?.roomKey)?.marker(kind, undefined, { label }));
 }
 
 function finishPulse(roomKey, remove = false) {
@@ -3512,7 +3520,6 @@ io.on("connection", (socket) => {
         return;
       }
       channels[type] = next;
-      if (type === "video") pulseMarker(globalContext, isAudiovisualFx(resource) ? "fx" : "video");
       publish();
       return;
     }

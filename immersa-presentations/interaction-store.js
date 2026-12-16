@@ -330,7 +330,7 @@ function createInteractionSocketHandlers({
         socket.emit("interaction:launch_rejected", { interactionId: interactionId || "", reason: result.reason });
         return;
       }
-      pulseMarker?.(context, "poll");
+      pulseMarker?.(context, "poll", result.active.title || result.active.prompt);
       io.to(context.roomKey).emit("interaction:active", store.getState(context.sessionId).active);
       emitStateToRoom(context.roomKey, context.sessionId);
       emitResults(context.roomKey, context.sessionId);
