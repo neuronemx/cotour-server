@@ -294,7 +294,7 @@ const audienceEngagementRepository = lifecyclePool ? new AudienceEngagementRepos
 sessionDataRepository = lifecyclePool ? new SessionDataRepository(lifecyclePool, presentationMetricsRepository, audienceEngagementRepository) : null;
 const sessionDataHandlers = sessionDataRepository ? createSessionDataHandlers(sessionDataRepository) : null;
 const presentationMetricsHandlers = presentationMetricsRepository
-  ? createPresentationMetricsHandlers(presentationMetricsRepository)
+  ? createPresentationMetricsHandlers(presentationMetricsRepository, { includePulse: Boolean(pulseRepository) })
   : null;
 async function presentationCompletionFor(context, state, reason = "FINISHED") {
   const completedId = String(state?.completedPresentationSessionId || "");

@@ -190,7 +190,7 @@ class PresentationMetricsRepository {
     return this.recordPollSnapshot({ presentationSessionId, snapshot, closedAt });
   }
 
-  async listDeckSessions(deckId) {
+  async listDeckSessions(deckId, { includePulse = false } = {}) {
     const [sessionRows] = await this.pool.execute(
       `SELECT ps.id, ps.source_session_id, ps.recording_started_at, ps.ended_at,
               TIMESTAMPDIFF(SECOND, ps.recording_started_at, COALESCE(ps.ended_at, CURRENT_TIMESTAMP(3))) AS duration_seconds,
@@ -202,6 +202,9 @@ class PresentationMetricsRepository {
                WHERE psa.presentation_session_id = ps.id AND psa.locale = 'es') AS participant_count_es,
               (SELECT COUNT(*) FROM presentation_session_attendance psa
                WHERE psa.presentation_session_id = ps.id AND psa.locale = 'en') AS participant_count_en
+              ${includePulse ? `, EXISTS (
+                SELECT 1 FROM presentation_pulse_checkpoints pc WHERE pc.presentation_session_id = ps.id
+              ) AS has_pulse` : ""}
        FROM presentation_sessions ps
        WHERE ps.deck_id = ? AND ps.recording_started_at IS NOT NULL
        ORDER BY ps.recording_started_at DESC, ps.id DESC
@@ -287,6 +290,7 @@ class PresentationMetricsRepository {
       sourceSessionId: String(row.source_session_id),
       startedAt: row.recording_started_at,
       endedAt: row.ended_at,
+      ...(includePulse ? { hasPulse: Number(row.has_pulse) === 1 } : {}),
       durationSeconds: Number(supplements.get(String(row.id))?.durationSeconds || row.duration_seconds || 0),
       recordedDurationSeconds: Number(row.duration_seconds || 0),
       supplement: supplements.get(String(row.id)) || null,
@@ -308,12 +312,12 @@ class PresentationMetricsRepository {
   }
 }
 
-function createPresentationMetricsHandlers(repository) {
+function createPresentationMetricsHandlers(repository, { includePulse = false } = {}) {
   return {
     async listDeckSessions(req, res) {
       try {
         res.set("Cache-Control", "no-store");
-        res.json({ sessions: await repository.listDeckSessions(req.params.deckId) });
+        res.json({ sessions: await repository.listDeckSessions(req.params.deckId, { includePulse }) });
       } catch (error) {
         console.error("Unable to load presentation metrics", error);
         res.status(500).json({ error: "No se pudieron cargar las métricas" });
