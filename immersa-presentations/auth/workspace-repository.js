@@ -1,7 +1,7 @@
 const crypto = require("node:crypto");
 const { PLAN_LIMITS, getPlanLimits, summarizePlanUsage, assertCanReserveDeck, assertCanReplaceDeck } = require("./plan-limits");
 const { normalizePlan } = require("./plan-features");
-const { commercialEnabled } = require("../commercial/catalog");
+const { commercialEnabled, FLOATING_VIDEO, FX } = require("../commercial/catalog");
 const { CommercialRepository } = require("../commercial/repository");
 
 const PERSONAL_WORKSPACE_KIND = "personal";
@@ -9,25 +9,35 @@ const FREE_PLAN = "FREE";
 const UNVERIFIED_RETENTION_MS = 48 * 60 * 60 * 1000;
 const DOWNGRADE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
-function individualConnectionTerms({ revision, catalog }) {
+function individualCommercialTerms({ revision, catalog }) {
   const product = catalog.products.find(({ id, active }) => id === "individual" && active);
-  const audienceByPlan = Object.fromEntries(Object.entries(PLAN_LIMITS).map(([plan, legacyLimits]) => {
-    const configured = product?.plans.find(({ id, active }) => active && normalizePlan(id) === plan)?.conditions.connections;
-    return [plan, configured > 0 ? configured : legacyLimits.audience];
-  }));
-  return { revision, audienceByPlan };
+  const audienceByPlan = {};
+  const mediaByPlan = {};
+  for (const [plan, legacyLimits] of Object.entries(PLAN_LIMITS)) {
+    const configured = product?.plans.find(({ id, active }) => active && normalizePlan(id) === plan);
+    const connections = configured?.conditions.connections;
+    audienceByPlan[plan] = connections > 0 ? connections : legacyLimits.audience;
+    mediaByPlan[plan] = {
+      [FLOATING_VIDEO]: configured?.capabilities[FLOATING_VIDEO] ?? product?.capabilities[FLOATING_VIDEO] ?? false,
+      [FX]: configured?.capabilities[FX] ?? product?.capabilities[FX] ?? false
+    };
+  }
+  return { revision, audienceByPlan, mediaByPlan };
 }
 
-function individualAudienceLimit(workspace, plan = workspace.plan) {
+function readIndividualTerms(workspace) {
   const stored = workspace.individual_connection_terms;
-  const terms = typeof stored === "string" ? JSON.parse(stored) : stored;
+  return typeof stored === "string" ? JSON.parse(stored) : stored;
+}
+
+function individualAudienceLimit(terms, plan) {
   const limit = terms?.audienceByPlan?.[normalizePlan(plan)];
   return Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
 }
 
 function workspacePlanUsage(workspace, usage, plan = workspace.plan) {
   const summary = summarizePlanUsage(plan, usage);
-  summary.limits.audience = individualAudienceLimit(workspace, plan) ?? summary.limits.audience;
+  summary.limits.audience = individualAudienceLimit(readIndividualTerms(workspace), plan) ?? summary.limits.audience;
   return summary;
 }
 
@@ -100,7 +110,7 @@ class WorkspaceRepository {
         const catalog = await this.commercialCatalog.readCatalog(null, connection);
         await connection.execute(
           "UPDATE workspaces SET individual_connection_terms = ? WHERE id = ?",
-          [JSON.stringify(individualConnectionTerms(catalog)), workspaceId]
+          [JSON.stringify(individualCommercialTerms(catalog)), workspaceId]
         );
       }
       await connection.execute(
@@ -178,11 +188,15 @@ class WorkspaceRepository {
     const row = rows?.[0];
     if (!row?.plan) return null;
     const deadline = row.pending_plan_deadline_at ? new Date(row.pending_plan_deadline_at).getTime() : 0;
-    const audience = individualAudienceLimit(row);
+    const terms = readIndividualTerms(row);
+    const plan = normalizePlan(row.plan);
+    const audience = individualAudienceLimit(terms, plan);
+    const individualMedia = terms?.mediaByPlan?.[plan];
     return {
       plan: String(row.plan).trim().toUpperCase(),
       adjustmentRequired: Boolean(row.pending_plan && deadline && deadline <= Date.now()),
-      ...(audience === undefined ? {} : { individualAudienceLimit: audience })
+      ...(audience === undefined ? {} : { individualAudienceLimit: audience }),
+      ...(individualMedia ? { individualMedia } : {})
     };
   }
 
