@@ -1545,12 +1545,18 @@ function pulseMarker(context, kind, label) {
 function pulseActivityFloor(session, attendees, at) {
   const assessment = knowledgeActivityRuntime.service?.runningAssessment(session.sessionId, session.deckId, at);
   const answered = assessment?.answers.length ? new Set(assessment.answers.map(answer => answer.participantId)) : null;
+  const poll = interactionStore.getSession(session.sessionId);
+  const pollResponses = poll.active?.type === "poll" ? poll.responses : null;
+  const raffle = raffleStore.getActive(session.sessionId);
+  const collecting = raffle?.state === "collecting" ? raffle : null;
+  const raffleParticipants = collecting?.mode === "visual_key" ? collecting.selections : collecting?.entries;
   const viewers = session.liveShop?.active ? session.liveShop.viewers : null;
-  if (!answered && !viewers?.size) return 0;
+  if (!answered && !pollResponses?.size && !raffleParticipants?.size && !viewers?.size) return 0;
   let participating = 0;
   for (const [id, visible] of attendees) {
     const shopping = visible && viewers?.has(id) && viewers.get(id) === session.audience.get(id)?.socketId;
-    if (shopping || answered?.has(participantIdFor(assessment.id, id))) participating += 1;
+    const pollVote = pollResponses?.size && interactionStore.getAudienceResponse(session.sessionId, id);
+    if (shopping || pollVote || raffleParticipants?.has(id) || answered?.has(participantIdFor(assessment.id, id))) participating += 1;
   }
   return 100 * participating / attendees.size;
 }

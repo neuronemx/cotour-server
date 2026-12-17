@@ -13,6 +13,7 @@
     poll: "Encuesta", trivia: "Trivia", evaluation: "Evaluación", raffle: "Sorteo",
     shop: "Live Shopping", coupon: "Cupón sorpresa"
   };
+  const mediaKinds = new Set(["video", "fx", "live", "live-speaker", "live-guest"]);
   const maxSampleGap = 11000;
   let request;
   let stopRedrawing;
@@ -115,10 +116,13 @@
     });
     for (const marker of data.markers) {
       if (!Object.hasOwn(eventNames, marker.kind)) continue;
-      ctx.fillStyle = marker.phase || ["video", "fx", "live"].includes(marker.kind) ? "#3859a7" : "#956325";
-      ctx.beginPath();
-      ctx.arc(x(marker.at), bottom, 3, 0, Math.PI * 2);
-      ctx.fill();
+      const position = Math.round(x(marker.at));
+      const media = mediaKinds.has(marker.kind);
+      const width = expanded ? 5 : 3;
+      ctx.fillStyle = media ? "#3859a72e" : "#b06c182e";
+      ctx.fillRect(position - (width - 1) / 2, top, width, bottom - top);
+      ctx.fillStyle = media ? "#3859a7aa" : "#956325b3";
+      ctx.fillRect(position, top, 1, bottom - top);
     }
     const gradient = ctx.createLinearGradient(0, bottom, 0, top);
     for (const [value, channels] of heatScale) gradient.addColorStop(value / 100, rgb(channels));
@@ -161,6 +165,7 @@
     const markers = data.markers.filter(marker => Object.hasOwn(eventNames, marker.kind));
     const span = Math.max(1, end - start);
     let selected = start;
+    let pointer = null;
 
     function select(at, snap = false) {
       const { left, right } = chartSides(canvas.clientWidth, true);
@@ -192,21 +197,50 @@
       if (Number.isFinite(sample?.value) && Math.abs(sample.at - selected) <= maxSampleGap / 2) {
         detail.push("Temperatura " + format(sample.value));
       }
-      readout.textContent = [...detail, ...moments].join("  ·  ");
-      plot.style.setProperty("--pulse-cursor", (left + (right - left) * (selected - start) / span) + "px");
+      const tooltipText = [...detail, ...moments].join("  ·  ");
+      if (readout.textContent !== tooltipText) readout.textContent = tooltipText;
+      const x = left + (right - left) * (selected - start) / span;
+      plot.style.setProperty("--pulse-cursor", x + "px");
+      if (readout.hidden) return;
+      const anchorX = pointer?.x ?? x;
+      const anchorY = pointer?.y ?? 29;
+      const gap = 14;
+      const maxX = Math.max(4, plot.clientWidth - readout.offsetWidth - 4);
+      const maxY = Math.max(4, plot.clientHeight - readout.offsetHeight - 4);
+      const tooltipX = anchorX + gap <= maxX ? anchorX + gap : anchorX - readout.offsetWidth - gap;
+      const tooltipY = anchorY + gap <= maxY ? anchorY + gap : anchorY - readout.offsetHeight - gap;
+      readout.style.left = Math.max(4, Math.min(maxX, tooltipX)) + "px";
+      readout.style.top = Math.max(4, Math.min(maxY, tooltipY)) + "px";
+    }
+
+    function showTooltip() {
+      readout.hidden = false;
+      plot.classList.add("is-inspecting");
+    }
+
+    function hideTooltip() {
+      readout.hidden = true;
+      plot.classList.remove("is-inspecting");
     }
 
     function fromPointer(event) {
       const bounds = canvas.getBoundingClientRect();
       const { left, right } = chartSides(bounds.width, true);
-      if (right > left) select(start + (event.clientX - bounds.left - left) / (right - left) * span, true);
+      if (right <= left) return;
+      pointer = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+      showTooltip();
+      select(start + (pointer.x - left) / (right - left) * span, true);
     }
     canvas.addEventListener("pointermove", event => { if (event.pointerType === "mouse") fromPointer(event); });
+    canvas.addEventListener("pointerleave", event => { if (event.pointerType === "mouse") hideTooltip(); });
     canvas.addEventListener("click", fromPointer);
+    canvas.addEventListener("blur", hideTooltip);
     canvas.addEventListener("keydown", event => {
       const step = { ArrowLeft: -5000, ArrowRight: 5000 }[event.key];
       if (!step) return;
       event.preventDefault();
+      pointer = null;
+      showTooltip();
       select(selected + step);
     });
     return () => select(selected);
@@ -222,14 +256,17 @@
     return () => window.removeEventListener("resize", redraw);
   }
 
-  function expandChart(opener, data, start, end) {
+  function expandChart(opener, data, start, end, { deckTitle, sessionDate }) {
     if (closeFullscreenChart) return;
     const dialog = element("dialog", undefined, "pulse-chart-dialog");
     dialog.setAttribute("aria-labelledby", "pulseFullscreenTitle");
     const pane = element("div", undefined, "pulse-chart-expanded");
     const toolbar = element("header");
-    const title = element("h2", "PULSE");
+    const title = element("h2", deckTitle || "PULSE");
     title.id = "pulseFullscreenTitle";
+    const heading = element("div", undefined, "pulse-chart-heading");
+    heading.append(title);
+    if (sessionDate) heading.append(element("p", "PULSE · " + sessionDate, "pulse-chart-date"));
     const dismiss = element("button", "×", "pulse-chart-dismiss");
     dismiss.type = "button";
     dismiss.setAttribute("aria-label", "Cerrar gráfica ampliada");
@@ -238,10 +275,11 @@
     canvas.setAttribute("aria-label", "Gráfica de PULSE. Usa las flechas para recorrer la sesión.");
     const readout = element("p", undefined, "pulse-chart-readout");
     readout.setAttribute("role", "status");
+    readout.hidden = true;
     const plot = element("div", undefined, "pulse-chart-plot");
-    plot.append(canvas);
-    toolbar.append(title, dismiss);
-    pane.append(toolbar, readout, plot);
+    plot.append(canvas, readout);
+    toolbar.append(heading, dismiss);
+    pane.append(toolbar, plot);
     dialog.append(pane);
 
     const listeners = new AbortController();
@@ -298,7 +336,7 @@
     }
   }
 
-  function render(data) {
+  function render(data, sessionContext) {
     const averageColor = Number.isFinite(data.average) ? temperatureColor(data.average) : undefined;
     const overview = statGrid([
       ["Temperatura promedio", format(data.average), averageColor], ["Temperatura máxima", format(data.peak)],
@@ -319,7 +357,7 @@
     const expand = element("span", "Ampliar", "pulse-chart-expand-label");
     expand.setAttribute("aria-hidden", "true");
     opener.append(canvas, expand);
-    opener.addEventListener("click", () => expandChart(opener, data, start, end));
+    opener.addEventListener("click", () => expandChart(opener, data, start, end, sessionContext));
     content.append(opener);
     const redraw = () => draw(canvas, data, start, end);
     stopRedrawing = watchChart(canvas, redraw);
@@ -337,7 +375,7 @@
     status.textContent = "";
   }
 
-  async function load(deckId, sessionId) {
+  async function load(deckId, sessionId, sessionContext = {}) {
     clear();
     if (!deckId || !sessionId) return;
     section.hidden = false;
@@ -356,7 +394,7 @@
       const data = await response.json();
       if (request !== current) return;
       status.textContent = "";
-      render(data);
+      render(data, sessionContext);
     } catch (error) {
       if (request === current) status.textContent = "No se pudieron cargar los datos de PULSE.";
     }
