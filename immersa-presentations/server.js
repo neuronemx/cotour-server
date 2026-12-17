@@ -67,7 +67,7 @@ const { createNonRecordingLifecycle } = require("./non-recording-lifecycle");
 const { ReactionRuntime } = require("./reaction-runtime");
 const { createBrandMentionHandlers } = require("./brand-mentions-api");
 const { BrandMentionRuntime } = require("./brand-mention-runtime");
-const { SPONSORS, createCommercialCapabilityResolver } = require("./auth/commercial-capabilities");
+const { SPONSORS, createCommercialCapabilityResolver, individualCatalogRolloutEnabled } = require("./auth/commercial-capabilities");
 const { commercialEnabled, catalogError, demoFeatureAccess, productFeatureAccess, FLOATING_VIDEO, FX, PING } = require("./commercial/catalog");
 const { BusinessBenefits } = require("./commercial/business-benefits");
 const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
@@ -112,7 +112,8 @@ const server = http.createServer(app);
 const io = new Server(server);
 const PORT = process.env.PORT || 3000;
 const AUDIO_REACT_AVAILABLE = process.env.RAILWAY_ENVIRONMENT_NAME !== "beta"
-  && process.env.IMMERSA_AUDIO_REACT_ENABLED !== "false";
+  && process.env.IMMERSA_AUDIO_REACT_ENABLED === "true";
+const individualMediaDefaults = individualCatalogRolloutEnabled() ? { [FLOATING_VIDEO]: false, [FX]: false } : null;
 const AUTO_START_AUDIENCE_THRESHOLD = 5;
 const SESSION_INACTIVITY_MS = resolveSessionInactivityMs();
 const SESSION_INACTIVITY_SWEEP_MS = Math.min(60_000, Math.max(5_000, Math.round(SESSION_INACTIVITY_MS / 12)));
@@ -447,11 +448,12 @@ async function getStageFeatureAccess(deckId, link = null) {
   if (link?.commercialFull) return access;
   const stageControl = await eventHubRepository?.getStageControlForDeck(deckId);
   if (!stageControl) {
-    if (!individualMedia && individualPulse === undefined) return access;
-    const individualCapabilities = { ...individualMedia };
+    const legacyMedia = access.commercialEvent || access.commercialBusiness ? null : individualMediaDefaults;
+    if (!legacyMedia && !individualMedia && individualPulse === undefined) return access;
+    const individualCapabilities = { ...legacyMedia, ...individualMedia };
     if (individualPulse !== undefined) individualCapabilities[PULSE] = pulseBetaEnabled && individualPulse;
     const temporaryMedia = temporaryPermissions
-      ? Object.keys(TEMPORARY_PERMISSION_FEATURES).filter(capability => individualMedia?.[capability] === false)
+      ? Object.keys(TEMPORARY_PERMISSION_FEATURES).filter(capability => individualCapabilities[capability] === false)
       : [];
     let temporaryGrants = {};
     if (temporaryMedia.length) {
@@ -3194,6 +3196,10 @@ io.on("connection", (socket) => {
       access = currentCommercialDemo ? demoFeatureAccess(currentCommercialDemo) : await getStageFeatureAccess(joinedDeckId, fullLink);
     } catch (error) {
       access = featureAccessForPlan("FREE");
+      if (individualMediaDefaults) {
+        Object.assign(access.capabilities, individualMediaDefaults);
+        Object.assign(access.features, individualMediaDefaults);
+      }
       console.error("Unable to resolve live plan features", error);
     }
     if (fullLink && !access.commercialEvent) return socket.disconnect(true);

@@ -98,7 +98,7 @@ test("Audio React state is independently synchronized and controlled", () => {
 
   assert.match(server, /function createAudioReactState\(\)/);
   assert.match(server, /audioReact: createAudioReactState\(\)/);
-  assert.match(server, /AUDIO_REACT_AVAILABLE = process\.env\.RAILWAY_ENVIRONMENT_NAME !== "beta"/);
+  assert.match(server, /AUDIO_REACT_AVAILABLE = process\.env\.RAILWAY_ENVIRONMENT_NAME !== "beta"\s*&& process\.env\.IMMERSA_AUDIO_REACT_ENABLED === "true"/);
   assert.match(server, /socket\.on\("audio-react:control", \(payload = \{\}\) => \{\s*if \(!AUDIO_REACT_AVAILABLE \|\|/);
   assert.match(server, /reaction: nextReaction/);
   assert.match(server, /emit\("audio-react:state", session\.audioReact\)/);

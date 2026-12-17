@@ -4,6 +4,7 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { once } = require("node:events");
 const test = require("node:test");
+const vm = require("node:vm");
 const express = require("express");
 const { WorkspaceRepository } = require("../auth/workspace-repository");
 const { CAPABILITIES } = require("../auth/plan-features");
@@ -12,6 +13,42 @@ const { baseCatalog, commercialEnabled, FLOATING_VIDEO, FX } = require("../comme
 const { createCommercialRouter } = require("../commercial/http");
 const { TemporaryPermissions } = require("../commercial/temporary-permissions");
 const { createMysqlPool } = require("../db/mysql");
+
+test("Main resolves audiovisual access for older Individual Decks and Deck Demo without downgrading paid product access", async () => {
+  const source = await fs.readFile(path.join(__dirname, "../server.js"), "utf8");
+  const stageAccess = source.slice(source.indexOf("async function getStageFeatureAccess("), source.indexOf("const nonRecordingLifecycleRuntime"));
+  const blocked = { [FLOATING_VIDEO]: false, [FX]: false };
+  const enabled = { [FLOATING_VIDEO]: true, [FX]: true };
+  const legacy = { plan: "FREE", capabilities: {}, features: {} };
+  const context = {
+    CAPABILITIES, FX, PULSE: CAPABILITIES.PULSE, pulseBetaEnabled: false,
+    individualMediaDefaults: blocked,
+    TEMPORARY_PERMISSION_FEATURES: blocked,
+    getDeckFeatureAccess: async () => legacy,
+    eventHubRepository: null,
+    temporaryPermissions: null
+  };
+  vm.runInNewContext(stageAccess, context);
+  const resolve = async () => JSON.parse(JSON.stringify(await context.getStageFeatureAccess("qa-deck")));
+  assert.deepEqual((await resolve()).capabilities, blocked);
+  context.getDeckFeatureAccess = async () => ({ ...legacy, plan: "SPEAKER_PRO" });
+  assert.deepEqual((await resolve()).features, blocked);
+
+  const expiresAt = Date.now() + 60_000;
+  context.temporaryPermissions = { activeForDeck: async () => ({ [FX]: expiresAt }) };
+  assert.deepEqual((await resolve()).temporaryMediaUntil, { [FLOATING_VIDEO]: 0, [FX]: expiresAt });
+
+  for (const product of ["commercialBusiness", "commercialEvent"]) {
+    const access = { ...legacy, [product]: {}, capabilities: enabled };
+    context.getDeckFeatureAccess = async () => access;
+    assert.deepEqual(await resolve(), access);
+  }
+  context.getDeckFeatureAccess = async () => legacy;
+  context.eventHubRepository = { getStageControlForDeck: async () => ({ stageId: "qa-stage" }) };
+  const stage = await resolve();
+  assert.deepEqual(stage.eventHubStage, { stageId: "qa-stage" });
+  for (const feature of Object.keys(blocked)) assert.equal(stage.capabilities[feature], undefined);
+});
 
 test("Comercial grants audiovisual permissions to the selected account without a Deck", async (t) => {
   const app = express().use(express.json());

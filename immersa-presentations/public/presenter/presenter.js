@@ -8,6 +8,7 @@ const deckHomeLink = document.getElementById("deckHomeLink");
 if (deckHomeLink) deckHomeLink.href = "/home?deck=" + encodeURIComponent(deckId);
 const interactionsFeatureEnabled = roleOpenContext.features?.interactions !== false;
 const planCapabilities = roleOpenContext.capabilities || roleOpenContext.features || {};
+let audiovisualFeatureAccess = roleOpenContext;
 const temporaryMediaUntil = {};
 const temporaryMediaFeatures = ["floating-video", "fx"];
 let temporaryMediaTimer;
@@ -451,6 +452,7 @@ function refreshTemporaryMedia() {
 }
 
 function syncTemporaryMedia(access) {
+  audiovisualFeatureAccess = access;
   for (const capability of temporaryMediaFeatures) {
     const expiresAt = access?.temporaryMediaUntil?.[capability] ?? (capability === "fx" ? access?.temporaryFxUntil : 0);
     temporaryMediaUntil[capability] = Number(expiresAt) || 0;
@@ -459,7 +461,10 @@ function syncTemporaryMedia(access) {
 }
 
 function allowsAudiovisual(capability) {
-  return (planCapabilities[capability] ?? !usesCommercialCapabilities) || temporaryMediaUntil[capability] > Date.now();
+  const access = audiovisualFeatureAccess;
+  const capabilities = access?.capabilities || access?.features;
+  const legacyAvailable = Boolean(access?.plan) && !(access.commercialDemo || access.commercialEvent || access.commercialBusiness);
+  return (capabilities?.[capability] ?? legacyAvailable) || temporaryMediaUntil[capability] > Date.now();
 }
 
 function renderAudiovisualPanel(force = false) {
