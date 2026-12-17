@@ -1221,7 +1221,7 @@ async function saveDeckTransition(transition) {
   }
 }
 
-function openDeckModal(deck) {
+function openDeckModal(deck, { requestedTab } = {}) {
   if (!deckDetailModal || !deck) return;
   if (detailDeck && detailDeck.deckId !== deck.deckId && !canLeaveDeck()) return;
   detailDeck = deck;
@@ -1283,6 +1283,10 @@ function openDeckModal(deck) {
     document.dispatchEvent(new CustomEvent("immersa:deck-detail-open", {
       detail: { deck: detailDeck, capabilities: detailParticipationAccess || planUsage?.capabilities || planUsage?.features || {} }
     }));
+    if (requestedTab === "metrics" && deckCapabilityEnabled("metrics.basic")) {
+      deckTabMetrics?.click();
+      document.getElementById("deckTabSessions")?.click();
+    }
   });
   window.setTimeout(() => closeDeckDetail?.focus(), 20);
 }
@@ -1767,6 +1771,5 @@ Promise.all([loadDecks(), loadPlanUsage()]).then(() => {
   if (!requestedDeckId) return;
   const requestedDeck = decks.find((deck) => deck.deckId === requestedDeckId);
   if (!requestedDeck) return;
-  openDeckModal(requestedDeck);
-  if (requestedTab === "metrics") window.setTimeout(() => { deckTabMetrics?.click(); document.getElementById("deckTabSessions")?.click(); }, 0);
+  openDeckModal(requestedDeck, { requestedTab });
 });
