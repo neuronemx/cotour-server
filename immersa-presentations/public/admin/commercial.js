@@ -39,6 +39,20 @@
     return node;
   }
 
+  function record(title, detail) {
+    const row = make("li");
+    const info = make("div", "", "commercial-record-info");
+    info.append(make("div", title, "commercial-record-title"), make("span", detail, "commercial-record-detail"));
+    row.append(info);
+    return row;
+  }
+
+  function recordState(label, state) {
+    const badge = make("span", label, "commercial-state");
+    badge.dataset.state = state;
+    return badge;
+  }
+
   function option(value, text) {
     const node = make("option", text);
     node.value = value;
@@ -286,6 +300,7 @@
   });
 
   const businessAccount = byId("businessAccount");
+  const businessContracts = byId("businessContracts");
   const businessContract = byId("businessContract");
   const businessEvent = byId("businessEvent");
   const businessTerms = byId("businessTerms");
@@ -319,7 +334,8 @@
   let seatAssignments = [];
   let seatDeckRequest = 0;
   const businessPath = () => "/business/" + encodeURIComponent(businessAccount.value);
-  const formatTime = (value) => new Date(value).toLocaleString("es-MX");
+  const formatTime = (value) => new Date(value).toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short" });
+  const formatDay = (value) => new Date(value).toLocaleDateString("es-MX", { dateStyle: "medium", timeZone: "UTC" });
   const startOfEventDate = (value) => new Date(value + "T00:00:00").toISOString();
 
   function accountLabel(account) {
@@ -370,8 +386,8 @@
     seatList.hidden = visible.length === 0;
     seatList.replaceChildren(...visible.map((seat) => {
       const account = businessAccounts.find((candidate) => candidate.workspaceId === seat.assigneeWorkspaceId);
-      const row = make("li", (account ? accountLabel(account) : seat.assigneeWorkspaceId)
-        + " · " + seat.deckIds.length + (seat.deckIds.length === 1 ? " Deck" : " Decks") + " · Desde " + seat.startsOn);
+      const row = record(account ? accountLabel(account) : seat.assigneeWorkspaceId,
+        seat.deckIds.length + (seat.deckIds.length === 1 ? " Deck" : " Decks") + " · Desde el " + formatDay(seat.startsOn));
       const edit = make("button", "Editar Decks");
       edit.addEventListener("click", () => {
         seatForm.elements.startsOn.value = seat.startsOn;
@@ -395,7 +411,9 @@
           release.disabled = false;
         }
       });
-      row.append(edit, release);
+      const actions = make("div", "", "commercial-record-actions");
+      actions.append(edit, release);
+      row.append(actions);
       return row;
     }));
     void refreshSeatDecks();
@@ -496,20 +514,19 @@
       const expiresAt = Date.parse(permission.expiresAt);
       const active = !permission.revokedAt && expiresAt > Date.now();
       const lastDay = new Date(expiresAt - 1).toLocaleDateString("es-MX");
-      const item = make("li", [
-        permission.deckId ? "Deck " + (permissionTitles.get(permission.deckId) || permission.deckId) : "Toda la cuenta",
-        permissionFeatures[permission.capability] || permission.capability,
-        "Hasta el " + lastDay,
-        permission.revokedAt ? "Retirado" : active ? "Vigente" : "Vencido"
-      ].join(" · "));
+      const scope = permission.deckId ? "Deck " + (permissionTitles.get(permission.deckId) || permission.deckId) : "Toda la cuenta";
+      const item = record(permissionFeatures[permission.capability] || permission.capability, scope + " · Hasta el " + lastDay);
+      const actions = make("div", "", "commercial-record-actions");
+      actions.append(recordState(permission.revokedAt ? "Retirado" : active ? "Vigente" : "Vencido", active ? "active" : "inactive"));
       if (active) {
         const button = make("button", "Retirar permiso");
         button.type = "button";
         button.addEventListener("click", () => updatePermissions(
           "/" + encodeURIComponent(permission.id), "DELETE", undefined, "Permiso retirado."
         ));
-        item.append(" ", button);
+        actions.append(button);
       }
+      item.append(actions);
       return item;
     }));
   }
@@ -606,8 +623,8 @@
     })));
     standaloneList.hidden = !fullEvents.length;
     standaloneList.replaceChildren(...fullEvents.map((event) => {
-      const item = make("li", event.name + " · " + event.plan + " · " + event.connections + " conexiones · ");
-      const dates = make("span", formatTime(event.startsAt) + " a " + formatTime(event.endsAt));
+      const item = record(event.name, event.plan + " · " + event.connections + " conexiones");
+      const dates = make("span", formatTime(event.startsAt) + " a " + formatTime(event.endsAt), "commercial-record-detail commercial-record-event");
       item.append(dates, renderRoleLinks(event.links));
       appendScheduleEditor(item, event, dates);
       return item;
@@ -663,18 +680,26 @@
     firstFullDeck.textContent = "";
     businessTerms.hidden = !terms.length;
     businessTerms.replaceChildren(...terms.map((term) => {
-      const full = term.annualPlan ? term.annualPlan.name + " · " + term.annualPlan.connections + " conexiones" : "Sin evento anual incluido";
-      const item = make("li", term.startsOn + " a " + term.endsOn + " · " + term.licenseCount + " licencias · "
-        + term.connectionsPerLicense + " conexiones por licencia" + (term.whiteLabel ? " · White Label incluido" : "")
-        + " · " + full);
-      if (term.event) {
-        const dates = make("span", formatTime(term.event.startsAt) + " a " + formatTime(term.event.endsAt));
-        const eventDecks = (term.event.deckIds || [term.event.deckId]).filter(Boolean).map(titleFor).join(", ");
-        item.append(" · Asignado · ", dates, " · " + (eventDecks || "Decks por agregar"));
-        if (term.event.links) item.append(renderRoleLinks(term.event.links));
-        appendScheduleEditor(item, term.event, dates);
-      } else if (term.annualPlan) {
-        item.append(" · Disponible para asignar");
+      const licenses = term.licenseCount + (term.licenseCount === 1 ? " licencia" : " licencias");
+      const item = record(formatDay(term.startsOn) + " al " + formatDay(term.endsOn),
+        licenses + " · " + term.connectionsPerLicense + " conexiones por licencia" + (term.whiteLabel ? " · White Label incluido" : ""));
+      if (term.annualPlan || term.event) {
+        const eventInfo = make("div", "", "commercial-record-event");
+        const plan = term.annualPlan ? term.annualPlan.name + " · " + term.annualPlan.connections + " conexiones" : "Evento Full anual";
+        const actions = make("div", "", "commercial-record-actions");
+        actions.append(make("span", plan, "commercial-record-detail"),
+          recordState(term.event ? "Asignado" : "Disponible para asignar", term.event ? "active" : "pending"));
+        eventInfo.append(actions);
+        if (term.event) {
+          const dates = make("span", formatTime(term.event.startsAt) + " a " + formatTime(term.event.endsAt), "commercial-record-detail");
+          const eventDecks = (term.event.deckIds || [term.event.deckId]).filter(Boolean).map(titleFor).join(", ");
+          eventInfo.append(dates, make("span", eventDecks || "Decks por agregar", "commercial-record-detail"));
+          if (term.event.links) eventInfo.append(renderRoleLinks(term.event.links));
+          appendScheduleEditor(eventInfo, term.event, dates);
+        }
+        item.append(eventInfo);
+      } else {
+        item.append(recordState("Sin evento anual incluido", "inactive"));
       }
       return item;
     }));
@@ -686,7 +711,7 @@
       firstFullDeck.textContent = selectedDecks.length ? "Deck inicial · " + titleFor(selectedDecks[0]) : "";
     })));
     businessEvent.hidden = !eligible.length;
-    businessContract.hidden = false;
+    businessContracts.hidden = false;
     renderSeats(terms, seats);
     renderStandalone({ decks, fullPlans, fullEvents });
     whiteLabelPanel.hidden = !terms.some((term) => term.whiteLabel && new Date(term.endsOn) > new Date());
@@ -694,7 +719,7 @@
   }
 
   businessAccount.addEventListener("change", async () => {
-    businessContract.hidden = true;
+    businessContracts.hidden = true;
     businessEvent.hidden = true;
     standalonePanel.hidden = true;
     businessTerms.hidden = true;
