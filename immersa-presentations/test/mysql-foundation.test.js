@@ -82,7 +82,28 @@ test("database schema preserves Q&A and Speaker metrics storage contracts", asyn
     "033_event_hub_polls.sql",
     "034_event_global_interaction_metrics.sql",
     "035_multilanguage_attendance.sql",
-    "036_presentation_reactions.sql"
+    "036_presentation_reactions.sql",
+    "037_user_profile_bio_bold.sql",
+    "038_audience_engagement.sql",
+    "039_session_raffles.sql",
+    "040_session_supplements.sql",
+    "041_referrals.sql",
+    "042_referral_invitation_pause.sql",
+    "043_referral_contract_details.sql",
+    "044_commercial_catalog.sql",
+    "045_commercial_business_benefits.sql",
+    "046_commercial_full_room.sql",
+    "047_commercial_business_seats.sql",
+    "048_commercial_white_label.sql",
+    "049_commercial_full_events.sql",
+    "050_commercial_full_preparation.sql",
+    "051_individual_connection_terms.sql",
+    "052_presentation_pulse.sql",
+    "053_global_impact.sql",
+    "054_slide_downloads.sql",
+    "055_commercial_deck_permissions.sql",
+    "056_commercial_account_permissions.sql",
+    "057_presentation_shop_simulations.sql"
   ]);
   const schema = (await Promise.all(files.map((file) => fs.promises.readFile(path.join(migrationsDir, file), "utf8")))).join("\n");
   assert.match(schema, /ENGINE=InnoDB/g);
@@ -155,7 +176,28 @@ test("migration runner serializes and records pending SQL files", async () => {
     "033_event_hub_polls.sql",
     "034_event_global_interaction_metrics.sql",
     "035_multilanguage_attendance.sql",
-    "036_presentation_reactions.sql"
+    "036_presentation_reactions.sql",
+    "037_user_profile_bio_bold.sql",
+    "038_audience_engagement.sql",
+    "039_session_raffles.sql",
+    "040_session_supplements.sql",
+    "041_referrals.sql",
+    "042_referral_invitation_pause.sql",
+    "043_referral_contract_details.sql",
+    "044_commercial_catalog.sql",
+    "045_commercial_business_benefits.sql",
+    "046_commercial_full_room.sql",
+    "047_commercial_business_seats.sql",
+    "048_commercial_white_label.sql",
+    "049_commercial_full_events.sql",
+    "050_commercial_full_preparation.sql",
+    "051_individual_connection_terms.sql",
+    "052_presentation_pulse.sql",
+    "053_global_impact.sql",
+    "054_slide_downloads.sql",
+    "055_commercial_deck_permissions.sql",
+    "056_commercial_account_permissions.sql",
+    "057_presentation_shop_simulations.sql"
   ]);
   const recorded = calls.filter((call) => call.kind === "execute").map((call) => call.values[0]);
   assert.deepEqual(recorded, result.executed);

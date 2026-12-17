@@ -71,7 +71,9 @@ function setup(nowRef = { value: 1000 }) {
   const service = new KnowledgeActivityService({
     repository: repo,
     coordinator,
-    loadDefinitionsForDeck: async () => ({ contests: [definition()], assessments: [] }),
+    loadDefinitionsForDeck: async () => ({
+      contests: [definition()], assessments: [{ ...definition(), id: "assessment-1", category: "assessment", durationSeconds: 60 }]
+    }),
     now: () => nowRef.value,
     setTimeoutFn: (fn, delay) => {
       const handle = { fn, delay, unref() {} };
@@ -83,6 +85,24 @@ function setup(nowRef = { value: 1000 }) {
   });
   return { service, coordinator, interactionStore, raffleStore, repo, timers, nowRef };
 }
+
+test("only an assessment accepting answers contributes its current responses", async () => {
+  const { service, nowRef } = setup();
+  const execution = await service.open({ sourceSessionId: "room", deckId: "deck", definitionId: "assessment-1", category: "assessment" });
+  assert.equal(service.runningAssessment("room", "deck"), null);
+  await service.join(execution, { participantId: "person", tabId: "tab" });
+  await service.command(execution, { commandId: "start", expectedRevision: execution.revision, actorRole: "stage", intent: "start" });
+  nowRef.value += 5000;
+  await service.reconcile(execution);
+  await service.answer(execution, { participantId: "person", questionId: "q1", optionId: "b", tabId: "tab" });
+  assert.deepEqual(service.runningAssessment("room", "deck").answers.map(answer => answer.participantId), ["person"]);
+  assert.equal(service.runningAssessment("room", "other-deck"), null);
+  assert.equal(service.runningAssessment("other-room", "deck"), null);
+  assert.equal(service.runningAssessment("room", "deck", Date.parse(execution.deadlineAt)), null);
+  nowRef.value += 1000;
+  await service.command(execution, { commandId: "finish", expectedRevision: execution.revision, actorRole: "stage", intent: "finalize" });
+  assert.equal(service.runningAssessment("room", "deck"), null);
+});
 
 test("opening reserves the global interaction coordinator and blocks a poll", async () => {
   const { service, coordinator, interactionStore } = setup();

@@ -10,6 +10,16 @@ function canRegisterAudience(session, audienceId, limit) {
   return capacity > 0 && session.audience.size < capacity;
 }
 
+function businessAudienceInOtherRooms(sessions, current, licenseId) {
+  let total = 0;
+  for (const session of sessions) {
+    if (session !== current && session.commercialBusinessAccess?.commercialBusiness.licenseId === licenseId) {
+      total += session.audience.size;
+    }
+  }
+  return total;
+}
+
 function registerAudience(session, { audienceId, socketId, audienceName, label, locale = "es", joinedAt = Date.now() }) {
   if (!session?.audience) return "";
   const normalizedAudienceId = normalizeAudienceId(audienceId, socketId);
@@ -33,4 +43,4 @@ function unregisterAudience(session, audienceId, socketId) {
   return session.audience.delete(normalizedAudienceId);
 }
 
-module.exports = { canRegisterAudience, registerAudience, unregisterAudience };
+module.exports = { businessAudienceInOtherRooms, canRegisterAudience, registerAudience, unregisterAudience };

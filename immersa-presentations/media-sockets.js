@@ -49,7 +49,7 @@ function normalizePlayback(payload = {}, context = {}) {
   };
 }
 
-function createMediaSocketHandlers({ io, getRoleRoomKey }) {
+function createMediaSocketHandlers({ io, getRoleRoomKey, onPlayback }) {
   const statuses = new Map();
   const playbackStates = new Map();
 
@@ -88,6 +88,7 @@ function createMediaSocketHandlers({ io, getRoleRoomKey }) {
       const playback = normalizePlayback(payload, context);
       if (!playback) return;
       playbackStates.set(sessionKey(context), playback);
+      onPlayback?.(context, playback);
       emitPlaybackToControlRoles(context, playback);
     });
 

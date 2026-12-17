@@ -15,10 +15,64 @@
     let hideTimer = null;
     let concealTimer = null;
     let generation = 0;
+    let pendingMention = null;
+    const viewed = new Set();
+    let visibilityTimer = null;
+
+    const activitySelector = ".interaction-card:not(.interaction-hidden), .raffle-public-overlay:not([hidden]), .knowledge-audience-overlay:not([hidden]), .selfie-audience:not([hidden]), .pong-ui-host:not([hidden]), .breakout-ui-host:not([hidden])";
+    let layoutFrame = null;
+    function updateLayout() {
+      layoutFrame = null;
+      if (!host || !document.documentElement) return;
+      const active = Boolean((pendingMention || host.classList.contains("is-exiting")) && !host.hidden && [...document.querySelectorAll(activitySelector)]
+        .some(element => element.children.length && element.getClientRects().length && root.getComputedStyle(element).visibility !== "hidden"));
+      if (host.classList.contains("is-activity-docked") !== active) host.classList.toggle("is-activity-docked", active);
+      if (document.documentElement.classList.contains("has-brand-activity") !== active) document.documentElement.classList.toggle("has-brand-activity", active);
+      const space = active ? Math.ceil(host.getBoundingClientRect().height + (parseFloat(root.getComputedStyle(host).bottom) || 8)) + 8 : 0;
+      const value = space + "px";
+      if (document.documentElement.style.getPropertyValue("--brand-mention-space") !== value) {
+        document.documentElement.style.setProperty("--brand-mention-space", value);
+      }
+    }
+    function scheduleLayout() {
+      if (layoutFrame !== null) return;
+      layoutFrame = root.requestAnimationFrame(updateLayout);
+    }
+    if (root.MutationObserver) new root.MutationObserver(scheduleLayout).observe(document.body, {
+      subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "class"]
+    });
+    root.addEventListener?.("resize", scheduleLayout);
+    root.visualViewport?.addEventListener("resize", scheduleLayout);
+
+    function report(mention, kind) {
+      if (!mention?.display_id || !root.crypto?.randomUUID) return;
+      const event = { kind, displayId: mention.display_id, eventId: root.crypto.randomUUID() };
+      const send = (attempt = 0) => {
+        if (attempt > 3) return;
+        socket.timeout?.(4000).emit("brand_mention:engagement", event, (error, result) => {
+          if (error && socket.connected) setTimeoutFn(() => send(attempt + 1), 1500);
+        });
+      };
+      send();
+    }
+
+    function scheduleView() {
+      if (visibilityTimer) clearTimeoutFn(visibilityTimer);
+      const mention = pendingMention;
+      if (!mention || document.visibilityState === "hidden" || viewed.has(mention.display_id)) return;
+      visibilityTimer = setTimeoutFn(() => {
+        if (pendingMention !== mention || host?.hidden || document.visibilityState === "hidden" || now() >= mention.visible_until) return;
+        viewed.add(mention.display_id);
+        if (viewed.size > 300) viewed.delete(viewed.values().next().value);
+        report(mention, "view");
+      }, 1000);
+    }
+    document.addEventListener?.("visibilitychange", scheduleView);
 
     function ensureHost() {
       if (host) return host;
       host = document.createElement("aside");
+      if (root.ResizeObserver) new root.ResizeObserver(scheduleLayout).observe(host);
       host.className = "brand-mention-host";
       host.hidden = true;
       host.setAttribute("aria-live", "polite");
@@ -28,6 +82,8 @@
     }
 
     function clearTimers() {
+      if (visibilityTimer) clearTimeoutFn(visibilityTimer);
+      visibilityTimer = null;
       if (hideTimer) clearTimeoutFn(hideTimer);
       if (concealTimer) clearTimeoutFn(concealTimer);
       hideTimer = null;
@@ -70,6 +126,7 @@
     }
 
     function hide() {
+      pendingMention = null;
       generation += 1;
       clearTimers();
       if (!host || host.hidden) return;
@@ -77,6 +134,7 @@
       host.classList.remove("is-visible");
       if (reducedMotion?.matches) {
         host.hidden = true;
+        updateLayout();
         host.classList.remove("is-exiting");
         host.replaceChildren();
         return;
@@ -85,6 +143,7 @@
       concealTimer = setTimeoutFn(() => {
         if (generation !== currentGeneration) return;
         host.hidden = true;
+        updateLayout();
         host.classList.remove("is-exiting");
         host.replaceChildren();
       }, 760);
@@ -105,6 +164,9 @@
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       link.setAttribute("aria-label", "Abrir sitio de " + mention.name);
+      const click = () => report(mention, "click");
+      link.addEventListener("click", click);
+      link.addEventListener("auxclick", event => { if (event.button === 1) click(); });
 
       const sponsor = document.createElement("span");
       sponsor.className = "brand-mention-sponsor-label";
@@ -147,6 +209,9 @@
       });
       if (!root.requestAnimationFrame) container.classList.add("is-visible");
       hideTimer = setTimeoutFn(hide, remaining);
+      pendingMention = mention;
+      updateLayout();
+      scheduleView();
     }
 
     socket.on("brand_mention:show", show);

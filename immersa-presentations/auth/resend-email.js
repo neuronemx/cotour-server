@@ -146,7 +146,10 @@ function createResendEmailSender(options = {}) {
   const apiKey = setting(env, "RESEND_API_KEY");
   const from = setting(env, "IMMERSA_EMAIL_FROM");
   const fetchImpl = options.fetchImpl || globalThis.fetch;
-  if (!apiKey || !from) return null;
+  if (!apiKey || !from) {
+    console.warn("[mail] Resend unavailable", { apiKeyConfigured: Boolean(apiKey), senderConfigured: Boolean(from) });
+    return null;
+  }
   if (typeof fetchImpl !== "function") throw new Error("fetch is required for Resend email delivery");
 
   return async ({ kind, to, name, url, user, activatedAt, downgrade, billing, eventInvitation }) => {
@@ -161,6 +164,8 @@ function createResendEmailSender(options = {}) {
       : (planDowngrade
         ? downgradeEmailCopy(kind, name, url, downgrade)
         : (billingTransaction ? billingEmailCopy(kind, name, url, billing) : (eventSpeakerInvitation ? eventSpeakerInvitationEmailCopy(name, url, eventInvitation) : emailCopy(kind, name, url))));
+    const verification = kind === "email-verification";
+    if (verification) console.info("[mail] verification request to Resend");
     const response = await fetchImpl(RESEND_EMAILS_URL, {
       method: "POST",
       headers: {
@@ -168,12 +173,18 @@ function createResendEmailSender(options = {}) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({ from, to: recipients, subject: copy.subject, html: copy.html })
+    }).catch((error) => {
+      if (verification) console.error("[mail] verification transport failure", { code: error?.cause?.code || error?.code || "unknown" });
+      throw error;
     });
     if (!response.ok) {
+      if (verification) console.error("[mail] verification rejected by Resend", { status: response.status });
       const detail = await response.text().catch(() => "");
       throw new Error(`Resend email delivery failed (${response.status})${detail ? `: ${detail.slice(0, 240)}` : ""}`);
     }
-    return response.json();
+    const result = await response.json();
+    if (verification) console.info("[mail] verification accepted by Resend", { id: result?.id || null });
+    return result;
   };
 }
 

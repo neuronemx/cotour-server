@@ -52,6 +52,25 @@ test("Profile input trims fields, normalizes HTTPS links, and enforces the appro
   assert.throws(() => normalizePublicTitle("Instructor"), /forma válida/);
 });
 
+test("Profile biographies keep plain text and validated bold ranges through account storage", async () => {
+  const bio = "Primero\n\nSegundo";
+  const input = { displayName: "Ana", bio: "  " + bio + "  ", bioBold: [[0, 9]] };
+  const repository = new ProfileRepository({
+    async execute(sql, params) {
+      if (sql.includes("INSERT")) {
+        assert.equal(params[5], bio);
+        assert.equal(params[6], "[[0,7]]");
+        return [];
+      }
+      return [[{ auth_name: "Ana", bio, bio_bold: "[[0,7]]" }]];
+    }
+  });
+  const saved = await repository.saveAccountProfile("account", input);
+  assert.equal(saved.bio, bio);
+  assert.deepEqual(saved.bioBold, [[0, 7]]);
+  assert.deepEqual(normalizeProfileInput({ ...input, bioBold: [[2, 999]] }).bioBold, []);
+});
+
 test("Deck public profile resolves through the owning personal workspace and omits account-only identity", async () => {
   const calls = [];
   const repository = new ProfileRepository({
@@ -105,7 +124,7 @@ test("Home exposes Mi perfil with the approved fields and Público reuses it in 
   assert.match(server, /app\.get\("\/api\/account\/profile", requireAccount/);
   assert.match(server, /app\.put\("\/api\/account\/profile", requireAccount/);
   assert.match(server, /app\.post\("\/api\/account\/profile\/photo", requireAccount/);
-  assert.match(server, /app\.get\("\/api\/decks\/:deckId\/speaker-profile", profileHandlers\.getDeckSpeakerProfile/);
+  assert.match(server, /legacyProfile:profileHandlers\.getDeckSpeakerProfile/);
   assert.match(home, /id="profileButton"[\s\S]*?<span>Mi perfil<\/span>/);
   assert.match(home, /id="profileDisplayName"[^>]+maxlength="120"/);
   assert.match(home, /id="profilePublicTitle"[^>]*>[\s\S]*?<option>Speaker<\/option>[\s\S]*?<option>Ponente<\/option>[\s\S]*?<option>Presentador<\/option>[\s\S]*?<option>Presentadora<\/option>[\s\S]*?<option>Profesor<\/option>[\s\S]*?<option>Profesora<\/option>[\s\S]*?<option>Facilitador<\/option>[\s\S]*?<option>Facilitadora<\/option>/);
@@ -133,7 +152,8 @@ test("Home exposes Mi perfil with the approved fields and Público reuses it in 
   assert.match(publicProfile, /tab\.querySelector\("span"\)\.textContent = title/);
   assert.match(publicCss, /--speaker-panel-width: 314px/);
   assert.match(publicCss, /--speaker-panel-height: min\(78dvh, 660px\)/);
-  assert.match(publicCss, /\.speaker-profile-tab \{[^}]*min-height: 104px/);
+  assert.match(publicCss, /--speaker-tab-height: 104px/);
+  assert.match(publicCss, /\.speaker-profile-tab \{[^}]*min-height: var\(--speaker-tab-height\)/);
   assert.match(publicCss, /\.speaker-profile-tab span \{[^}]*white-space: nowrap/);
   assert.match(publicCss, /backdrop-filter: blur\(22px\)/);
 });
@@ -142,11 +162,11 @@ test("Deck Speaker access follows the public title selected in Profile without c
   const home = read("public/home/index.html");
   const source = read("public/home/home.js");
 
-  assert.match(home, /profile-editor\.js\?v=8/);
+  assert.match(home, /profile-editor\.js\?v=9/);
   assert.match(home, /home\.js\?v=\d+/);
   assert.match(home, /id="planAccountIdentity"/);
   assert.match(home, /id="planUsage"[^>]*>[\s\S]*?id="planAccountIdentity"[\s\S]*?class="plan-usage-head"/);
-  assert.match(home, /home\.css\?v=71/);
+  assert.match(home, /home\.css\?v=\d+/);
   assert.match(home, /id="accountAvatarImage"[^>]+referrerpolicy="no-referrer"[^>]+hidden/);
   assert.match(home, /home-account\.js\?v=3/);
   assert.match(read("public/home/home-account.js"), /session\.user\.image/);
@@ -167,7 +187,7 @@ test("Deck Speaker access follows the public title selected in Profile without c
 test("Speaker profile is included only in Público, not Screen", () => {
   const audience = read("public/audience/index.html");
   const screen = read("public/screen/index.html");
-  assert.match(audience, /speaker-profile\.css\?v=2/);
-  assert.match(audience, /speaker-profile\.js\?v=2/);
+  assert.match(audience, /speaker-profile\.css\?v=\d+/);
+  assert.match(audience, /speaker-profile\.js\?v=5/);
   assert.doesNotMatch(screen, /speaker-profile|Mi perfil|Acerca de/);
 });

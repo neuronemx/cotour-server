@@ -45,7 +45,9 @@ function createKnowledgeActivityRuntime(options = {}) {
     service,
     getRoleRoomKey: options.getRoleRoomKey,
     getRoomKey: options.getRoomKey,
-    getConnectedAudience: options.getConnectedAudience
+    getConnectedAudience: options.getConnectedAudience,
+    capturePulseAction: options.capturePulseAction,
+    pulseMarker: options.pulseMarker
   });
   const logger = options.logger || console;
   return {

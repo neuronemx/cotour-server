@@ -8,7 +8,9 @@ function createQnaSocketHandlers({
   getRoleRoomKey,
   getRoomKey = (sessionId, deckId) => `${sessionId}::${deckId}`,
   resolvePresentationSessionId,
-  getConnectedAudience = () => []
+  getConnectedAudience = () => [],
+  onScreenChanged = null,
+  capturePulseAction
 }) {
   if (!io?.to || !repository || !getRoleRoomKey || !resolvePresentationSessionId) {
     throw new Error("Q&A socket dependencies are required");
@@ -78,6 +80,7 @@ function createQnaSocketHandlers({
     const payload = screenPayload(state, context.presentationSessionId);
     io.to(getRoleRoomKey(context.roomKey, "screen")).emit("qna:screen", payload);
     io.to(getRoleRoomKey(context.roomKey, "viewer")).emit("qna:screen", payload);
+    onScreenChanged?.(context);
   }
 
   async function audiencePayload(context, audienceId) {
@@ -115,10 +118,12 @@ function createQnaSocketHandlers({
       socket.on(event, async (payload = {}) => {
         let context;
         try {
-          context = await resolvedContext(getContext);
+          const incoming = getContext();
+          const measure = event === "qna:submit" ? capturePulseAction?.(incoming, socket) : null;
+          context = await resolvedContext(() => incoming);
           if (!context) return reject(socket, event, "QNA_SESSION_NOT_READY");
           if (!permission(context)) return reject(socket, event, "QNA_FORBIDDEN");
-          await operation(context, payload);
+          await operation(context, payload, measure);
         } catch (error) {
           reject(socket, event, publicReason(error));
         }
@@ -133,7 +138,7 @@ function createQnaSocketHandlers({
       await emitAllStates(context);
     });
 
-    action("qna:submit", (context) => context.role === "audience", async (context, payload) => {
+    action("qna:submit", (context) => context.role === "audience", async (context, payload, measure) => {
       await repository.submitQuestion({
         presentationSessionId: context.presentationSessionId,
         audienceId: context.audienceId,
@@ -141,6 +146,7 @@ function createQnaSocketHandlers({
         name: payload.name,
         allowNameOnScreen: Boolean(payload.allowNameOnScreen)
       });
+      measure?.("question");
       socket.emit("qna:submitted", { message: "Tu pregunta ha sido enviada" });
       socket.emit("qna:state", await audiencePayload(context, context.audienceId));
       const state = await repository.getActiveState(context.presentationSessionId);
@@ -218,6 +224,15 @@ function createQnaSocketHandlers({
     }
   }
 
+  async function getPublicScreenState(rawContext) {
+    if (!rawContext?.deckId || !rawContext.sessionId) return null;
+    // Read-only role: never create an execution just to populate a guest monitor.
+    const presentationSessionId = await resolvePresentationSessionId({ ...rawContext, role: "viewer" });
+    if (!presentationSessionId) return null;
+    const state = await repository.getActiveState(presentationSessionId);
+    return screenPayload(state, presentationSessionId);
+  }
+
   async function resetAfterHistoryDelete({ deckId, sourceSessionId, presentationSessionId }) {
     if (!deckId || !sourceSessionId || !presentationSessionId) return;
     const roomKey = getRoomKey(sourceSessionId, deckId);
@@ -226,7 +241,7 @@ function createQnaSocketHandlers({
     await emitAllStates(context);
   }
 
-  return { attach, sendCurrentState, resetAfterHistoryDelete };
+  return { attach, sendCurrentState, resetAfterHistoryDelete, getPublicScreenState };
 }
 
 module.exports = { CONTROL_ROLES, createQnaSocketHandlers };
