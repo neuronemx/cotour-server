@@ -72,7 +72,7 @@ const { commercialEnabled, catalogError, demoFeatureAccess, productFeatureAccess
 const { BusinessBenefits } = require("./commercial/business-benefits");
 const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
 const { createCommercialRouter } = require("./commercial/http");
-const { TemporaryPermissions } = require("./commercial/temporary-permissions");
+const { TemporaryPermissions, TEMPORARY_PERMISSION_FEATURES } = require("./commercial/temporary-permissions");
 const { FULL_SESSION_ID, ROLE_CODES, fullSessionId, validRoomProof, roomState } = require("./commercial/full-room");
 const { createBetterAuthCompatibilityBridge } = require("./auth/better-auth-bridge");
 const { createProfileHandlers } = require("./profile-api");
@@ -450,10 +450,23 @@ async function getStageFeatureAccess(deckId, link = null) {
     if (!individualMedia && individualPulse === undefined) return access;
     const individualCapabilities = { ...individualMedia };
     if (individualPulse !== undefined) individualCapabilities[PULSE] = pulseBetaEnabled && individualPulse;
+    const temporaryMedia = temporaryPermissions
+      ? Object.keys(TEMPORARY_PERMISSION_FEATURES).filter(capability => individualMedia?.[capability] === false)
+      : [];
+    let temporaryGrants = {};
+    if (temporaryMedia.length) {
+      try {
+        temporaryGrants = await temporaryPermissions.activeForDeck(deckId);
+      } catch (error) {
+        console.error("[commercial] No se pudieron leer los permisos audiovisuales", error.code || error.name);
+      }
+    }
+    const temporaryMediaUntil = Object.fromEntries(temporaryMedia.map(capability => [capability, temporaryGrants[capability] ?? 0]));
     return {
       ...access,
       individualPulse,
-      ...(individualMedia?.[FX] === false && temporaryPermissions ? { temporaryFxUntil: await temporaryPermissions.activeUntil(deckId, FX) } : {}),
+      ...(temporaryMedia.length ? { temporaryMediaUntil } : {}),
+      ...(Object.hasOwn(temporaryMediaUntil, FX) ? { temporaryFxUntil: temporaryMediaUntil[FX] } : {}),
       capabilities: { ...access.capabilities, ...individualCapabilities },
       features: { ...access.features, ...individualCapabilities }
     };
@@ -1812,22 +1825,24 @@ function invalidateBusinessDecks(ids) {
   }
 }
 
-async function publishTemporaryPermission({ workspaceId, deckId }) {
+async function publishTemporaryPermission({ workspaceId, deckId, capability }) {
   try {
     const deckIds = new Set(deckId === null ? await betterAuthCompatibilityBridge.listWorkspaceDeckIds(workspaceId) : [deckId]);
     const expiryByDeck = new Map();
     for (const [roomKey, session] of sessions) {
-      if (!deckIds.has(session.deckId) || !session.temporaryFxEligible) continue;
+      if (!deckIds.has(session.deckId) || !session.temporaryMedia?.has(capability)) continue;
       if (!expiryByDeck.has(session.deckId)) {
-        expiryByDeck.set(session.deckId, temporaryPermissions.activeUntil(session.deckId, FX));
+        expiryByDeck.set(session.deckId, temporaryPermissions.activeUntil(session.deckId, capability));
       }
       const expiresAt = await expiryByDeck.get(session.deckId);
-      if (sessions.get(roomKey) === session && session.temporaryFxEligible) {
-        io.to(getRoleRoomKey(roomKey, "presenter")).emit("commercial:fx-until", expiresAt);
+      if (sessions.get(roomKey) === session && session.temporaryMedia?.has(capability)) {
+        const presenters = io.to(getRoleRoomKey(roomKey, "presenter"));
+        presenters.emit("commercial:media-until", { capability, expiresAt });
+        if (capability === FX) presenters.emit("commercial:fx-until", expiresAt);
       }
     }
   } catch (error) {
-    console.error("[commercial] No se pudo actualizar el permiso de FX", error.code || error.name);
+    console.error("[commercial] No se pudo actualizar el permiso audiovisual", error.code || error.name);
   }
 }
 
@@ -3226,7 +3241,8 @@ io.on("connection", (socket) => {
     if (currentCommercialDemo) session.commercialDemo = currentCommercialDemo;
     if (currentFeatureAccess.commercialEvent) session.commercialEventAccess = currentFeatureAccess;
     session.commercialBusinessAccess = currentFeatureAccess.commercialBusiness ? currentFeatureAccess : null;
-    session.temporaryFxEligible = currentFeatureAccess.temporaryFxUntil !== undefined;
+    session.temporaryMedia = currentFeatureAccess.temporaryMediaUntil
+      ? new Set(Object.keys(currentFeatureAccess.temporaryMediaUntil)) : null;
     if (session.slideRevision !== slideRevision) {
       session.slideRevision = slideRevision;
       session.presenterSlideIndex = 0;
@@ -3491,15 +3507,15 @@ io.on("connection", (socket) => {
       if (resource.type !== "video") return true;
       const capability = isAudiovisualFx(resource) ? FX : FLOATING_VIDEO;
       if (currentFeatureAccess.capabilities[capability] ?? !commercialProduct) return true;
-      if (capability !== FX || currentFeatureAccess.temporaryFxUntil === undefined || !roleToken) return false;
+      if (!Object.hasOwn(currentFeatureAccess.temporaryMediaUntil || {}, capability) || !roleToken) return false;
       const linkRole = role === "presenter" ? "speaker" : role;
       try {
         const resolved = await accessLinkHandlers.resolveRoleLink(roleToken, linkRole);
         if (resolved?.deck.deckId !== deckId || resolved?.accessLink.session_id !== sessionId) return false;
-        const expiresAt = await temporaryPermissions.activeUntil(deckId, FX);
+        const expiresAt = await temporaryPermissions.activeUntil(deckId, capability);
         return expiresAt > Date.now();
       } catch (error) {
-        console.error("[commercial] No se pudo validar el permiso de FX", error.code || error.name);
+        console.error("[commercial] No se pudo validar el permiso audiovisual", error.code || error.name);
         return false;
       }
     };

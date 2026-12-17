@@ -246,6 +246,8 @@ function relatedRoleContext(req, accessLink, deck, relatedLinks = {}, featureAcc
     demo_role: deck?.systemDemo?.role || "",
     plan: featureAccess.plan || "FREE",
     features: featureAccess.features || { interactions: false, metrics: false },
+    ...(accessLink.role === 'speaker' && featureAccess.temporaryMediaUntil
+      ? { temporaryMediaUntil: featureAccess.temporaryMediaUntil } : {}),
     ...(accessLink.role === 'speaker' && featureAccess.temporaryFxUntil !== undefined
       ? { temporaryFxUntil: featureAccess.temporaryFxUntil } : {}),
     ...(featureAccess.commercialDemo ? { commercialDemo: featureAccess.commercialDemo } : {}),

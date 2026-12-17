@@ -78,7 +78,7 @@ function createCommercialRouter({ repository, businessBenefits, temporaryPermiss
           return res.status(400).json({ error: "Actualiza Comercial para otorgar el permiso a la cuenta." });
         }
         await temporaryPermissions.grant({ workspaceId, capability, expiresAt, actor: req.accountContext.user.id });
-        await onTemporaryPermissionChange?.({ workspaceId, deckId: null });
+        await onTemporaryPermissionChange?.({ workspaceId, deckId: null, capability });
         return res.status(201).json({ permissions: await temporaryPermissions.list(workspaceId) });
       }));
       router.delete(permissionsPath + "/:id", ...admin, run(async (req, res) => {
