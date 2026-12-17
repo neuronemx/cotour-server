@@ -2694,8 +2694,8 @@ app.put("/api/decks/:deckId/interactions", requireAccountOrControllerDeck, requi
 app.get("/api/audiovisual-library", (_req, res) => res.json({ resources: listAudiovisualResources() }));
 app.post("/api/decks/:deckId/knowledge-questions/:questionId/image", ...requireDeckAccount, requireAccountAdjustmentCleared, requireDeckFeature(CAPABILITIES.TRIVIA_RUN), deckInteractionHandlers.uploadQuestionImage);
 if (audienceRegistrationHandlers) {
-  app.get("/api/decks/:deckId/audience-registration", ...requireDeckAccount, audienceRegistrationHandlers.read);
-  app.put("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireAccountAdjustmentCleared, audienceRegistrationHandlers.save);
+  app.get("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireDeckFeature(CAPABILITIES.METRICS_BASIC), audienceRegistrationHandlers.read);
+  app.put("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireAccountAdjustmentCleared, requireDeckFeature(CAPABILITIES.METRICS_BASIC), audienceRegistrationHandlers.save);
 }
 app.post("/api/audience/:public_id/registration", accessLinkHandlers.registerPublicAudience);
 app.get("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, requireDeckSponsors, brandMentionHandlers.getConfig);

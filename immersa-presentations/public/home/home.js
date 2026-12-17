@@ -230,10 +230,18 @@ function syncPlanTabs() {
       : enabled ? "Crear o editar interacciones" : "Disponible en otros planes";
   }
   if (deckTabMetrics) {
-    deckTabMetrics.disabled = false;
-    const sessionsTab = document.getElementById("deckTabSessions");
-    if (sessionsTab) sessionsTab.disabled = !metricsEnabled;
-    deckTabMetrics.setAttribute("aria-disabled", "false");
+    deckTabMetrics.disabled = !metricsEnabled;
+    deckTabMetrics.setAttribute("aria-disabled", String(!metricsEnabled));
+    deckTabMetrics.title = metricsEnabled ? "" : "Disponible en otros planes";
+    for (const id of ["deckTabRegistration", "deckTabSessions"]) {
+      const tab = document.getElementById(id);
+      if (!tab) continue;
+      tab.disabled = !metricsEnabled;
+      tab.setAttribute("aria-disabled", String(!metricsEnabled));
+    }
+    if (!metricsEnabled && deckTabMetrics.getAttribute("aria-selected") === "true") {
+      document.getElementById("deckTabLinks")?.click();
+    }
   }
 }
 

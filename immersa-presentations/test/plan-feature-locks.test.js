@@ -229,6 +229,51 @@ test("Home keeps the plan sections visible and filters Asistente on FREE", () =>
   assert.match(source, /Asistente/);
 });
 
+test("Data and its subtabs require the Deck's effective metrics capability", () => {
+  const source = read("public/home/home.js");
+  const scopedControls = source.slice(source.indexOf("function capabilityEnabled("), source.indexOf("function currentPlanBlockMessage("));
+  const makeTab = () => ({
+    attributes: {},
+    setAttribute(key, value) { this.attributes[key] = value; },
+    getAttribute(key) { return this.attributes[key]; }
+  });
+  const data = makeTab();
+  const registration = makeTab();
+  const sessions = makeTab();
+  let linksOpened = 0;
+  const tabs = {
+    deckTabRegistration: registration,
+    deckTabSessions: sessions,
+    deckTabLinks: { click() { linksOpened++; } }
+  };
+  const context = {
+    planUsage: featureAccessForPlan("FREE"), detailParticipationAccess: null,
+    deckTabParticipation: null, deckTabMetrics: data,
+    document: { getElementById: id => tabs[id] }
+  };
+  vm.runInNewContext(scopedControls, context);
+  const assertDisabled = expected => {
+    context.syncPlanTabs();
+    for (const tab of [data, registration, sessions]) {
+      assert.equal(tab.disabled, expected);
+      assert.equal(tab.getAttribute("aria-disabled"), String(expected));
+    }
+  };
+
+  assertDisabled(true);
+  for (const plan of ["SPEAKER", "SPEAKER_PRO"]) {
+    context.planUsage = featureAccessForPlan(plan);
+    assertDisabled(false);
+  }
+  context.planUsage = featureAccessForPlan("FREE");
+  context.detailParticipationAccess = { "metrics.basic": true };
+  assertDisabled(false);
+  data.setAttribute("aria-selected", "true");
+  context.detailParticipationAccess = {};
+  assertDisabled(true);
+  assert.equal(linksOpened, 1);
+});
+
 test("Participation opens only for the entitled Deck on a Free account", async () => {
   const source = read("public/home/home.js");
   const scopedControls = source.slice(source.indexOf("function capabilityEnabled("), source.indexOf("function currentPlanBlockMessage("));

@@ -11,9 +11,11 @@
   mode.addEventListener("change", fields);
   document.addEventListener("immersa:deck-detail-open", async event => {
     const mine = ++epoch;
-    deckId = event.detail?.deck?.deckId || "";
+    deckId = "";
     revision = 0;
     form.hidden = true;
+    if (event.detail?.capabilities?.["metrics.basic"] !== true) return;
+    deckId = event.detail?.deck?.deckId || "";
     if (!deckId) return;
     try {
       const response = await fetch(url(), { cache: "no-store" });
