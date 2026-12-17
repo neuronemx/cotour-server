@@ -187,7 +187,10 @@
       return;
     }
     if (canReadPulse && session.hasPulse !== false) {
-      void window.ImmersaPulseMetrics?.load(activeDeck.deckId, session.id);
+      void window.ImmersaPulseMetrics?.load(activeDeck.deckId, session.id, {
+        deckTitle: activeDeck.title || activeDeck.deckId,
+        sessionDate: formatDate(session.startedAt)
+      });
     } else {
       window.ImmersaPulseMetrics?.clear();
     }

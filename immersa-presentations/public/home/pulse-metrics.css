@@ -61,7 +61,7 @@
 .pulse-chart-expanded {
   box-sizing: border-box;
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 12px;
   width: 100%;
   height: 100%;
@@ -72,17 +72,35 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
 }
-.pulse-chart-expanded h2 { margin: 0; font: 700 clamp(18px, 3vw, 28px) var(--font-display, Inter, sans-serif); }
-.pulse-chart-readout {
+.pulse-chart-heading { min-width: 0; }
+.pulse-chart-expanded h2 {
   margin: 0;
-  min-height: 2.9em;
-  color: #333d63;
-  font-size: 14px;
+  overflow-wrap: anywhere;
+  font: 700 clamp(18px, 3vw, 28px) var(--font-display, Inter, sans-serif);
+}
+.pulse-chart-date { margin: 4px 0 0; color: #525978; font-size: 13px; }
+.pulse-chart-readout {
+  position: absolute;
+  z-index: 1;
+  width: max-content;
+  max-width: min(340px, calc(100% - 8px));
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #171a35;
+  color: #fff;
+  box-shadow: 0 3px 14px #171a3533;
+  font-size: 13px;
   font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 .pulse-chart-plot { position: relative; min-height: 0; }
-.pulse-chart-plot::after {
+.pulse-chart-plot.is-inspecting::after {
   content: "";
   position: absolute;
   pointer-events: none;
@@ -91,6 +109,7 @@
 }
 .pulse-chart-expanded .pulse-chart { height: 100%; cursor: crosshair; }
 .pulse-chart-dismiss {
+  flex: none;
   width: 42px;
   height: 42px;
   padding: 0;
