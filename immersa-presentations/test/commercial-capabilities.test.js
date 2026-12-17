@@ -63,3 +63,17 @@ test("only Beta accepts valid pilot assignments", () => {
     assert.equal(messages.length, Number(warning));
   }
 });
+
+test("the Individual rollout enforces sponsor access on Decks and keeps Events and commercial demos scoped", () => {
+  const resolver = createCommercialCapabilityResolver({
+    env: { RAILWAY_ENVIRONMENT_ID: "production", IMMERSA_INDIVIDUAL_CATALOG_ENABLED: "true" }
+  });
+  const deck = { deckId: "individual-deck" };
+  assert.equal(resolver.active, true);
+  assert.equal(resolver.enforcing, true);
+  assert.equal(resolver.allows(SPONSORS, deck, true), false);
+  assert.equal(resolver.allows(SPONSORS, { ...deck, eventWorkspaceId: "live-event" }, true), true);
+  assert.equal(resolver.allows(SPONSORS, { ...deck, demo: { capabilities: { [SPONSORS]: true } } }, true), true);
+  assert.equal(resolver.allows(SPONSORS, { ...deck, demo: { capabilities: { [SPONSORS]: false } } }, true), false);
+  assert.equal(resolver.allows("other", deck, true), true);
+});

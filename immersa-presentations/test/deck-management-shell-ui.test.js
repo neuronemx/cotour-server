@@ -10,7 +10,7 @@ test("Deck detail exposes the approved management sections", () => {
   const html = read("public/home/index.html");
 
   assert.match(html, /deck-management-shell\.css\?v=36/);
-  assert.match(html, /deck-management-shell\.js\?v=21/);
+  assert.match(html, /deck-management-shell\.js\?v=22/);
   const primaryTabs = html.match(/<nav class="deck-detail-tabs"[\s\S]*?<\/nav>/)?.[0];
   assert.deepEqual([...primaryTabs.matchAll(/data-deck-tab="([^"]+)"/g)].map((match) => match[1]), ["links", "experience", "av", "data"]);
   assert.match(primaryTabs, /<span>A V<\/span>/);
@@ -52,6 +52,7 @@ test("Deck management shell reuses existing actions without parallel state", () 
   assert.match(source, /\.role-interactions/);
   assert.match(source, /participation:\s*\{[\s\S]*?selector: "\.role-interactions"/);
   assert.match(source, /\.role-brand-mentions/);
+  assert.match(source, /brandsTab\.hidden = deck\?\.sponsorsAvailable === false/);
   assert.match(source, /\.role-videos/);
   assert.match(source, /launchers\.appendChild\(button\)/);
   assert.match(source, /launcher\.click\(\)/);

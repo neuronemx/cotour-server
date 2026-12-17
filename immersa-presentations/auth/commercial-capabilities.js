@@ -33,7 +33,12 @@ function readPilot(value) {
   return { mode: pilot.mode, decks: new Map(Object.entries(pilot.decks ?? {})), events: new Map(Object.entries(pilot.events ?? {})), overrides };
 }
 
+function individualCatalogRolloutEnabled(env = process.env) {
+  return env.IMMERSA_INDIVIDUAL_CATALOG_ENABLED === "true";
+}
+
 function createCommercialCapabilityResolver({ env = process.env, logger = console } = {}) {
+  const individualRollout = individualCatalogRolloutEnabled(env);
   let pilot;
   if (env.RAILWAY_ENVIRONMENT_ID === BETA_ENVIRONMENT_ID && env.IMMERSA_COMMERCIAL_PILOT) {
     try {
@@ -45,12 +50,17 @@ function createCommercialCapabilityResolver({ env = process.env, logger = consol
 
   const observed = new Set();
   return {
-    active: Boolean(pilot),
-    enforcing: pilot?.mode === "enforce",
+    active: Boolean(pilot) || individualRollout,
+    enforcing: pilot?.mode === "enforce" || individualRollout,
     allows(capability, { deckId, eventWorkspaceId, demo } = {}, legacyAllowed = false) {
       if (demo) return demo.capabilities[capability] === true;
       const product = eventWorkspaceId ? pilot?.events.get(eventWorkspaceId) : pilot?.decks.get(deckId);
-      if (!product || !Object.hasOwn(PRODUCT_CAPABILITIES[product], capability)) return legacyAllowed;
+      if (!product || !Object.hasOwn(PRODUCT_CAPABILITIES[product], capability)) {
+        if (individualRollout && deckId && !eventWorkspaceId && capability === SPONSORS) {
+          return PRODUCT_CAPABILITIES.individual[SPONSORS];
+        }
+        return legacyAllowed;
+      }
 
       const proposed = pilot.overrides[product]?.[capability] ?? PRODUCT_CAPABILITIES[product][capability];
       const scope = eventWorkspaceId ? `event:${eventWorkspaceId}` : `deck:${deckId}`;
@@ -64,4 +74,4 @@ function createCommercialCapabilityResolver({ env = process.env, logger = consol
   };
 }
 
-module.exports = { BETA_ENVIRONMENT_ID, SPONSORS, createCommercialCapabilityResolver };
+module.exports = { BETA_ENVIRONMENT_ID, SPONSORS, createCommercialCapabilityResolver, individualCatalogRolloutEnabled };

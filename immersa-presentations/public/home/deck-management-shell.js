@@ -149,6 +149,7 @@
       distributeActions();
       if (brandsTab) {
         const available = Boolean(actionSource.querySelector(".role-audience") && launchers.querySelector(moduleDetails.brands.selector));
+        brandsTab.hidden = deck?.sponsorsAvailable === false;
         brandsTab.disabled = !available;
         brandsTab.setAttribute("aria-disabled", String(!available));
       }

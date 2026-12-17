@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const { PLAN_LIMITS, getPlanLimits, summarizePlanUsage, assertCanReserveDeck, assertCanReplaceDeck } = require("./plan-limits");
 const { CAPABILITIES, normalizePlan } = require("./plan-features");
+const { individualCatalogRolloutEnabled } = require("./commercial-capabilities");
 const { commercialEnabled, FLOATING_VIDEO, FX } = require("../commercial/catalog");
 const { CommercialRepository } = require("../commercial/repository");
 
@@ -79,7 +80,7 @@ class WorkspaceRepository {
     if (!pool) throw new Error("A MySQL pool is required for Immersa workspaces");
     this.pool = pool;
     this.preserveImpact = preserveImpact;
-    const useIndividualCatalog = commercialEnabled(env) || env.IMMERSA_INDIVIDUAL_CATALOG_ENABLED === "true";
+    const useIndividualCatalog = commercialEnabled(env) || individualCatalogRolloutEnabled(env);
     this.commercialCatalog = useIndividualCatalog ? new CommercialRepository(pool) : null;
   }
 
