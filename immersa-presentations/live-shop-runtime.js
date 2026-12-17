@@ -40,6 +40,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
       celebrations: true,
       sound: false,
       purchases: new Map(),
+      viewers: new Map(),
       queue: [],
       timer: null,
       toggleVersion: 0
@@ -199,6 +200,12 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
     let binding = null;
     let pending = 0;
 
+    function stopViewing() {
+      if (binding?.role !== "audience") return;
+      const viewers = getSession(binding.roomKey)?.liveShop?.viewers;
+      if (viewers?.get(binding.audienceId) === socket.id) viewers.delete(binding.audienceId);
+    }
+
     function sendSnapshot(state, role) {
       const current = snapshot(state, role);
       if (role === "audience") current.unlocked = unlockedProducts(state, binding.deckId, binding.audienceId);
@@ -212,6 +219,7 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
       const attempt = ++pending;
       if (binding && (binding.roomKey !== context.roomKey || binding.role !== context.role || binding.token !== token
         || binding.audienceId !== context.audienceId)) {
+        stopViewing();
         socket.leave(shopRoom(binding.roomKey, binding.role));
         if (binding.role === "audience") socket.leave(couponRoom(binding.roomKey, binding.audienceId));
         binding = null;
@@ -243,6 +251,16 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
       const context = binding && contextFor(binding.role);
       if (context) sendSnapshot(context.state, context.role);
     });
+
+    socket.on("live-shop:viewing", (payload) => {
+      const context = contextFor("audience");
+      if (!context?.state.active || payload?.instance !== context.state.instance || typeof payload.open !== "boolean") return;
+      const { audienceId, session, state } = context;
+      if (audienceId !== binding.audienceId || session.audience.get(audienceId)?.socketId !== socket.id) return;
+      if (payload.open) state.viewers.set(audienceId, socket.id);
+      else stopViewing();
+    });
+    socket.on("disconnect", stopViewing);
 
     socket.on("live-shop:coupon-open", (id, ack) => {
       if (typeof ack !== "function") return;
@@ -282,7 +300,10 @@ function createLiveShopRuntime({ io, enabled, store, getSession, authorize, touc
           }
           if (value && !state.active) pulseMarker?.(context, "shop");
           state.active = value;
-          if (!value) clearCoupon(roomKey, state);
+          if (!value) {
+            clearCoupon(roomKey, state);
+            state.viewers.clear();
+          }
           publish(roomKey, state, ["audience", "presenter", "screen"]);
           if (value) publishUnlocked(roomKey, state, deckId);
         } else if (action === "coupon") {

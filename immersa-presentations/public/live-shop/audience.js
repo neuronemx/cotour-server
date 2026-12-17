@@ -131,6 +131,11 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     } catch (_error) {}
   }
 
+  function reportViewing() {
+    if (!socket.connected || !state?.active) return;
+    socket.emit("live-shop:viewing", { instance: state.instance, open: !drawer.hidden && !document.hidden });
+  }
+
   function setOpen(open, focus = false) {
     if (!open) drawer.hidePopover?.();
     drawer.hidden = !open;
@@ -145,6 +150,7 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
       restoreCatalogScroll();
       render();
     }
+    reportViewing();
   }
 
   function showOffer(next) {
@@ -436,6 +442,7 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     pruneCart();
     views.forEach(item => { item.hidden = item.dataset.shopView !== currentView; });
     render();
+    reportViewing();
   }
 
   async function simulate() {
@@ -507,6 +514,7 @@ window.ImmersaLiveShopAudience = function ({ socket, deckId, sessionId }) {
     render();
   });
   function syncShop() {
+    reportViewing();
     if (socket.connected && !document.hidden) socket.emit("live-shop:sync");
   }
   document.addEventListener("visibilitychange", syncShop);

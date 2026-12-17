@@ -2,6 +2,7 @@ const { SessionDataRepository } = require("./session-data");
 const { createSessionDataHandlers } = require("./session-export");
 const { AudienceRegistrationRepository, registrationHandlers } = require("./audience-registration");
 const { PULSE, PULSE_CONFIG, PulseRuntime, PulseRepository } = require("./pulse-runtime");
+const { participantIdFor } = require("./knowledge-activity-sockets");
 const { AudienceEngagementRepository, createEngagementHandler } = require("./audience-engagement");
 const {DeckSpeakersStore, DeckSpeakerError}=require('./deck-speakers');
 const {createDeckSpeakersHttp}=require('./deck-speakers-http');
@@ -1539,6 +1540,19 @@ function capturePulseAction(context, socket) {
 
 function pulseMarker(context, kind, label) {
   if (pulseBetaEnabled) runPulse(() => pulseRooms.get(context?.roomKey)?.marker(kind, undefined, { label }));
+}
+
+function pulseActivityFloor(session, attendees, at) {
+  const assessment = knowledgeActivityRuntime.service?.runningAssessment(session.sessionId, session.deckId, at);
+  const answered = assessment?.answers.length ? new Set(assessment.answers.map(answer => answer.participantId)) : null;
+  const viewers = session.liveShop?.active ? session.liveShop.viewers : null;
+  if (!answered && !viewers?.size) return 0;
+  let participating = 0;
+  for (const [id, visible] of attendees) {
+    const shopping = visible && viewers?.has(id) && viewers.get(id) === session.audience.get(id)?.socketId;
+    if (shopping || answered?.has(participantIdFor(assessment.id, id))) participating += 1;
+  }
+  return 100 * participating / attendees.size;
 }
 
 function finishPulse(roomKey, remove = false) {
@@ -3357,6 +3371,7 @@ io.on("connection", (socket) => {
       const firstPulseJoin = !pulse;
       if (firstPulseJoin) {
         pulse = new PulseRuntime({
+          activityFloor: (attendees, at) => pulseActivityFloor(session, attendees, at),
           emit: value => io.to(getRoleRoomKey(joinedRoomKey, "presenter")).volatile.emit("pulse:state", { value })
         });
         pulseRooms.set(joinedRoomKey, pulse);

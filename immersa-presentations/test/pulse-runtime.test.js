@@ -76,6 +76,28 @@ test("playback holds the score, adds fresh reactions and cools gradually after s
   assert.equal(pulse.sample(), 15);
 });
 
+test("direct participation raises the score on the next sample and releases it gradually", () => {
+  let now = 100000;
+  let floor = 0;
+  let observed = null;
+  const pulse = new PulseRuntime({ emit: value => { observed = value; }, now: () => now, activityFloor: () => floor });
+  for (const id of ["a", "b", "c", "d", "e"]) pulse.setPresence(id, true);
+  pulse.start("session", slides[0]);
+  assert.equal(observed, 15);
+  floor = 80;
+  now += 5000;
+  assert.equal(pulse.sample(), 80);
+  floor = 100;
+  now += 5000;
+  assert.equal(pulse.sample(), 100);
+  assert.equal(pulse.collector.chunk.samples.at(-1).value, 100);
+  floor = 0;
+  now += 5000;
+  assert.ok(pulse.sample() > 15 && observed < 100);
+  now += 180000;
+  assert.equal(pulse.sample(), 15);
+});
+
 test("an empty room goes neutral during playback and new attendees start at the floor", () => {
   const { pulse, values, advance } = room(1);
   pulse.setPlayback(true);
