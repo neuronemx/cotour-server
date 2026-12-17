@@ -8,8 +8,9 @@ const deckHomeLink = document.getElementById("deckHomeLink");
 if (deckHomeLink) deckHomeLink.href = "/home?deck=" + encodeURIComponent(deckId);
 const interactionsFeatureEnabled = roleOpenContext.features?.interactions !== false;
 const planCapabilities = roleOpenContext.capabilities || roleOpenContext.features || {};
-let temporaryFxUntil = Number(roleOpenContext.temporaryFxUntil) || 0;
-let temporaryFxTimer;
+const temporaryMediaUntil = {};
+const temporaryMediaFeatures = ["floating-video", "fx"];
+let temporaryMediaTimer;
 const planAllows = (capability) => planCapabilities[capability] === true;
 const usesCommercialCapabilities = Boolean(roleOpenContext.commercialDemo || roleOpenContext.commercialEvent || roleOpenContext.commercialBusiness);
 const socket = io();
@@ -439,20 +440,34 @@ function audiovisualTabIcon(type) {
 }
 const audioReactNames = ["Líneas", "Barras", "Onda circular", "Nube", "Malla", "Arena", "Partículas", "Caleidoscopio", "Blobs", "Logo", "Caja 3D", "Esfera 3D"];
 const audioReactThumbnails = audioReactNames.map((_, index) => "/presenter/audio-react/react" + String(index + 1).padStart(2, "0") + (index >= 10 ? ".svg?rev=2" : ".jpg"));
-function setTemporaryFxUntil(expiresAt) {
-  clearTimeout(temporaryFxTimer);
-  temporaryFxUntil = Number(expiresAt) || 0;
-  const remaining = temporaryFxUntil - Date.now();
-  if (remaining > 0) temporaryFxTimer = setTimeout(() => setTemporaryFxUntil(temporaryFxUntil), Math.min(remaining, 2147483647));
+function refreshTemporaryMedia() {
+  clearTimeout(temporaryMediaTimer);
+  const now = Date.now();
+  const nextExpiry = Math.min(...Object.values(temporaryMediaUntil).filter(expiresAt => expiresAt > now));
+  if (Number.isFinite(nextExpiry)) {
+    temporaryMediaTimer = setTimeout(refreshTemporaryMedia, Math.min(nextExpiry - now, 2147483647));
+  }
   if (audiovisualPanel?.classList.contains("is-open")) renderAudiovisualPanel(true);
+}
+
+function syncTemporaryMedia(access) {
+  for (const capability of temporaryMediaFeatures) {
+    const expiresAt = access?.temporaryMediaUntil?.[capability] ?? (capability === "fx" ? access?.temporaryFxUntil : 0);
+    temporaryMediaUntil[capability] = Number(expiresAt) || 0;
+  }
+  refreshTemporaryMedia();
+}
+
+function allowsAudiovisual(capability) {
+  return (planCapabilities[capability] ?? !usesCommercialCapabilities) || temporaryMediaUntil[capability] > Date.now();
 }
 
 function renderAudiovisualPanel(force = false) {
   if (!force && audiovisualRevealResourceId) return;
   ensureAudiovisualUi();
   if (audiovisualTab === "react") audiovisualTab = "audio";
-  const videoAllowed = planCapabilities["floating-video"] ?? !usesCommercialCapabilities;
-  const fxAllowed = (planCapabilities.fx ?? !usesCommercialCapabilities) || temporaryFxUntil > Date.now();
+  const videoAllowed = allowsAudiovisual("floating-video");
+  const fxAllowed = allowsAudiovisual("fx");
   if ((audiovisualTab === "video" && !videoAllowed) || (audiovisualTab === "fx" && !fxAllowed)) audiovisualTab = "audio";
   const isFxTab = audiovisualTab === "fx";
   const type = audiovisualTab === "video" || isFxTab ? "video" : "audio";
@@ -1112,9 +1127,13 @@ socket.on("time:state", applyImmersaTime);
 socket.on("presentation:lifecycle:state", applyPresentationLifecycle);
 socket.on("presentation:lifecycle:rejected", rejectPresentationLifecycle);
 socket.on("plan:features", applyPresentationLifecycleFeature);
-socket.on("plan:features", (access) => setTemporaryFxUntil(access?.temporaryFxUntil));
-socket.on("commercial:fx-until", setTemporaryFxUntil);
-setTemporaryFxUntil(temporaryFxUntil);
+socket.on("plan:features", syncTemporaryMedia);
+socket.on("commercial:media-until", ({ capability, expiresAt }) => {
+  if (!temporaryMediaFeatures.includes(capability)) return;
+  temporaryMediaUntil[capability] = Number(expiresAt) || 0;
+  refreshTemporaryMedia();
+});
+syncTemporaryMedia(roleOpenContext);
 socket.on("plan:feature_locked", (payload = {}) => {
   if (payload.feature === "metrics.basic" && presentationLifecyclePending) rejectPresentationLifecycle(payload);
 });

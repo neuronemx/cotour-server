@@ -1,7 +1,10 @@
 const { randomUUID } = require("node:crypto");
-const { catalogError, FX } = require("./catalog");
+const { catalogError, DEMO_FEATURES, FLOATING_VIDEO, FX } = require("./catalog");
 
-const TEMPORARY_PERMISSION_FEATURES = Object.freeze({ [FX]: "FX" });
+const TEMPORARY_PERMISSION_FEATURES = Object.freeze({
+  [FX]: DEMO_FEATURES[FX],
+  [FLOATING_VIDEO]: DEMO_FEATURES[FLOATING_VIDEO]
+});
 
 function permissionView(row) {
   return {
@@ -29,19 +32,23 @@ class TemporaryPermissions {
     return rows.map(permissionView);
   }
 
-  async activeUntil(deckId, capability) {
+  async activeForDeck(deckId) {
     const [rows] = await this.pool.execute(
-      `SELECT MAX(expires_at) AS expires_at FROM (
-         SELECT p.expires_at FROM decks d
+      `SELECT capability, MAX(expires_at) AS expires_at FROM (
+         SELECT p.capability, p.expires_at FROM decks d
          JOIN commercial_account_permissions p ON p.workspace_id = d.workspace_id
-         WHERE d.deck_id = ? AND p.capability = ? AND p.revoked_at IS NULL AND p.expires_at > UTC_TIMESTAMP(3)
+         WHERE d.deck_id = ? AND p.revoked_at IS NULL AND p.expires_at > UTC_TIMESTAMP(3)
          UNION ALL
-         SELECT p.expires_at FROM decks d
+         SELECT p.capability, p.expires_at FROM decks d
          JOIN commercial_deck_permissions p ON p.deck_id = d.deck_id AND p.workspace_id = d.workspace_id
-         WHERE d.deck_id = ? AND p.capability = ? AND p.revoked_at IS NULL AND p.expires_at > UTC_TIMESTAMP(3)
-       ) AS active_permissions`, [deckId, capability, deckId, capability]
+         WHERE d.deck_id = ? AND p.revoked_at IS NULL AND p.expires_at > UTC_TIMESTAMP(3)
+       ) AS active_permissions GROUP BY capability`, [deckId, deckId]
     );
-    return rows[0]?.expires_at?.getTime() ?? 0;
+    return Object.fromEntries(rows.map(row => [row.capability, row.expires_at.getTime()]));
+  }
+
+  async activeUntil(deckId, capability) {
+    return (await this.activeForDeck(deckId))[capability] ?? 0;
   }
 
   async grant({ workspaceId, capability, expiresAt, actor }) {
@@ -87,13 +94,13 @@ class TemporaryPermissions {
 
   async revoke({ workspaceId, id, actor }) {
     const [rows] = await this.pool.execute(
-      `SELECT NULL AS deck_id FROM commercial_account_permissions WHERE workspace_id = ? AND id = ?
+      `SELECT NULL AS deck_id, capability FROM commercial_account_permissions WHERE workspace_id = ? AND id = ?
        UNION ALL
-       SELECT deck_id FROM commercial_deck_permissions WHERE workspace_id = ? AND id = ?`,
+       SELECT deck_id, capability FROM commercial_deck_permissions WHERE workspace_id = ? AND id = ?`,
       [workspaceId, id, workspaceId, id]
     );
     if (!rows[0]) throw catalogError("No encontramos ese permiso en la cuenta.", 404);
-    const deckId = rows[0].deck_id;
+    const { deck_id: deckId, capability } = rows[0];
     const table = deckId === null ? "commercial_account_permissions" : "commercial_deck_permissions";
     const [result] = await this.pool.execute(
       `UPDATE ${table}
@@ -101,7 +108,7 @@ class TemporaryPermissions {
        WHERE workspace_id = ? AND id = ? AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP(3)`,
       [actor, workspaceId, id]
     );
-    return result.affectedRows ? { workspaceId, deckId } : null;
+    return result.affectedRows ? { workspaceId, deckId, capability } : null;
   }
 }
 

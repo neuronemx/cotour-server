@@ -13,7 +13,7 @@ const { createCommercialRouter } = require("../commercial/http");
 const { TemporaryPermissions } = require("../commercial/temporary-permissions");
 const { createMysqlPool } = require("../db/mysql");
 
-test("Comercial grants FX to the selected account without a Deck", async (t) => {
+test("Comercial grants audiovisual permissions to the selected account without a Deck", async (t) => {
   const app = express().use(express.json());
   const grants = [];
   const changes = [];
@@ -46,11 +46,12 @@ test("Comercial grants FX to the selected account without a Deck", async (t) => 
   assert.equal((await send("member", { capability: FX, expiresAt })).status, 403);
   assert.equal((await send("admin", { capability: FX, expiresAt, deckId: "old-form-deck" })).status, 400);
   assert.equal((await send("admin", { capability: FX, expiresAt })).status, 201);
-  assert.deepEqual(grants, [{ workspaceId, capability: FX, expiresAt, actor: "admin" }]);
-  assert.deepEqual(changes, [{ workspaceId, deckId: null }]);
+  assert.equal((await send("admin", { capability: FLOATING_VIDEO, expiresAt })).status, 201);
+  assert.deepEqual(grants, [FX, FLOATING_VIDEO].map(capability => ({ workspaceId, capability, expiresAt, actor: "admin" })));
+  assert.deepEqual(changes, [FX, FLOATING_VIDEO].map(capability => ({ workspaceId, deckId: null, capability })));
 });
 
-test("Beta applies catalog connections, PULSE and account-wide temporary FX to Individual accounts", {
+test("Beta applies catalog connections, PULSE and account-wide temporary audiovisual permissions to Individual accounts", {
   skip: !(process.env.IMMERSA_TEST_INDIVIDUAL_CONNECTIONS === "1" && commercialEnabled()),
   timeout: 20_000
 }, async () => {
@@ -74,23 +75,47 @@ test("Beta applies catalog connections, PULSE and account-wide temporary FX to I
   const origin = "http://127.0.0.1:" + process.env.PORT;
   const io = require(path.join(path.dirname(require.resolve("socket.io")), "../client-dist/socket.io.js"));
   const sockets = [];
+  const speakerToken = "a_" + randomUUID().replaceAll("-", "").slice(0, 10);
+  const linksPath = path.join(path.dirname(deckDir), "..", "access-links.json");
 
-  async function join(event, role = "audience", targetDeck = deckId) {
+  async function join(event, role = "audience", targetDeck = deckId, { token, returnSocket } = {}) {
     const socket = io(origin, { transports: ["websocket"], reconnection: false });
     sockets.push(socket);
     let timer;
     try {
-      return await new Promise((resolve, reject) => {
+      const initial = await new Promise((resolve, reject) => {
         timer = setTimeout(() => reject(new Error("No se recibió " + event)), 4000);
         socket.once("connect_error", reject);
         socket.once(event, resolve);
         socket.once("connect", () => socket.emit("join_presentation", {
-          role, deck: targetDeck, session: targetDeck, audienceId: randomUUID()
+          role, deck: targetDeck, session: targetDeck, audienceId: randomUUID(), liveShopToken: token
         }));
       });
+      return returnSocket ? socket : initial;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  const readJson = (file, fallback) => fs.readFile(file, "utf8")
+    .then(JSON.parse).catch(error => { if (error.code !== "ENOENT") throw error; return fallback; });
+  const video = { id: "local:temporary-video", type: "video", name: "Video QA", duration: 5 };
+
+  async function playsOnScreen(speaker, screen, expected) {
+    const received = new Promise(resolve => {
+      const listener = ({ video: current }) => {
+        if (current?.resource?.id === video.id && current.status === "playing") finish(true);
+      };
+      const timeout = setTimeout(() => finish(false), expected ? 2000 : 350);
+      function finish(result) {
+        clearTimeout(timeout);
+        screen.off("audiovisual:state", listener);
+        resolve(result);
+      }
+      screen.on("audiovisual:state", listener);
+    });
+    speaker.emit("audiovisual:control", { action: "select", type: "video", resourceId: video.id });
+    assert.equal(await received, expected);
   }
 
   try {
@@ -116,8 +141,15 @@ test("Beta applies catalog connections, PULSE and account-wide temporary FX to I
     const [permission] = grants;
     assert.equal(permission.revokedAt, null);
     assert.equal(permission.deckId, null);
+    const videoGrant = { ...grant, capability: FLOATING_VIDEO };
+    await permissions.grant(videoGrant);
+    const videoPermission = (await permissions.list(workspace.id)).find(entry => entry.capability === FLOATING_VIDEO);
 
     await fs.mkdir(deckDir);
+    await fs.writeFile(linksPath, JSON.stringify([
+      ...await readJson(linksPath, []),
+      { access_token: speakerToken, role: "speaker", session_id: deckId, active: true }
+    ]));
     await fs.writeFile(path.join(deckDir, "manifest.json"), JSON.stringify({
       session_id: deckId, title: "Individual QA", slides: [{ src: "slides/test.png" }]
     }));
@@ -130,19 +162,34 @@ test("Beta applies catalog connections, PULSE and account-wide temporary FX to I
     const withGrant = await join("plan:features", "presenter");
     const freeMedia = withGrant.capabilities;
     assert.equal(withGrant.temporaryFxUntil, expiresAt.getTime());
+    assert.deepEqual(withGrant.temporaryMediaUntil, { [FX]: expiresAt.getTime(), [FLOATING_VIDEO]: expiresAt.getTime() });
     assert.equal(freeMedia[FLOATING_VIDEO], false);
     assert.equal(freeMedia[FX], false);
     assert.equal(freeMedia[CAPABILITIES.PULSE], false);
     await join("pulse:unavailable", "presenter");
     const secondDeckId = deckId + "-second";
     await repository.reserveDeck({ ...account, deckId: secondDeckId, sessionId: secondDeckId, sourceSizeBytes: 1024 });
-    assert.equal((await join("plan:features", "presenter", secondDeckId)).temporaryFxUntil, expiresAt.getTime());
+    assert.deepEqual((await join("plan:features", "presenter", secondDeckId)).temporaryMediaUntil, withGrant.temporaryMediaUntil);
     const otherDeckId = otherUser.id;
     await repository.reserveDeck({
       workspaceId: otherWorkspace.id, userId: otherUser.id, deckId: otherDeckId, sessionId: otherDeckId, sourceSizeBytes: 1024
     });
-    assert.equal((await join("plan:features", "presenter", otherDeckId)).temporaryFxUntil, 0);
+    assert.deepEqual((await join("plan:features", "presenter", otherDeckId)).temporaryMediaUntil, { [FX]: 0, [FLOATING_VIDEO]: 0 });
+    const speakerPage = await fetch(origin + "/speaker/" + speakerToken);
+    assert.equal(speakerPage.status, 200);
+    assert.match(await speakerPage.text(), new RegExp('"floating-video":' + expiresAt.getTime()));
+    const controller = await join("audiovisual:state", "presenter", deckId, { token: speakerToken, returnSocket: true });
+    const screen = await join("audiovisual:state", "screen", deckId, { returnSocket: true });
+    const library = once(controller, "local-library:updated");
+    screen.emit("local-library:publish", { resources: [video] });
+    await library;
+    await playsOnScreen(controller, screen, true);
+    assert.deepEqual(await permissions.revoke({
+      workspaceId: workspace.id, id: videoPermission.id, actor: user.id
+    }), { workspaceId: workspace.id, deckId: null, capability: FLOATING_VIDEO });
+    await playsOnScreen(controller, screen, false);
     assert.equal(await permissions.activeUntil(deckId, FLOATING_VIDEO), 0);
+    assert.equal(await permissions.activeUntil(deckId, FX), expiresAt.getTime());
     const oldId = randomUUID();
     const oldExpiresAt = new Date(expiresAt.getTime() - 30_000);
     await pool.execute(
@@ -151,19 +198,21 @@ test("Beta applies catalog connections, PULSE and account-wide temporary FX to I
     );
     await assert.rejects(permissions.revoke({ workspaceId: otherWorkspace.id, id: permission.id, actor: user.id }), { statusCode: 404 });
     const revoke = { workspaceId: workspace.id, id: permission.id, actor: user.id };
-    assert.deepEqual(await permissions.revoke(revoke), { workspaceId: workspace.id, deckId: null });
+    assert.deepEqual(await permissions.revoke(revoke), { workspaceId: workspace.id, deckId: null, capability: FX });
     assert.equal(await permissions.revoke(revoke), null);
     assert.equal((await join("plan:features", "presenter", secondDeckId)).temporaryFxUntil, 0);
     assert.equal((await join("plan:features", "presenter")).temporaryFxUntil, oldExpiresAt.getTime());
-    assert.deepEqual(await permissions.revoke({ ...revoke, id: oldId }), { workspaceId: workspace.id, deckId });
+    assert.deepEqual(await permissions.revoke({ ...revoke, id: oldId }), { workspaceId: workspace.id, deckId, capability: FX });
     assert.equal((await join("plan:features", "presenter")).temporaryFxUntil, 0);
     assert.ok((await permissions.list(workspace.id)).every((entry) => entry.revokedAt));
     await permissions.grant(grant);
+    await permissions.grant(videoGrant);
     await pool.execute(
       "UPDATE commercial_account_permissions SET expires_at = UTC_TIMESTAMP(3) WHERE workspace_id = ? AND revoked_at IS NULL",
       [workspace.id]
     );
-    assert.equal((await join("plan:features", "presenter")).temporaryFxUntil, 0);
+    assert.deepEqual((await join("plan:features", "presenter")).temporaryMediaUntil, { [FX]: 0, [FLOATING_VIDEO]: 0 });
+    await playsOnScreen(controller, screen, false);
     for (const socket of sockets.splice(0)) socket.disconnect();
 
     for (const [plan, limit] of [["SPEAKER", 75], ["SPEAKER_PRO", 150]]) {
@@ -189,6 +238,10 @@ test("Beta applies catalog connections, PULSE and account-wide temporary FX to I
     try {
       await pool.execute("DELETE FROM workspaces WHERE personal_owner_user_id IN (?, ?, ?)", [user.id, legacyUser.id, otherUser.id]);
       await fs.rm(deckDir, { recursive: true, force: true });
+      const links = await readJson(linksPath, []);
+      if (links.some(link => link.access_token === speakerToken)) {
+        await fs.writeFile(linksPath, JSON.stringify(links.filter(link => link.access_token !== speakerToken)));
+      }
     } finally {
       await pool.end();
     }
