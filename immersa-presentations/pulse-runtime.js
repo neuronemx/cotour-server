@@ -82,10 +82,11 @@ function pulseTarget(attendees, signals, now, config = PULSE_CONFIG, playback = 
 }
 
 class PulseRuntime {
-  constructor({ emit, now = Date.now, config = PULSE_CONFIG }) {
+  constructor({ emit, now = Date.now, config = PULSE_CONFIG, activityFloor = () => 0 }) {
     this.emit = emit;
     this.now = now;
     this.config = config;
+    this.activityFloor = activityFloor;
     this.attendees = new Map();
     this.finished = [];
     this.collector = null;
@@ -319,7 +320,8 @@ class PulseRuntime {
       if (expiresAt <= at) this.tutorialViewers.delete(id);
     }
     const hold = this.playback || this.tutorialViewers.size > 0;
-    const target = pulseTarget(this.attendees, this.signals, at, this.config, this.playback);
+    const base = pulseTarget(this.attendees, this.signals, at, this.config, this.playback);
+    const target = base === null ? null : Math.max(base, this.activityFloor(this.attendees, at));
     if (target === null || this.scoreBeforeTutorial === null || target >= this.scoreBeforeTutorial) {
       this.scoreBeforeTutorial = target;
     } else if (!hold) {

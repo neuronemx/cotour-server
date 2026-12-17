@@ -110,6 +110,8 @@ function harness(onSimulation) {
       session,
       audienceId,
       sync: () => listeners.get("live-shop:sync")(),
+      view: (open, instance = session.liveShop.instance) => listeners.get("live-shop:viewing")({ open, instance }),
+      disconnect: () => listeners.get("disconnect")(),
       control: (action, value) => new Promise(ack => listeners.get("live-shop:control")({ action, value }, ack)),
       openCoupon: id => new Promise(ack => listeners.get("live-shop:coupon-open")(id, ack)),
       buy: payload => new Promise(ack => listeners.get("live-shop:purchase")(payload, ack))
@@ -117,6 +119,32 @@ function harness(onSimulation) {
   }
   return { runtime, sent, client };
 }
+
+test("only currently connected, authorized audience members count while viewing an active Shop", async () => {
+  const h = harness();
+  const speaker = await h.client("presenter");
+  const shopper = await h.client("audience");
+  const guest = await h.client("audience", "room-a", "wrong-token");
+  const { viewers, instance } = shopper.session.liveShop;
+  shopper.view(true);
+  assert.equal(viewers.size, 0);
+  assert.equal((await speaker.control("toggle", true)).ok, true);
+  guest.view(true);
+  shopper.view(true, instance + "-stale");
+  assert.equal(viewers.size, 0);
+  shopper.view(true);
+  shopper.view(true);
+  assert.deepEqual([...viewers.keys()], [shopper.audienceId]);
+  shopper.view(false);
+  assert.equal(viewers.size, 0);
+  shopper.view(true);
+  shopper.disconnect();
+  assert.equal(viewers.size, 0);
+  const another = await h.client("audience");
+  another.view(true);
+  await speaker.control("toggle", false);
+  assert.equal(viewers.size, 0);
+});
 
 test("resuming returns the current Shop state only to roles already authorized in that session", async () => {
   const h = harness();
