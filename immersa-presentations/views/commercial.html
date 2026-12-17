@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Comercial · IMMERSA Beta</title>
   <link rel="stylesheet" href="/admin/accounts.css?v=3">
-  <link rel="stylesheet" href="/admin/commercial.css?v=4">
+  <link rel="stylesheet" href="/admin/commercial.css?v=5">
 </head>
-<body>
+<body class="commercial-page">
   <header class="admin-header">
     <a class="brand" href="/home">IMMERSA</a>
     <h1>Comercial</h1>
@@ -16,10 +16,17 @@
       <a href="/home">Volver a Home</a>
     </nav>
   </header>
-  <main>
-    <section class="commercial-card" aria-labelledby="demoTitle">
-      <h2 id="demoTitle">Demostración en Beta</h2>
-      <p>Abre el Deck Demo con las capacidades del producto. Comparte los enlaces de esa sesión con los demás roles.</p>
+  <main class="commercial-main">
+    <nav class="commercial-nav" aria-label="Secciones de Comercial">
+      <a href="#demoTitle">Demostración</a>
+      <a href="#businessTitle">Cuentas y eventos</a>
+      <a href="#catalogTitle">Catálogo</a>
+    </nav>
+    <section class="commercial-card commercial-demo" aria-labelledby="demoTitle">
+      <header class="commercial-card-head">
+        <h2 id="demoTitle">Demostración en Beta</h2>
+        <p>Abre el Deck Demo con las capacidades del producto. Comparte los enlaces de esa sesión con los demás roles.</p>
+      </header>
       <form id="demoForm" class="commercial-row">
         <label>Producto <select id="demoProduct" required></select></label>
         <button class="primary" type="submit" disabled>Crear sesión demo</button>
@@ -27,52 +34,59 @@
       <div id="demoLinks" class="role-links" hidden></div>
       <p id="demoStatus" role="status"></p>
     </section>
-    <section class="commercial-card" aria-labelledby="businessTitle">
-      <h2 id="businessTitle">Cuentas, licencias y eventos</h2>
-      <div class="commercial-row">
-        <label>Cuenta <select id="businessAccount" disabled></select></label>
-      </div>
-      <details id="temporaryPermissions" class="commercial-group" hidden>
+    <section class="commercial-card commercial-accounts" aria-labelledby="businessTitle">
+      <header class="commercial-card-head">
+        <h2 id="businessTitle">Cuentas, licencias y eventos</h2>
+        <div class="commercial-account-picker">
+          <label>Cuenta <select id="businessAccount" disabled></select></label>
+        </div>
+        <p id="businessStatus" role="status"></p>
+      </header>
+      <details id="temporaryPermissions" class="commercial-group commercial-permissions" hidden>
         <summary>Permisos temporales</summary>
         <p>El permiso se aplica a todas las presentaciones Individual de esta cuenta, incluidos los Decks que se suban después.</p>
         <form id="temporaryPermissionForm" class="commercial-row">
           <label>Función <select name="capability" required></select></label>
           <label>Último día de vigencia <input type="date" name="expiresOn" required></label>
-          <button type="submit" disabled>Otorgar permiso</button>
+          <button class="primary" type="submit" disabled>Otorgar permiso</button>
         </form>
-        <ul id="temporaryPermissionList" hidden></ul>
+        <ul id="temporaryPermissionList" class="commercial-records" hidden></ul>
         <p id="temporaryPermissionStatus" role="status"></p>
       </details>
-      <form id="businessContract" class="commercial-row" hidden>
-        <label>Inicio del contrato anual (UTC) <input name="startsOn" type="date" required></label>
-        <label>Licencias contratadas <input name="licenseCount" type="number" min="1" max="4294967295" required></label>
-        <button type="submit">Registrar contrato</button>
-      </form>
-      <form id="businessEvent" class="commercial-row" hidden>
-        <label>Vigencia del contrato <select name="startsOn" required></select></label>
-        <fieldset class="full-deck-choices">
-          <legend>Decks del evento (opcional)</legend>
-          <div id="fullDeckChoices"></div>
-          <p id="firstFullDeck"></p>
-        </fieldset>
-        <label>Fecha de inicio <input name="eventDate" type="date" required></label>
-        <button type="submit">Asignar evento anual</button>
-      </form>
-      <ul id="businessTerms" hidden></ul>
-      <div id="businessSeats" class="commercial-group" hidden>
+      <section id="businessContracts" class="commercial-group commercial-business" hidden>
+        <h3>Contratos Business</h3>
+        <form id="businessContract" class="commercial-row">
+          <label>Inicio del contrato anual (UTC) <input name="startsOn" type="date" required></label>
+          <label>Licencias contratadas <input name="licenseCount" type="number" min="1" max="4294967295" required></label>
+          <button type="submit">Registrar contrato</button>
+        </form>
+        <ul id="businessTerms" class="commercial-records" hidden></ul>
+        <form id="businessEvent" class="commercial-row commercial-annual-event" hidden>
+          <h4>Evento Full anual incluido</h4>
+          <label>Vigencia del contrato <select name="startsOn" required></select></label>
+          <fieldset class="full-deck-choices">
+            <legend>Decks del evento (opcional)</legend>
+            <div id="fullDeckChoices"></div>
+            <p id="firstFullDeck"></p>
+          </fieldset>
+          <label>Fecha de inicio <input name="eventDate" type="date" required></label>
+          <button type="submit">Asignar evento anual</button>
+        </form>
+      </section>
+      <div id="businessSeats" class="commercial-group commercial-business" hidden>
         <h3>Asignaciones Business</h3>
         <form id="businessSeat" class="commercial-row">
           <label>Vigencia del contrato <select name="startsOn" required></select></label>
-          <label>Cuenta que usará la licencia <select name="assigneeWorkspaceId" required></select></label>
+          <label class="commercial-wide-field">Cuenta que usará la licencia <select name="assigneeWorkspaceId" required></select></label>
           <fieldset class="full-deck-choices">
             <legend>Decks autorizados</legend>
             <div id="businessSeatDecks" class="commercial-deck-choices"></div>
           </fieldset>
           <button type="submit" disabled>Guardar asignación</button>
         </form>
-        <ul id="businessSeatList" hidden></ul>
+        <ul id="businessSeatList" class="commercial-records" hidden></ul>
       </div>
-      <details id="businessWhiteLabel" class="commercial-group" hidden>
+      <details id="businessWhiteLabel" class="commercial-group commercial-branding" hidden>
         <summary>White Label</summary>
         <p>La marca se aplica a los Decks asignados a licencias Business con White Label vigente.</p>
         <form id="whiteLabelForm" class="commercial-row" hidden>
@@ -90,8 +104,7 @@
         </form>
         <p id="whiteLabelStatus" role="status"></p>
       </details>
-      <p id="businessStatus" role="status"></p>
-      <details id="standaloneFull" class="commercial-group" hidden>
+      <details id="standaloneFull" class="commercial-group commercial-full" hidden>
         <summary>Evento Full puntual</summary>
         <form id="standaloneFullForm" class="commercial-row" hidden>
           <label>Nombre del evento <input name="name" maxlength="100" required></label>
@@ -104,15 +117,15 @@
           <label>Fecha de inicio <input name="eventDate" type="date" required></label>
           <button type="submit" class="primary">Registrar evento</button>
         </form>
-        <ul id="standaloneFullList" hidden></ul>
+        <ul id="standaloneFullList" class="commercial-records" hidden></ul>
         <p id="standaloneFullStatus" role="status"></p>
       </details>
     </section>
-    <section class="commercial-card" aria-labelledby="catalogTitle">
-      <div class="commercial-header">
+    <section class="commercial-card commercial-catalog" aria-labelledby="catalogTitle">
+      <header class="commercial-card-head commercial-header">
         <h2 id="catalogTitle">Catálogo comercial</h2>
         <button id="saveCatalog" class="primary" disabled>Guardar cambios</button>
-      </div>
+      </header>
       <p id="catalogStatus" role="status"></p>
       <div class="commercial-row">
         <label>Producto <select id="catalogProduct"></select></label>
@@ -121,7 +134,7 @@
       </div>
       <div id="productDetails"></div>
       <div id="planDetails"></div>
-      <details id="history" hidden>
+      <details id="history" class="commercial-group" hidden>
         <summary>Historial del catálogo</summary>
         <form id="restoreForm" class="commercial-row">
           <label>Revisión <select id="revisions"></select></label>
@@ -130,6 +143,6 @@
       </details>
     </section>
   </main>
-  <script src="/admin/commercial.js?v=12"></script>
+  <script src="/admin/commercial.js?v=13"></script>
 </body>
 </html>
