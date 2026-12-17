@@ -128,7 +128,7 @@ test("Audio React state is independently synchronized and controlled", () => {
   assert.match(screen, /readLocalAudioDuration/);
   assert.match(screen, /duration: mediaDetails\.duration/);
   assert.match(server, /const duration = Math\.max\(0, Math\.min\(86400/);
-  assert.match(server, /duration,\n\s+playlist: fx \? null : playlist/);
+  assert.match(server, /const playlist = !fx && playlistId\.startsWith\(playlistPrefix\) && playlistName/);
   assert.match(server, /\(Number\(previous\.reaction \|\| 0\) \+ 1\) % 12/);
   assert.match(server, /Math\.min\(11, Number\.isFinite/);
   assert.match(presenter, /"Logo", "Caja 3D", "Esfera 3D"/);

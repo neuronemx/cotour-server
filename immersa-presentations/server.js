@@ -113,6 +113,7 @@ const io = new Server(server);
 const PORT = process.env.PORT || 3000;
 const AUDIO_REACT_AVAILABLE = process.env.RAILWAY_ENVIRONMENT_NAME !== "beta"
   && process.env.IMMERSA_AUDIO_REACT_ENABLED !== "false";
+const individualMediaDefaults = commercialEnabled() ? { [FLOATING_VIDEO]: false, [FX]: false } : null;
 const AUTO_START_AUDIENCE_THRESHOLD = 5;
 const SESSION_INACTIVITY_MS = resolveSessionInactivityMs();
 const SESSION_INACTIVITY_SWEEP_MS = Math.min(60_000, Math.max(5_000, Math.round(SESSION_INACTIVITY_MS / 12)));
@@ -447,11 +448,12 @@ async function getStageFeatureAccess(deckId, link = null) {
   if (link?.commercialFull) return access;
   const stageControl = await eventHubRepository?.getStageControlForDeck(deckId);
   if (!stageControl) {
-    if (!individualMedia && individualPulse === undefined) return access;
-    const individualCapabilities = { ...individualMedia };
+    const legacyMedia = access.commercialEvent || access.commercialBusiness ? null : individualMediaDefaults;
+    if (!legacyMedia && !individualMedia && individualPulse === undefined) return access;
+    const individualCapabilities = { ...legacyMedia, ...individualMedia };
     if (individualPulse !== undefined) individualCapabilities[PULSE] = pulseBetaEnabled && individualPulse;
     const temporaryMedia = temporaryPermissions
-      ? Object.keys(TEMPORARY_PERMISSION_FEATURES).filter(capability => individualMedia?.[capability] === false)
+      ? Object.keys(TEMPORARY_PERMISSION_FEATURES).filter(capability => individualCapabilities[capability] === false)
       : [];
     let temporaryGrants = {};
     if (temporaryMedia.length) {
@@ -1251,8 +1253,17 @@ function normalizeLocalAudiovisualResources(payload = {}) {
     if (!type || !id.startsWith("local:") || !name) return null;
     const fx = item.category === "fx" && type === "video" ? normalizeFxCue(item.fx) : null;
     if (item.category === "fx" && (!fx || !duration || fx.seconds >= duration)) return null;
-    const playlist = playlistId.startsWith("local-playlist:" + type + ":") && playlistName
-      ? { id: playlistId.slice(0, 240), name: playlistName, order: playlistOrder }
+    // Screens with older JavaScript may publish videos without a category.
+    const category = type === "video" ? (fx ? FX : item.category === "video" ? "video" : FLOATING_VIDEO) : "";
+    const playlistPrefix = "local-playlist:" + type + ":";
+    const playlist = !fx && playlistId.startsWith(playlistPrefix) && playlistName
+      ? {
+          id: (category === FLOATING_VIDEO
+            ? "local-playlist:floating-video:" + playlistId.slice(playlistPrefix.length)
+            : playlistId).slice(0, 240),
+          name: playlistName,
+          order: playlistOrder
+        }
       : null;
     return {
       id: id.slice(0, 240),
@@ -1261,8 +1272,9 @@ function normalizeLocalAudiovisualResources(payload = {}) {
       source: "local",
       thumbnail_url: thumbnailUrl.startsWith("data:image/") && thumbnailUrl.length <= 260000 ? thumbnailUrl : "",
       duration,
-      playlist: fx ? null : playlist,
-      ...(fx ? { category: "fx", fx } : {})
+      playlist,
+      ...(category ? { category } : {}),
+      ...(fx ? { fx } : {})
     };
   }).filter(Boolean);
 }
@@ -3194,6 +3206,10 @@ io.on("connection", (socket) => {
       access = currentCommercialDemo ? demoFeatureAccess(currentCommercialDemo) : await getStageFeatureAccess(joinedDeckId, fullLink);
     } catch (error) {
       access = featureAccessForPlan("FREE");
+      if (individualMediaDefaults) {
+        Object.assign(access.capabilities, individualMediaDefaults);
+        Object.assign(access.features, individualMediaDefaults);
+      }
       console.error("Unable to resolve live plan features", error);
     }
     if (fullLink && !access.commercialEvent) return socket.disconnect(true);
@@ -3504,8 +3520,8 @@ io.on("connection", (socket) => {
     const roleToken = currentRoleToken;
     const stillInRoom = () => socket.connected && currentRoomKey === globalContext.roomKey && currentRole === role;
     const canPlayResource = async (resource) => {
-      if (resource.type !== "video") return true;
-      const capability = isAudiovisualFx(resource) ? FX : FLOATING_VIDEO;
+      const capability = isAudiovisualFx(resource) ? FX : resource.category === FLOATING_VIDEO ? FLOATING_VIDEO : null;
+      if (!capability) return true;
       if (currentFeatureAccess.capabilities[capability] ?? !commercialProduct) return true;
       if (!Object.hasOwn(currentFeatureAccess.temporaryMediaUntil || {}, capability) || !roleToken) return false;
       const linkRole = role === "presenter" ? "speaker" : role;
