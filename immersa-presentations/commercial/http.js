@@ -2,7 +2,7 @@ const express = require("express");
 const multer = require("multer");
 const { constants: { MAX_LOGO_BYTES } } = require("../brand-mentions-api");
 const path = require("path");
-const { availableDemos, availableFullPlans, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
+const { availableDemos, availableFullPlans, catalogError, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
 const { validRoomProof } = require("./full-room");
 const { TEMPORARY_PERMISSION_FEATURES } = require("./temporary-permissions");
 
@@ -111,9 +111,12 @@ function createCommercialRouter({ repository, businessBenefits, temporaryPermiss
       return res.json({ decks: await Promise.all(ids.map(describeFullDeck)) });
     }));
     router.put(route + "/seat", ...admin, run(async (req, res) => {
+      if (req.body?.deckIds !== undefined) {
+        throw catalogError("Actualiza Comercial para asignar la licencia a la cuenta.");
+      }
       const { seat, changedDecks } = await businessBenefits.assignSeat({
         workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, assigneeWorkspaceId: req.body?.assigneeWorkspaceId,
-        deckIds: req.body?.deckIds, actor: req.accountContext.user.id
+        actor: req.accountContext.user.id
       });
       onBusinessSeatChange(changedDecks);
       return res.json({ seat });

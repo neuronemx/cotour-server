@@ -79,38 +79,41 @@ test("commercial branding requires admin authorization and accepts an uploaded l
   assert.ok(save[0].file.buffer.equals(file.buffer));
 });
 
-test("Beta stores company branding revisions and only grants the asset to Decks of qualifying Business seats", {
+test("Beta stores company branding revisions and grants the asset to accounts with qualifying Business seats", {
   skip: !(process.env.IMMERSA_TEST_WHITE_LABEL === "1" && commercialEnabled()),
   timeout: 25_000
 }, async () => {
   const pool = createMysqlPool();
   const benefits = new BusinessBenefits(pool, { readCatalog: async () => ({ revision: 0, catalog: baseCatalog }) });
-  const [company, buyer, owner] = Array.from({ length: 3 }, () => randomUUID());
+  const [company, buyer, owner, basicOwner] = Array.from({ length: 4 }, () => randomUUID());
   const actor = "white-label-qa-" + company;
-  const decks = [actor + "-brand", actor + "-basic", actor + "-personal"];
+  const decks = [actor + "-brand", actor + "-basic", actor + "-personal", actor + "-new"];
   const startsOn = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
   const save = (revision, options) => benefits.saveWhiteLabel({ workspaceId: company, revision, input, actor, ...options });
   const branding = async (deck) => benefits.whiteLabelForDeckAccess((await benefits.activeSeat(deck))?.whiteLabelWorkspaceId);
   try {
-    for (const id of [company, buyer, owner]) {
+    for (const id of [company, buyer, owner, basicOwner]) {
       await pool.execute("INSERT INTO workspaces (id, personal_owner_user_id) VALUES (?, ?)", [id, actor + "-" + id]);
     }
-    for (const deckId of decks) {
+    for (const [index, deckId] of decks.slice(0, 3).entries()) {
       await pool.execute("INSERT INTO decks (deck_id, workspace_id, session_id, created_by_user_id) VALUES (?, ?, ?, ?)",
-        [deckId, owner, deckId, actor]);
+        [deckId, [owner, basicOwner, buyer][index], deckId, actor]);
     }
     await benefits.register({ workspaceId: company, startsOn, licenseCount: 3, actor });
     await benefits.register({ workspaceId: buyer, startsOn, licenseCount: 2, actor });
     await assert.rejects(benefits.whiteLabelConfig(buyer), { statusCode: 403 });
     await assert.rejects(save(0, { workspaceId: buyer, mode: "save" }), { statusCode: 403 });
-    const { seat } = await benefits.assignSeat({ workspaceId: company, startsOn, assigneeWorkspaceId: owner, deckIds: [decks[0]], actor });
-    await benefits.assignSeat({ workspaceId: buyer, startsOn, assigneeWorkspaceId: owner, deckIds: [decks[1]], actor });
+    const { seat } = await benefits.assignSeat({ workspaceId: company, startsOn, assigneeWorkspaceId: owner, actor });
+    await benefits.assignSeat({ workspaceId: buyer, startsOn, assigneeWorkspaceId: basicOwner, actor });
     assert.equal(await branding(decks[0]), null);
     await save(0, { mode: "save", file: await logoFile() });
     const configured = await benefits.whiteLabelConfig(company);
     assert.equal(configured.revision, 1);
     assert.equal(configured.brand.name, input.name.trim());
     assert.deepEqual(await branding(decks[0]), configured.brand);
+    await pool.execute("INSERT INTO decks (deck_id, workspace_id, session_id, created_by_user_id) VALUES (?, ?, ?, ?)",
+      [decks[3], owner, decks[3], actor]);
+    assert.deepEqual(await branding(decks[3]), configured.brand);
     assert.equal(await branding(decks[1]), null);
     assert.equal(await branding(decks[2]), null);
     await assert.rejects(save(0, { mode: "disable" }), { statusCode: 409 });
@@ -123,12 +126,13 @@ test("Beta stores company branding revisions and only grants the asset to Decks 
     assert.equal((await benefits.whiteLabelConfig(company)).revisions.length, 4);
     await benefits.releaseSeat({ workspaceId: company, id: seat.id, actor });
     assert.equal(await branding(decks[0]), null);
+    assert.equal(await branding(decks[3]), null);
   } finally {
     try {
       await pool.execute("DELETE FROM commercial_white_label_revisions WHERE workspace_id IN (?, ?)", [company, buyer]);
       await pool.execute("DELETE FROM commercial_business_seats WHERE contract_workspace_id IN (?, ?)", [company, buyer]);
       await pool.execute("DELETE FROM commercial_business_terms WHERE workspace_id IN (?, ?)", [company, buyer]);
-      await pool.execute("DELETE FROM workspaces WHERE id IN (?, ?, ?) AND personal_owner_user_id LIKE ?", [company, buyer, owner, actor + "-%"]);
+      await pool.execute("DELETE FROM workspaces WHERE id IN (?, ?, ?, ?) AND personal_owner_user_id LIKE ?", [company, buyer, owner, basicOwner, actor + "-%"]);
     } finally {
       await pool.end();
     }
