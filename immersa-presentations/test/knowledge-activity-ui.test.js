@@ -379,9 +379,10 @@ test("Speaker and Stage show Sin ganadores when every contest result has zero co
 
 test("Público fullscreen keeps the Evaluación mounted and preserves portrait orientation", () => {
   const audience = read("public/audience/audience.js");
-  assert.match(audience, /const target = document\.documentElement;/);
+  assert.match(audience, /const target = fullAudienceViewport \|\| document\.documentElement;/);
   assert.match(audience, /target\?\.requestFullscreen \|\| target\?\.webkitRequestFullscreen/);
-  assert.match(audience, /document\.fullscreenElement \|\| document\.webkitFullscreenElement/);
+  assert.match(audience, /const audienceFullscreenDocument = fullAudienceViewport\?\.ownerDocument \|\| document;/);
+  assert.match(audience, /audienceFullscreenDocument\.fullscreenElement \|\| audienceFullscreenDocument\.webkitFullscreenElement/);
   assert.match(audience, /document\.addEventListener\("webkitfullscreenchange", updateFullscreenButton\)/);
   assert.doesNotMatch(audience, /viewer\.requestFullscreen/);
   assert.doesNotMatch(audience, /orientation\?\.lock/);

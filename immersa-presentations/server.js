@@ -1,18 +1,38 @@
+const { SessionDataRepository } = require("./session-data");
+const { createSessionDataHandlers } = require("./session-export");
+const { AudienceRegistrationRepository, registrationHandlers } = require("./audience-registration");
+const { PULSE, PULSE_CONFIG, PulseRuntime, PulseRepository } = require("./pulse-runtime");
+const { participantIdFor } = require("./knowledge-activity-sockets");
+const { AudienceEngagementRepository, createEngagementHandler } = require("./audience-engagement");
+const {DeckSpeakersStore, DeckSpeakerError}=require('./deck-speakers');
+const {createDeckSpeakersHttp}=require('./deck-speakers-http');
+const { liveShopEnabled, liveShopTester } = require("./live-shop-config");
+const { createCatalogStore, createCatalogRouter } = require("./live-shop-catalog");
+const { createLiveShopRuntime } = require("./live-shop-runtime");
+const { createSelfieRuntime } = require('./selfie-runtime');
+const { createSelfieCollectionStore, createSelfieCollectionHttp } = require('./selfie-collection');
 const path = require("path");
 const fs = require("fs");
 const express = require("express");
 const http = require("http");
 const { execFile } = require("child_process");
 const { Server } = require("socket.io");
-const { createUploadHandler, createDeckReplacementHandler, createLocaleVariantUploadHandler, createLocaleVariantMutationHandler } = require("./pdf-upload-support");
+const { createUploadHandler, createImageDeck, createDeckReplacementHandler, createLocaleVariantUploadHandler, createLocaleVariantMutationHandler } = require("./pdf-upload-support");
 const { createAccessLinkHandlers } = require("./access-links");
+const { readLiveCameraPilot, readLiveCameraDemo, readLiveCameraWorkDecks, liveCameraPageAssets, attachLiveCamera } = require("./live-camera");
+const { createLiveGuests } = require("./live-guests");
+const { createGuestSlideReader } = require("./live-guest-slides");
+const { guestPollResults, guestQuestion } = require("./live-guest-content");
+const { createLiveProjection } = require("./live-projection");
+const { createCloudflareTurn } = require("./cloudflare-turn");
+const { createLiveCameraSetup, pilotRoleUrls } = require("./event-hub/live-camera-setup");
 const { generateUniqueSessionId, manifestSessionId } = require("./session-id");
 const { InteractionStore, createInteractionSocketHandlers } = require("./interaction-store");
 const { RaffleStore, createRaffleSocketHandlers } = require("./raffle-store");
 const { ActiveInteractionCoordinator } = require("./active-interaction-coordinator");
 const { GameQueueStore } = require("./game-queue-store");
 const { createGameQueueSocketHandlers } = require("./game-queue-sockets");
-const { canRegisterAudience, registerAudience, unregisterAudience } = require("./audience-registry");
+const { businessAudienceInOtherRooms, canRegisterAudience, registerAudience, unregisterAudience } = require("./audience-registry");
 const { getPlanLimits } = require("./auth/plan-limits");
 const {
   resolveSessionInactivityMs,
@@ -20,8 +40,16 @@ const {
   isSessionInactive
 } = require("./session-inactivity");
 const { createDeckInteractionHandlers } = require("./deck-interactions-api");
+const {
+  readDeckSlideOrder, readEnglishSlideOrder, slideIds, saveDeckSlideOrder,
+  acquireDeckReplacementLock, createDeckSlideOrderGate, localSlideImage, englishSlidePreview
+} = require("./deck-slide-order");
+const { receiveSlideImages } = require("./deck-slide-images");
 const { resolveOperationalLocale, validateOperationalLocale } = require("./deck-locale-runtime");
 const { listAudiovisualResources } = require("./audiovisual-library");
+const { normalizeCue: normalizeFxCue, isFx: isAudiovisualFx } = require("./public/shared/audiovisual-fx");
+const { createAudiovisualFxRuntime } = require("./audiovisual-fx-runtime");
+const { createAudiovisualGlobalRuntime } = require("./audiovisual-global-runtime");
 const { createImmersaTimeState, applyCommand: applyImmersaTimeCommand, snapshot: immersaTimeSnapshot } = require("./immersa-time-runtime");
 const { createQnaRuntime } = require("./qna-runtime");
 const { createQnaHistoryHandlers } = require("./qna-export");
@@ -33,14 +61,27 @@ const {
   createPresentationLifecycleRuntime
 } = require("./presentation-lifecycle");
 const { PresentationMetricsRepository, createPresentationMetricsHandlers } = require("./presentation-metrics");
+const { GlobalImpactRepository } = require("./global-impact/repository");
+const { createGlobalImpactHandlers } = require("./global-impact/http");
 const { createNonRecordingLifecycle } = require("./non-recording-lifecycle");
 const { ReactionRuntime } = require("./reaction-runtime");
 const { createBrandMentionHandlers } = require("./brand-mentions-api");
 const { BrandMentionRuntime } = require("./brand-mention-runtime");
+const { SPONSORS, createCommercialCapabilityResolver, individualCatalogRolloutEnabled } = require("./auth/commercial-capabilities");
+const { commercialEnabled, catalogError, demoFeatureAccess, productFeatureAccess, FLOATING_VIDEO, FX, PING } = require("./commercial/catalog");
+const { BusinessBenefits } = require("./commercial/business-benefits");
+const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
+const { createCommercialRouter } = require("./commercial/http");
+const { TemporaryPermissions, TEMPORARY_PERMISSION_FEATURES } = require("./commercial/temporary-permissions");
+const { FULL_SESSION_ID, ROLE_CODES, fullSessionId, validRoomProof, roomState } = require("./commercial/full-room");
 const { createBetterAuthCompatibilityBridge } = require("./auth/better-auth-bridge");
 const { createProfileHandlers } = require("./profile-api");
 const { createResendEmailSender } = require("./auth/resend-email");
 const { createBillingRuntime } = require("./billing/runtime");
+const { BETA_URL, referralsEnabled, createSessionProof } = require("./referrals/config");
+const { ReferralRepository } = require("./referrals/repository");
+const { createReferralHttp } = require("./referrals/http");
+const { createReferralLive } = require("./referrals/live");
 const { EventHubRepository, EventHubError } = require("./event-hub/repository");
 const { EventHubLoadTestFootprint } = require("./event-hub/load-test-footprint");
 const { EventBrandMentionStore } = require("./event-hub/brand-mentions");
@@ -70,6 +111,9 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 const PORT = process.env.PORT || 3000;
+const AUDIO_REACT_AVAILABLE = process.env.RAILWAY_ENVIRONMENT_NAME !== "beta"
+  && process.env.IMMERSA_AUDIO_REACT_ENABLED === "true";
+const individualMediaDefaults = individualCatalogRolloutEnabled() ? { [FLOATING_VIDEO]: false, [FX]: false } : null;
 const AUTO_START_AUDIENCE_THRESHOLD = 5;
 const SESSION_INACTIVITY_MS = resolveSessionInactivityMs();
 const SESSION_INACTIVITY_SWEEP_MS = Math.min(60_000, Math.max(5_000, Math.round(SESSION_INACTIVITY_MS / 12)));
@@ -83,6 +127,13 @@ const DATA_TMP_DIR = path.join(DATA_DIR, "tmp");
 const DATA_PROFILES_DIR = path.join(DATA_DIR, "profiles");
 const DATA_EVENT_HUBS_DIR = path.join(DATA_DIR, "event-hubs");
 const sessions = new Map();
+const pulseRooms = new Map();
+const pendingPulseSessions = new Set();
+const audienceTutorialEnabled = commercialEnabled();
+const pulseBetaEnabled = commercialEnabled() && process.env.IMMERSA_PULSE_ENABLED !== "false";
+const deckSlideOrderGate = createDeckSlideOrderGate();
+let liveGuests = null;
+const liveProjection = createLiveProjection({ onAirChanged: pulseBetaEnabled ? updatePulseLivePlayback : undefined });
 const sessionShutdowns = new Map();
 const demoSessionVisibilityStore = createDemoSessionVisibilityStore();
 const deckSlideCounts = { demo: 3 };
@@ -90,9 +141,51 @@ const controllerRoles = new Set(["presenter", "stage"]);
 const interactionStore = new InteractionStore();
 const raffleStore = new RaffleStore();
 const activeInteractionCoordinator = new ActiveInteractionCoordinator({ interactionStore, raffleStore });
+const pingCollectionDir = path.join(DATA_DIR, 'selfie-ping');
+const pingCollectionStore = createSelfieCollectionStore({
+  findDeckDir: async () => { await fs.promises.mkdir(pingCollectionDir, { recursive: true }); return pingCollectionDir; },
+  assetPrefix: () => '/selfie/ping/assets/'
+});
+const selfieCollectionStore = createSelfieCollectionStore({ findDeckDir, defaultStore: pingCollectionStore });
+const selfieRuntime = createSelfieRuntime({ io, coordinator: activeInteractionCoordinator,
+  loadCollection: deckId => selfieCollectionStore.read(deckId), getRoleRoomKey, getConnectedAudience });
+const liveShopCatalog = createCatalogStore({
+  root: path.join(DATA_DIR, "live-shop"),
+  onChange: (deckId, catalog) => {
+    for (const [roomKey, session] of sessions) {
+      if (session.deckId === deckId) liveShopRuntime.changeCatalog(roomKey, session, catalog);
+    }
+  }
+});
+const liveShopRuntime = createLiveShopRuntime({
+  io,
+  enabled: liveShopEnabled,
+  store: liveShopCatalog,
+  getSession: getSessionByRoomKey,
+  touch: touchSession,
+  capturePulseAction,
+  pulseMarker,
+  onSimulation: commercialEnabled() ? (context, receipt) => sessionDataRepository?.recordShopSimulation({
+    ...context, presentationSessionId: context.session.recordingPresentationId
+  }, receipt) : undefined,
+  authorize: async (socket, context, token) => {
+    if (typeof token !== "string" || !token) return false;
+    const { role, deckId, sessionId } = context;
+    const linkRole = role === "presenter" ? "speaker" : role;
+    const link = role === "audience" && token.startsWith("p_")
+      ? await accessLinkHandlers.resolvePublicAudienceLink(token)
+      : await accessLinkHandlers.resolveRoleLink(token, linkRole);
+    if (link?.deck.deckId !== deckId || link?.accessLink.session_id !== sessionId) return false;
+    if (role !== "presenter") return true;
+    const user = socket.data.accountSession?.user;
+    return liveShopTester(user) && (await betterAuthCompatibilityBridge.listDeckIdsForUser(user.id)).includes(deckId);
+  }
+});
 const gameQueueStore = new GameQueueStore();
-const betterAuthCompatibilityBridge = createBetterAuthCompatibilityBridge();
+const preserveImpact = commercialEnabled() ? (connection, kind, id) => globalImpact?.preserve(connection, kind, id) : undefined;
+const betterAuthCompatibilityBridge = createBetterAuthCompatibilityBridge({ preserveImpact });
 let presentationMetricsRepository = null;
+let sessionDataRepository = null;
 let eventHubRepository = null;
 const gameQueueSockets = createGameQueueSocketHandlers({
   io,
@@ -106,6 +199,13 @@ const interactionSockets = createInteractionSocketHandlers({
   getRoleRoomKey,
   coordinator: activeInteractionCoordinator,
   onGameFinished: gameQueueSockets.handleGameFinished,
+  onMediaPlayback: updatePulseSlidePlayback,
+  capturePulseAction,
+  pulseMarker,
+  onPublicResultsChanged: roomKey => {
+    const session = getSessionByRoomKey(roomKey);
+    if (session) liveGuests?.updateContent({ deckId: session.deckId, sessionId: session.sessionId });
+  },
   onPollChanged: (context, snapshot, closedAt, presentationSessionId = null) => (
     presentationSessionId
       ? presentationMetricsRepository?.recordPollSnapshot({ presentationSessionId, snapshot, closedAt })
@@ -113,6 +213,9 @@ const interactionSockets = createInteractionSocketHandlers({
   )
 });
 const raffleSockets = createRaffleSocketHandlers({
+  capturePulseAction,
+  pulseMarker,
+  onChanged: (context, raffle) => context && sessionDataRepository?.captureRaffle({...context, presentationSessionId:getSessionByRoomKey(context.roomKey)?.recordingPresentationId}, raffle),
   io,
   store: raffleStore,
   getRoleRoomKey,
@@ -121,16 +224,22 @@ const raffleSockets = createRaffleSocketHandlers({
 });
 const deckInteractionHandlers = createDeckInteractionHandlers({
   dataDecksDir: DATA_DECKS_DIR,
-  staticDecksDir: STATIC_DECKS_DIR
+  staticDecksDir: STATIC_DECKS_DIR,
+  tmpDir: DATA_TMP_DIR
 });
 const qnaRuntime = createQnaRuntime({
   io,
+  preserveImpact,
+  capturePulseAction,
   getRoleRoomKey,
   getRoomKey,
-  getConnectedAudience
+  getConnectedAudience,
+  onScreenChanged: context => liveGuests?.updateContent({ deckId: context.deckId, sessionId: context.sessionId })
 });
 const knowledgeActivityRuntime = createKnowledgeActivityRuntime({
   io,
+  capturePulseAction,
+  pulseMarker,
   coordinator: activeInteractionCoordinator,
   loadDefinitionsForDeck: (deckId) => deckInteractionHandlers.readDeckConfig(deckId),
   getRoleRoomKey,
@@ -138,6 +247,29 @@ const knowledgeActivityRuntime = createKnowledgeActivityRuntime({
   getConnectedAudience
 });
 const lifecyclePool = qnaRuntime.pool || knowledgeActivityRuntime.pool || null;
+const pulseRepository = pulseBetaEnabled && lifecyclePool ? new PulseRepository(lifecyclePool) : null;
+const commercialRepository = lifecyclePool && commercialEnabled() ? new CommercialRepository(lifecyclePool) : null;
+const globalImpact = commercialRepository ? new GlobalImpactRepository(lifecyclePool, process.env.RAILWAY_ENVIRONMENT_ID) : null;
+const businessBenefits = commercialRepository ? new BusinessBenefits(lifecyclePool, commercialRepository) : null;
+const temporaryPermissions = commercialRepository ? new TemporaryPermissions(lifecyclePool) : null;
+const referralRepository = referralsEnabled() && lifecyclePool ? new ReferralRepository(lifecyclePool) : null;
+const referralProof = referralRepository ? createSessionProof(process.env.BETTER_AUTH_SECRET) : null;
+function decorateReferralPage(html, mode = "live") {
+  const assets = '<link rel="stylesheet" href="/referrals/referrals.css?v=3">' +
+    '<script src="/referrals/landing.js?v=4" data-referral-mode="' + mode + '"></script>';
+  return html.replace("</head>", assets + "</head>");
+}
+const referralLive = referralRepository ? createReferralLive({
+  io, repository: referralRepository, proof: referralProof, coordinator: activeInteractionCoordinator, getRoleRoomKey, getRoomKey,
+  recheckSpeaker: async (socket) => {
+    const runtime = await betterAuthCompatibilityBridge.initialize();
+    const session = await runtime?.getSession(socket.handshake.headers);
+    return session?.user;
+  }
+}) : null;
+async function finishReferralInvitation(context) {
+  await referralLive?.end(context).catch((error) => console.error("[referrals] unable to finish invitation", error.code || error.name));
+}
 async function workspaceHasActivePresentation(workspaceId) {
   const deckIds = new Set(await betterAuthCompatibilityBridge.listWorkspaceDeckIds(workspaceId));
   return Array.from(sessions.values()).some((session) => (
@@ -151,6 +283,7 @@ const billingRuntime = createBillingRuntime({
   env: process.env,
   isAdmin: isImmersaAdmin,
   isWorkspaceActive: workspaceHasActivePresentation,
+  onLicenseContracted: referralRepository && (purchase => referralRepository.recordContract(purchase)),
   emailSender: createResendEmailSender({ env: process.env })
 });
 const eventHubEmailSender = createResendEmailSender({ env: process.env });
@@ -159,8 +292,17 @@ const eventHubLoadTestFootprint = lifecyclePool ? new EventHubLoadTestFootprint(
 const eventHubAdminInteractions = eventHubRepository ? new EventHubAdminInteractions({ io, repository: eventHubRepository }) : null;
 const billingHandlers = billingRuntime.handlers;
 presentationMetricsRepository = lifecyclePool ? new PresentationMetricsRepository(lifecyclePool) : null;
+const audienceRegistrationEnabled = liveShopEnabled() || ["7c782d5a-b07f-4340-849a-063dd22d016f", "9ae7d5ba-2954-4c96-818a-ee918310e20d"]
+  .includes(process.env.RAILWAY_ENVIRONMENT_ID);
+const audienceRegistrationRepository = lifecyclePool && audienceRegistrationEnabled ? new AudienceRegistrationRepository(lifecyclePool) : null;
+const audienceRegistrationHandlers = audienceRegistrationRepository ? registrationHandlers(audienceRegistrationRepository) : null;
+const audienceEngagementRepository = lifecyclePool ? new AudienceEngagementRepository(lifecyclePool) : null;
+sessionDataRepository = lifecyclePool ? new SessionDataRepository(lifecyclePool, presentationMetricsRepository, audienceEngagementRepository, {
+  shopMetrics: commercialEnabled(), pulse: pulseRepository
+}) : null;
+const sessionDataHandlers = sessionDataRepository ? createSessionDataHandlers(sessionDataRepository) : null;
 const presentationMetricsHandlers = presentationMetricsRepository
-  ? createPresentationMetricsHandlers(presentationMetricsRepository)
+  ? createPresentationMetricsHandlers(presentationMetricsRepository, { includePulse: Boolean(pulseRepository) })
   : null;
 async function presentationCompletionFor(context, state, reason = "FINISHED") {
   const completedId = String(state?.completedPresentationSessionId || "");
@@ -191,14 +333,26 @@ const presentationLifecycleRuntime = lifecyclePool
       repository: new PresentationLifecycleRepository(lifecyclePool),
       getRoleRoomKey,
       onState: (context, state) => {
-        const reactions = getSessionByRoomKey(context.roomKey)?.reactions;
-        if (state.mode === "live") reactions?.setRecording(state.presentationSessionId);
+        const liveSession = getSessionByRoomKey(context.roomKey);
+        if (liveSession) liveSession.recordingPresentationId = state.mode === "live" ? state.presentationSessionId : null;
+        const reactions = liveSession?.reactions;
+        if (state.mode === "live") {
+          reactions?.setRecording(state.presentationSessionId);
+          runPulse(() => {
+            const pulse = pulseRooms.get(context.roomKey);
+            if (pulseRepository && pulse && pulse.collector?.sessionId !== state.presentationSessionId) {
+              if (pulse.collector) finishPulse(context.roomKey);
+              pulse.start(state.presentationSessionId, pulseSlide(liveSession));
+            }
+          });
+        }
         else reactions?.resetCounts(null);
       },
       beforeStart: async (context) => {
         await knowledgeActivityRuntime.resetSession(context);
         interactionSockets.resetSession(context);
         raffleSockets.resetSession(context);
+        selfieRuntime.resetSession(context);
         gameQueueSockets.resetSession(context);
       },
       preserveAutomaticStart: async (context) => (
@@ -213,12 +367,16 @@ const presentationLifecycleRuntime = lifecyclePool
         const liveSession = getSessionByRoomKey(context.roomKey);
         await presentationMetricsRepository?.recordAudienceSnapshot({
           presentationSessionId: state.presentationSessionId,
-          audience: getConnectedAudience(context.roomKey),
+          audience: getMetricsAudience(context.roomKey),
           connectedCount: liveSession?.audience?.size || 0
         });
+        const raffle = raffleStore.getControllerState(context.sessionId).active;
+        if (raffle) sessionDataRepository?.captureRaffle({...context, presentationSessionId:state.presentationSessionId}, raffle);
+        await sessionDataRepository?.flushRaffles();
         await interactionSockets.persistMetricsForPresentation?.(context, state.presentationSessionId);
       },
       beforeFinish: async (context) => {
+        await sessionDataRepository?.flushRaffles();
         if (activeInteractionCoordinator.hasAnyActive(context.sessionId)) {
           return {
             ok: false,
@@ -233,6 +391,10 @@ const presentationLifecycleRuntime = lifecyclePool
         return { ok: true };
       },
       afterFinish: async (context, state) => {
+        finishPulse(context.roomKey);
+        liveShopRuntime.resetSession(context);
+        await liveGuests?.endSession(context);
+        sessionDataRepository?.releaseSession(context);
         const reactions = getSessionByRoomKey(context.roomKey)?.reactions;
         if (reactions) {
           reactions.accepting = false;
@@ -241,6 +403,7 @@ const presentationLifecycleRuntime = lifecyclePool
         await knowledgeActivityRuntime.resetSession(context);
         interactionSockets.resetSession(context);
         raffleSockets.resetSession(context);
+        selfieRuntime.resetSession(context);
         gameQueueSockets.resetSession(context);
         await qnaRuntime.resetSessionState?.({
           deckId: context.deckId,
@@ -249,6 +412,7 @@ const presentationLifecycleRuntime = lifecyclePool
         });
         await billingRuntime.service.recalculateWorkspaceForDeck(context.deckId, { force: true })
           .catch((error) => console.error("[billing] Unable to apply deferred entitlement", error));
+        await finishReferralInvitation(context);
         return presentationCompletionFor(context, state, context.finishReason || "FINISHED");
       }
     })
@@ -261,12 +425,54 @@ const presentationLifecycleRuntime = lifecyclePool
         socket.emit("presentation:lifecycle:state", { available: false, mode: "test" });
       }
     };
-async function getStageFeatureAccess(deckId) {
-  const access = isSystemDemoDeckId(deckId)
-    ? featureAccessForPlan("SPEAKER_PRO")
-    : await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
+async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) {
+  if (isSystemDemoDeckId(deckId)) return featureAccessForPlan("SPEAKER_PRO");
+  const access = await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
+  if (!businessBenefits || !deckId || access.adjustmentRequired) return access;
+  const event = link?.commercialFull || await businessBenefits.activeEvent(deckId, { legacyOnly: live });
+  if (event) return {
+    ...productFeatureAccess(event),
+    commercialEvent: { plan: event.name, connections: event.conditions.connections, endsAt: event.endsAt }
+  };
+  const seat = await businessBenefits.activeSeat(deckId);
+  if (!seat) return access;
+  return {
+    ...productFeatureAccess(seat),
+    whiteLabelWorkspaceId: seat.whiteLabelWorkspaceId,
+    commercialBusiness: { plan: seat.name, connections: seat.conditions.connections, endsAt: seat.endsAt, licenseId: seat.seatId }
+  };
+}
+
+async function getStageFeatureAccess(deckId, link = null) {
+  const { individualMedia, individualPulse, ...access } = await getDeckFeatureAccess(deckId, { live: true, link });
+  if (link?.commercialFull) return access;
   const stageControl = await eventHubRepository?.getStageControlForDeck(deckId);
-  if (!stageControl) return access;
+  if (!stageControl) {
+    const legacyMedia = access.commercialEvent || access.commercialBusiness ? null : individualMediaDefaults;
+    if (!legacyMedia && !individualMedia && individualPulse === undefined) return access;
+    const individualCapabilities = { ...legacyMedia, ...individualMedia };
+    if (individualPulse !== undefined) individualCapabilities[PULSE] = pulseBetaEnabled && individualPulse;
+    const temporaryMedia = temporaryPermissions
+      ? Object.keys(TEMPORARY_PERMISSION_FEATURES).filter(capability => individualCapabilities[capability] === false)
+      : [];
+    let temporaryGrants = {};
+    if (temporaryMedia.length) {
+      try {
+        temporaryGrants = await temporaryPermissions.activeForDeck(deckId);
+      } catch (error) {
+        console.error("[commercial] No se pudieron leer los permisos audiovisuales", error.code || error.name);
+      }
+    }
+    const temporaryMediaUntil = Object.fromEntries(temporaryMedia.map(capability => [capability, temporaryGrants[capability] ?? 0]));
+    return {
+      ...access,
+      individualPulse,
+      ...(temporaryMedia.length ? { temporaryMediaUntil } : {}),
+      ...(Object.hasOwn(temporaryMediaUntil, FX) ? { temporaryFxUntil: temporaryMediaUntil[FX] } : {}),
+      capabilities: { ...access.capabilities, ...individualCapabilities },
+      features: { ...access.features, ...individualCapabilities }
+    };
+  }
   return {
     ...access,
     capabilities: { ...access.capabilities, [CAPABILITIES.ACCESS_BACKSTAGE]: true },
@@ -277,16 +483,137 @@ async function getStageFeatureAccess(deckId) {
 const nonRecordingLifecycleRuntime = createNonRecordingLifecycle({
   io, getRoleRoomKey,
   getSession: ({ deckId, sourceSessionId }) => getSessionByRoomKey(getRoomKey(sourceSessionId, deckId)),
-  onFinish: context => { brandMentionRuntime.stop(context.roomKey); }
+  onFinish: async context => {
+    finishPulse(context.roomKey);
+    brandMentionRuntime.stop(context.roomKey);
+    selfieRuntime.resetSession(context);
+    liveShopRuntime.resetSession(context);
+    await liveGuests?.endSession(context);
+    await finishReferralInvitation(context);
+  }
 });
 
+const liveCameraEnabled = process.env.IMMERSA_LIVE_CAMERA_ENABLED !== "false";
+const manualLiveCameraPilot = eventHubRepository ? readLiveCameraPilot() : null;
+const liveCameraSetup = manualLiveCameraPilot ? null : createLiveCameraSetup({ env: process.env, dataDir: DATA_DIR, eventHub: eventHubRepository });
+let liveCameraPilot = null;
+let liveCameraDemo = readLiveCameraWorkDecks();
+const privateLiveCameraTokens = new Set();
+const isEventLiveCameraLink = token => Object.values(liveCameraPilot?.links || {}).includes(token);
 const accessLinkHandlers = createAccessLinkHandlers({
   dataDir: DATA_DIR,
   staticDecksDir: STATIC_DECKS_DIR,
   dataDecksDir: DATA_DECKS_DIR,
   publicDir: PUBLIC_DIR,
   startScreenExecution: qnaRuntime.startScreenExecution,
-  resolveDeckFeatureAccess: getStageFeatureAccess
+  resolveDeckFeatureAccess: (deckId, link) => link?.commercialDemo
+    ? demoFeatureAccess(link.commercialDemo)
+    : getStageFeatureAccess(deckId, link),
+  resolveBusinessBrand: businessBenefits && ((access) => businessBenefits.whiteLabelForDeckAccess(access?.whiteLabelWorkspaceId)),
+  resolveCommercialDemo: commercialRepository && ((token) => commercialRepository.resolveDemo(token)),
+  resolveCommercialFull: businessBenefits && ((token) => businessBenefits.resolveFull(token)),
+  rolePageAssets: context => context.featureAccess?.commercialBusiness ? "" : [
+    liveCameraPageAssets(liveCameraPilot, context) || liveCameraPageAssets(liveCameraDemo, context, isEventLiveCameraLink),
+    liveGuests?.pageAssets(context)
+  ].filter(Boolean).join(""),
+  audienceRegistration: audienceRegistrationRepository,
+  audienceWelcome: audienceRegistrationEnabled,
+  decorateReferralPage: referralRepository ? decorateReferralPage : null,
+  privateRoleTokens: privateLiveCameraTokens
+});
+const cloudflareTurn = createCloudflareTurn();
+if (cloudflareTurn && (liveCameraDemo || liveCameraPilot)) {
+  cloudflareTurn().then(() => {
+    console.log("[live-camera] Cloudflare TURN credentials verified; configuration includes TLS/443");
+  }).catch(() => {
+    console.error("[live-camera] Cloudflare TURN credentials unavailable; check Beta TURN configuration");
+  });
+}
+function attachDeckLiveCamera(pilot) {
+  if (!pilot) return;
+  attachLiveCamera(io, {
+    pilot,
+    accessLinks: {
+      async resolveRoleLink(token, role) {
+        const result = await accessLinkHandlers.resolveRoleLink(token, role);
+        if (result && (await getStageFeatureAccess(result.deck.deckId, result.accessLink)).commercialBusiness) return null;
+        return result;
+      }
+    },
+    getRtcConfiguration: cloudflareTurn || undefined,
+    projection: liveProjection,
+    eventHub: eventHubRepository,
+    isEventLink: isEventLiveCameraLink,
+    canProject: (sessionId, deckId = pilot.deckId) => {
+      const room = getRoomKey(sessionId, deckId);
+      const video = getSessionByRoomKey(room)?.audiovisual?.video;
+      return !video?.resource || video.status === "stopped";
+    }
+  });
+}
+function enableLiveCamera(pilot) {
+  if (!pilot || liveCameraPilot) return;
+  privateLiveCameraTokens.add(pilot.links.screen);
+  privateLiveCameraTokens.add(pilot.links.stage);
+  if (!liveCameraEnabled) return;
+  liveCameraPilot = pilot;
+  attachDeckLiveCamera(pilot);
+}
+enableLiveCamera(manualLiveCameraPilot || liveCameraSetup?.getPilot());
+async function enableLiveCameraDemo(config) {
+  if (!config) return;
+  let { deckId } = config;
+  if (!deckId) {
+    const decks = await readDecksFrom(DATA_DECKS_DIR, new Set(), new Set());
+    const matches = decks.filter(deck => deck.title === config.deckTitle);
+    if (matches.length !== 1) {
+      console.warn("[live-camera] Demo inactive. Expected one Deck with the configured title, found", matches.length);
+      return;
+    }
+    deckId = matches[0].deckId;
+  }
+  liveCameraDemo = { ...config, deckId };
+  attachDeckLiveCamera(liveCameraDemo);
+  console.log("[live-camera] Demo enabled for Deck", deckId);
+}
+if (liveCameraDemo) {
+  attachDeckLiveCamera(liveCameraDemo);
+} else if (liveCameraEnabled) {
+  enableLiveCameraDemo(readLiveCameraDemo()).catch(error => console.error("[live-camera] Unable to enable demo", error.code || error.name));
+}
+liveGuests = createLiveGuests({
+  io, dataDir: DATA_DIR, publicDir: PUBLIC_DIR,
+  origin: liveCameraDemo?.origin,
+  enabled: Boolean(liveCameraDemo?.workDecks && cloudflareTurn) && process.env.IMMERSA_LIVE_GUESTS_ENABLED === "true",
+  getRtcConfiguration: cloudflareTurn,
+  getPublicQuestion: async ({ deckId, sessionId }) => guestQuestion(await qnaRuntime.getPublicScreenState?.({
+    deckId, sessionId, roomKey: getRoomKey(sessionId, deckId)
+  })),
+  getPublicResults: ({ deckId, sessionId }) => {
+    const session = getSessionByRoomKey(getRoomKey(sessionId, deckId));
+    if (!session || !interactionStore.getSession(sessionId).resultsVisible) return null;
+    return guestPollResults(interactionStore.getResults(sessionId), session.operationalLocale);
+  },
+  getPresentationSlide: createGuestSlideReader({
+    getSession: (sessionId, deckId) => getSessionByRoomKey(getRoomKey(sessionId, deckId)),
+    readManifest,
+    readEnglishManifest: async deckId => {
+      const deckDir = await findDeckDir(deckId);
+      return readEnglishSlideOrder(deckDir, await readDeckSlideOrder(deckDir));
+    }
+  }),
+  projection: liveProjection,
+  authorizeRole: async (role, token) => {
+    const resolved = await accessLinkHandlers.resolveRoleLink(token, role);
+    if (!resolved || isSystemDemoDeckId(resolved.deck.deckId)) return null;
+    const access = await getStageFeatureAccess(resolved.deck.deckId, resolved.accessLink);
+    if (access.commercialBusiness || (role === "stage" && !canUseFeature(access, CAPABILITIES.ACCESS_BACKSTAGE))) return null;
+    return resolved;
+  },
+  canProject: (sessionId, deckId) => {
+    const video = getSessionByRoomKey(getRoomKey(sessionId, deckId))?.audiovisual?.video;
+    return !video?.resource || video.status === "stopped";
+  }
 });
 const qnaHistoryHandlers = createQnaHistoryHandlers({ runtime: qnaRuntime });
 const knowledgeActivityHistoryHandlers = createKnowledgeActivityHistoryHandlers({
@@ -302,7 +629,45 @@ const eventBrandMentionHandlers = createBrandMentionHandlers({
   staticDecksDir: DATA_EVENT_HUBS_DIR,
   store: eventBrandMentionStore
 });
+const commercialCapabilities = createCommercialCapabilityResolver();
+function sponsorsAvailable(sourceId, demo) {
+  const context = sourceId.startsWith("event:")
+    ? { eventWorkspaceId: sourceId.slice("event:".length) }
+    : { deckId: sourceId };
+  return commercialCapabilities.allows(SPONSORS, { ...context, demo }, true);
+}
+function sponsorAccessDenied(res) {
+  return res.status(403).json({
+    error: "Los patrocinadores no están disponibles para esta presentación o evento.",
+    code: "SPONSORS_NOT_AVAILABLE"
+  });
+}
+async function deckSponsorsAvailable(deckId) {
+  const event = await businessBenefits?.activeEvent(deckId);
+  const product = event || await businessBenefits?.activeSeat(deckId);
+  return product ? product.capabilities[SPONSORS] === true : sponsorsAvailable(deckId);
+}
+async function requireDeckSponsors(req, res, next) {
+  try {
+    return await deckSponsorsAvailable(req.params.deckId) ? next() : sponsorAccessDenied(res);
+  } catch (error) {
+    return next(error);
+  }
+}
 const brandMentionRuntime = new BrandMentionRuntime({
+  recordEvent: (...args) => presentationMetricsRepository?.recordBannerEvent(...args),
+  sponsorsAvailable: (sourceId, context) => {
+    const session = sessions.get(context?.roomKey);
+    const event = session?.commercialEventAccess;
+    const business = session?.commercialBusinessAccess;
+    if (event && event.commercialEvent.endsAt > Date.now() && sourceId === session.deckId) {
+      return event.capabilities[SPONSORS] === true;
+    }
+    if (business && business.commercialBusiness.endsAt > Date.now() && sourceId === session.deckId) {
+      return business.capabilities[SPONSORS] === true;
+    }
+    return sponsorsAvailable(sourceId, session?.commercialDemo);
+  },
   io,
   store: {
     read: (sourceId) => {
@@ -314,6 +679,19 @@ const brandMentionRuntime = new BrandMentionRuntime({
   },
   coordinator: activeInteractionCoordinator,
   getRoleRoomKey
+});
+const deckSpeakersPilotEnvironmentId = process.env.IMMERSA_DECK_SPEAKERS_PILOT_ENVIRONMENT_ID
+  || "9ae7d5ba-2954-4c96-818a-ee918310e20d";
+const deckSpeakersEnabled = () => process.env.IMMERSA_DECK_SPEAKERS_PILOT === "true"
+  && process.env.RAILWAY_ENVIRONMENT_ID === deckSpeakersPilotEnvironmentId;
+const deckSpeakersStore = new DeckSpeakersStore({
+  root:path.join(DATA_DIR,"deck-speaker-profiles-pilot"),
+  assertDeck:async deckId => { try { await findDeckDir(deckId); } catch (_) { throw new DeckSpeakerError("DECK_NOT_FOUND", "Deck no encontrado.", 404); } },
+  onChange:(deckId,revision) => {
+    if(!deckSpeakersEnabled())return;
+    for(const [roomKey,session] of sessions)if(session.deckId===deckId)
+      io.to(getRoleRoomKey(roomKey,"audience")).emit("speaker-profiles:changed",{deckId,revision});
+  }
 });
 const profileHandlers = createProfileHandlers({
   bridge: betterAuthCompatibilityBridge,
@@ -489,8 +867,8 @@ function normalizeSlideTransition(value) {
 }
 
 async function readManifest(deckId) {
-  const deckDir = await findDeckDir(deckId);
-  return JSON.parse(await fs.promises.readFile(path.join(deckDir, "manifest.json"), "utf8"));
+  const { manifest } = await readDeckSlideOrder(await findDeckDir(deckId));
+  return manifest;
 }
 
 function resolveDataDeckDirForDelete(deckId) {
@@ -528,9 +906,14 @@ async function deleteDataDeck(deckId) {
     throw error;
   }
 
-  await fs.promises.rm(resolved.deckDir, { recursive: true, force: true });
-  delete deckSlideCounts[resolved.deckId];
-  return resolved.deckId;
+  const release = await acquireDeckReplacementLock(DATA_TMP_DIR, resolved.deckId);
+  try {
+    await fs.promises.rm(resolved.deckDir, { recursive: true, force: true });
+    delete deckSlideCounts[resolved.deckId];
+    return resolved.deckId;
+  } finally {
+    await release().catch(console.error);
+  }
 }
 
 function deckHasActiveConnections(deckId) {
@@ -554,14 +937,14 @@ async function markDeckAssociationsReviewed(deckId) {
   const { deckDir } = resolveDataDeckDirForDelete(deckId);
   const manifestPath = path.join(deckDir, "manifest.json");
   const manifest = JSON.parse(await fs.promises.readFile(manifestPath, "utf8"));
-  if (!manifest.replacement) return manifestSummary(manifest);
+  if (!manifest.replacement) return manifestSummary((await readDeckSlideOrder(deckDir, manifest)).manifest);
   manifest.replacement = {
     ...manifest.replacement,
     associationsReviewRequired: false,
     reviewedAt: new Date().toISOString()
   };
   await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-  return manifestSummary(manifest);
+  return manifestSummary((await readDeckSlideOrder(deckDir, manifest)).manifest);
 }
 
 async function renameDeck(deckId, requestedTitle) {
@@ -577,7 +960,7 @@ async function renameDeck(deckId, requestedTitle) {
   manifest.title = title;
   manifest.updatedAt = new Date().toISOString();
   await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-  return manifestSummary(manifest);
+  return manifestSummary((await readDeckSlideOrder(deckDir, manifest)).manifest);
 }
 
 async function updateDeckSlideTransition(deckId, requestedTransition) {
@@ -594,7 +977,7 @@ async function updateDeckSlideTransition(deckId, requestedTransition) {
   manifest.slideTransition = transition;
   manifest.updatedAt = new Date().toISOString();
   await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-  return manifestSummary(manifest);
+  return manifestSummary((await readDeckSlideOrder(deckDir, manifest)).manifest);
 }
 
 async function ensureManifestSessionId(manifestPath, manifest, usedSessionIds, canPersist) {
@@ -627,7 +1010,8 @@ async function readDecksFrom(rootDir, seen, usedSessionIds, canPersistSessionId 
     try {
       const manifestStats = await fs.promises.stat(manifestPath);
       const manifest = JSON.parse(await fs.promises.readFile(manifestPath, "utf8"));
-      const manifestWithSessionId = await ensureManifestSessionId(manifestPath, manifest, usedSessionIds, canPersistSessionId);
+      const withSessionId = await ensureManifestSessionId(manifestPath, manifest, usedSessionIds, canPersistSessionId);
+      const { manifest: manifestWithSessionId } = await readDeckSlideOrder(path.dirname(manifestPath), withSessionId);
       seen.add(entry.name);
       decks.push(manifestSummary({ ...manifestWithSessionId, deckId: manifestWithSessionId.deckId || entry.name, title: manifestWithSessionId.title || entry.name }, manifestStats));
     } catch (error) {
@@ -686,9 +1070,16 @@ async function meteredStorageForDeck(deckId) {
 async function synchronizeWorkspaceStorageSizes(req) {
   const deckIds = await betterAuthCompatibilityBridge.listDeckIdsForStorageSync(req);
   await Promise.all(deckIds.map(async (deckId) => {
-    const sourceSizeBytes = await meteredStorageForDeck(deckId);
-    if (sourceSizeBytes === null) return;
-    await betterAuthCompatibilityBridge.setDeckSourceSize(req, deckId, sourceSizeBytes);
+    let release;
+    try {
+      release = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
+      const sourceSizeBytes = await meteredStorageForDeck(deckId);
+      if (sourceSizeBytes !== null) await betterAuthCompatibilityBridge.setDeckSourceSize(req, deckId, sourceSizeBytes);
+    } catch (error) {
+      if (error.code !== "REPLACEMENT_IN_PROGRESS") throw error;
+    } finally {
+      if (release) await release().catch(console.error);
+    }
   }));
 }
 
@@ -798,7 +1189,7 @@ function createAudiovisualChannels() {
   return { audio: emptyAudiovisualChannel(), video: emptyAudiovisualChannel() };
 }
 function createAudioReactState() {
-  return { enabled: false, reaction: 0, updatedAt: Date.now() };
+  return { available: AUDIO_REACT_AVAILABLE, enabled: false, reaction: 0, updatedAt: Date.now() };
 }
 function getAudiovisualChannels(session) {
   const existing = session?.audiovisual;
@@ -815,6 +1206,7 @@ function createSession(sessionId, deckId, slideCount = deckSlideCounts[deckId] |
     slideCount,
     slideIndex: 0,
     presenterSlideIndex: 0,
+    navigationRevision: 0,
     liveSlideIndex: 0,
     operationalLocale: "es",
     transmissionPaused: false,
@@ -826,7 +1218,10 @@ function createSession(sessionId, deckId, slideCount = deckSlideCounts[deckId] |
     lastActivityAt: Date.now(),
     inactivityShutdownAt: null,
     audience: new Map(),
-    reactions: new ReactionRuntime({ emitScreen: (payload) => io.to(getRoleRoomKey(getRoomKey(sessionId, deckId), "screen")).emit("reaction", payload) }),
+    reactions: new ReactionRuntime({ emitScreen: (payload) => {
+      io.to(getRoleRoomKey(getRoomKey(sessionId, deckId), "screen")).emit("reaction", payload);
+      void liveGuests?.reaction({ deckId, sessionId }, payload);
+    } }),
     audiovisual: createAudiovisualChannels(),
     audioReact: createAudioReactState(),
     time: createImmersaTimeState(),
@@ -856,8 +1251,19 @@ function normalizeLocalAudiovisualResources(payload = {}) {
     const playlistName = String(item?.playlist?.name || "").trim().slice(0, 120);
     const playlistOrder = Math.max(0, Math.min(999, Number(item?.playlist?.order) || 0));
     if (!type || !id.startsWith("local:") || !name) return null;
-    const playlist = playlistId.startsWith("local-playlist:" + type + ":") && playlistName
-      ? { id: playlistId.slice(0, 240), name: playlistName, order: playlistOrder }
+    const fx = item.category === "fx" && type === "video" ? normalizeFxCue(item.fx) : null;
+    if (item.category === "fx" && (!fx || !duration || fx.seconds >= duration)) return null;
+    // Screens with older JavaScript may publish videos without a category.
+    const category = type === "video" ? (fx ? FX : item.category === "video" ? "video" : FLOATING_VIDEO) : "";
+    const playlistPrefix = "local-playlist:" + type + ":";
+    const playlist = !fx && playlistId.startsWith(playlistPrefix) && playlistName
+      ? {
+          id: (category === FLOATING_VIDEO
+            ? "local-playlist:floating-video:" + playlistId.slice(playlistPrefix.length)
+            : playlistId).slice(0, 240),
+          name: playlistName,
+          order: playlistOrder
+        }
       : null;
     return {
       id: id.slice(0, 240),
@@ -866,7 +1272,9 @@ function normalizeLocalAudiovisualResources(payload = {}) {
       source: "local",
       thumbnail_url: thumbnailUrl.startsWith("data:image/") && thumbnailUrl.length <= 260000 ? thumbnailUrl : "",
       duration,
-      playlist
+      playlist,
+      ...(category ? { category } : {}),
+      ...(fx ? { fx } : {})
     };
   }).filter(Boolean);
 }
@@ -900,6 +1308,13 @@ function getConnectedAudience(roomKey) {
   }));
 }
 
+function getMetricsAudience(roomKey) {
+  const session = getSessionByRoomKey(roomKey);
+  return getConnectedAudience(roomKey).map(audience => ({
+    ...audience, ...session?.audience.get(audience.audienceId)?.registration
+  }));
+}
+
 function clampSlide(session, slideIndex) {
   const lastSlide = Math.max(0, (session.slideCount || 1) - 1);
   const numeric = Number.isFinite(slideIndex) ? slideIndex : 0;
@@ -930,6 +1345,7 @@ function publicState(session) {
     screenConnected: session.screenConnected,
     stageConnected: session.stageConnected,
     audienceCount: session.audience.size,
+    ...(session.pulseSlides ? { pulseAt: Date.now() } : {}),
     audiovisual: session.audiovisual,
     audioReact: session.audioReact,
     overlays: session.overlays
@@ -937,8 +1353,19 @@ function publicState(session) {
 }
 
 function emitState(roomKey, session) {
+  if (pulseBetaEnabled) runPulse(() => {
+    const pulse = pulseRooms.get(roomKey);
+    if (!pulse) return;
+    const now = Date.now();
+    pulse.setSlide(pulseSlide(session), now);
+    syncPulsePlayback(session, pulse, now);
+  });
   io.to(roomKey).emit("presentation_state", publicState(session));
   io.to(roomKey).emit("audience_count", session.audience.size);
+  liveGuests?.updatePresentation({
+    deckId: session.deckId, sessionId: session.sessionId,
+    liveSlideIndex: session.liveSlideIndex, operationalLocale: session.operationalLocale
+  });
 }
 
 function emitImmersaTimeState(roomKey, session) {
@@ -962,11 +1389,18 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
     role: "system"
   };
   const shutdown = (async () => {
+    await liveGuests?.endSession(context);
     context.finishReason = "INACTIVITY";
-    const access = await getStageFeatureAccess(context.deckId);
+    const access = session.commercialDemo ? demoFeatureAccess(session.commercialDemo)
+      : session.commercialEventAccess || session.commercialBusinessAccess || await getStageFeatureAccess(context.deckId);
     if (!canUseFeature(access, CAPABILITIES.METRICS_BASIC)) {
       const closed = await nonRecordingLifecycleRuntime.finishInactive(context);
-      if (!closed) nonRecordingLifecycleRuntime.emitClosed(context, { reason: "INACTIVITY", deckId: context.deckId, presentationSessionId: null, recorded: false });
+      finishPulse(roomKey, true);
+      if (!closed) {
+        await finishReferralInvitation(context);
+        liveShopRuntime.resetSession(context);
+        nonRecordingLifecycleRuntime.emitClosed(context, { reason: "INACTIVITY", deckId: context.deckId, presentationSessionId: null, recorded: false });
+      }
       brandMentionRuntime.stop(roomKey);
       session.time = createImmersaTimeState();
       session.lastActivityAt = now;
@@ -975,6 +1409,7 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
       return true;
     }
     const lifecycleResult = await presentationLifecycleRuntime.finishInactive(context);
+    finishPulse(roomKey, true);
     const asyncResets = await Promise.allSettled([
       knowledgeActivityRuntime.resetSession(context),
       lifecycleResult
@@ -986,6 +1421,7 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
     });
     interactionSockets.resetSession(context);
     raffleSockets.resetSession(context);
+    selfieRuntime.resetSession(context);
     gameQueueSockets.resetSession(context);
     brandMentionRuntime.stop(roomKey);
 
@@ -1004,6 +1440,8 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
       inactivityMinutes: Math.round(SESSION_INACTIVITY_MS / 60_000)
     });
     if (!lifecycleResult) {
+      await finishReferralInvitation(context);
+      liveShopRuntime.resetSession(context);
       presentationLifecycleRuntime.emitClosed(context, await presentationCompletionFor(context, null, "INACTIVITY"));
     }
     if (qnaReplacement?.presentationSessionId) {
@@ -1032,17 +1470,170 @@ const sessionInactivitySweep = setInterval(() => {
 }, SESSION_INACTIVITY_SWEEP_MS);
 sessionInactivitySweep.unref?.();
 
-async function setPresenterSlide(roomKey, session, nextIndex) {
+async function setPresenterSlide(roomKey, session, nextIndex, options = {}) {
   const requestedIndex = Number.isFinite(nextIndex) ? nextIndex : 0;
   const slideCount = await refreshSessionDeck(session);
   const clampedIndex = clampSlide(session, requestedIndex);
+  if (options.when && !options.when()) return false;
   console.log("[navigate]", roomKey, "requested", requestedIndex, "clamped", clampedIndex, "slideCount", slideCount);
+  if (session.presenterSlideIndex !== clampedIndex) session.navigationRevision = (session.navigationRevision || 0) + 1;
   session.presenterSlideIndex = clampedIndex;
   session.slideIndex = session.presenterSlideIndex;
   if (!session.transmissionPaused) session.liveSlideIndex = session.presenterSlideIndex;
+  return true;
+}
+
+const audiovisualFxRuntime = createAudiovisualFxRuntime({
+  getChannel: (session) => getAudiovisualChannels(session).video,
+  navigate: (context, session, nextIndex, when) => setPresenterSlide(context.roomKey, session, nextIndex, { when }),
+  publish: (context, session) => {
+    io.to(context.roomKey).emit("audiovisual:state", session.audiovisual);
+    emitState(context.roomKey, session);
+  }
+});
+const audiovisualGlobalRuntime = createAudiovisualGlobalRuntime({
+  getChannels: getAudiovisualChannels,
+  publish: (context, session) => {
+    io.to(context.roomKey).emit("audiovisual:state", session.audiovisual);
+    emitState(context.roomKey, session);
+  }
+});
+
+function runPulse(operation) {
+  try { return operation(); }
+  catch (error) { console.error("[PULSE]", error.message); }
+}
+
+function pulseSlide(session) {
+  const index = session?.liveSlideIndex;
+  const slide = session?.pulseSlides?.[index];
+  if (!slide) return null;
+  const thumbnail = slide.thumb || slide.poster || slide.src || "";
+  return {
+    id: String(slide.id || "slide-" + String(index + 1).padStart(3, "0")),
+    number: index + 1,
+    thumbnail: thumbnail && !thumbnail.startsWith("http") ? "/decks/" + session.deckId + "/" + thumbnail : thumbnail
+  };
+}
+
+function syncPulsePlayback(session, pulse, at = Date.now()) {
+  if (!session.screenConnected || session.pulseVideoSlide !== session.liveSlideIndex) session.pulseVideoSlide = null;
+  const { audio, video } = getAudiovisualChannels(session);
+  const playing = channel => channel.resource && (channel.status === "playing" || channel.status === "fading");
+  const mediaActive = playing(audio) || playing(video);
+  const screenMediaActive = session.screenConnected && (mediaActive || session.pulseVideoSlide !== null);
+  const stream = liveProjection.onAirKind(session.sessionId, session.deckId);
+  const projectedMedia = session.screenConnected && playing(video)
+    ? { kind: isAudiovisualFx(video.resource) ? "fx" : "video", label: video.resource.name }
+    : session.pulseVideoSlide !== null ? { kind: "video", label: "Video del slide " + (session.pulseVideoSlide + 1) } : null;
+  pulse.setPlayback(Boolean(screenMediaActive || stream), at);
+  pulse.setMedia(projectedMedia, stream ? { kind: stream } : null, at);
+}
+
+function updatePulseLivePlayback(sessionId, deckId) {
+  runPulse(() => {
+    const roomKey = getRoomKey(sessionId, deckId);
+    const session = getSessionByRoomKey(roomKey);
+    const pulse = pulseRooms.get(roomKey);
+    if (session && pulse) syncPulsePlayback(session, pulse);
+  });
+}
+
+function updatePulseSlidePlayback(context, playback) {
+  if (!pulseBetaEnabled) return;
+  runPulse(() => {
+    const session = getSessionByRoomKey(context.roomKey);
+    const pulse = pulseRooms.get(context.roomKey);
+    if (!session || !pulse || playback.slide_index !== session.liveSlideIndex) return;
+    const index = playback.playing ? playback.slide_index : null;
+    if (session.pulseVideoSlide === index) return;
+    session.pulseVideoSlide = index;
+    syncPulsePlayback(session, pulse);
+  });
+}
+
+function capturePulseAction(context, socket) {
+  if (!pulseBetaEnabled) return;
+  return runPulse(() => {
+    const { roomKey, audienceId } = context || {};
+    const pulse = pulseRooms.get(roomKey);
+    if (!pulse || getSessionByRoomKey(roomKey)?.audience.get(audienceId)?.socketId !== socket.id) return;
+    const captured = pulse.capture(audienceId);
+    return kind => runPulse(() => pulse.record(kind, captured));
+  });
+}
+
+function pulseMarker(context, kind, label) {
+  if (pulseBetaEnabled) runPulse(() => pulseRooms.get(context?.roomKey)?.marker(kind, undefined, { label }));
+}
+
+function pulseActivityFloor(session, attendees, at) {
+  const assessment = knowledgeActivityRuntime.service?.runningAssessment(session.sessionId, session.deckId, at);
+  const answered = assessment?.answers.length ? new Set(assessment.answers.map(answer => answer.participantId)) : null;
+  const poll = interactionStore.getSession(session.sessionId);
+  const pollResponses = poll.active?.type === "poll" ? poll.responses : null;
+  const raffle = raffleStore.getActive(session.sessionId);
+  const collecting = raffle?.state === "collecting" ? raffle : null;
+  const raffleParticipants = collecting?.mode === "visual_key" ? collecting.selections : collecting?.entries;
+  const viewers = session.liveShop?.active ? session.liveShop.viewers : null;
+  if (!answered && !pollResponses?.size && !raffleParticipants?.size && !viewers?.size) return 0;
+  let participating = 0;
+  for (const [id, visible] of attendees) {
+    const shopping = visible && viewers?.has(id) && viewers.get(id) === session.audience.get(id)?.socketId;
+    const pollVote = pollResponses?.size && interactionStore.getAudienceResponse(session.sessionId, id);
+    if (shopping || pollVote || raffleParticipants?.has(id) || answered?.has(participantIdFor(assessment.id, id))) participating += 1;
+  }
+  return 100 * participating / attendees.size;
+}
+
+function finishPulse(roomKey, remove = false) {
+  if (!pulseBetaEnabled) return;
+  runPulse(() => {
+    const pulse = pulseRooms.get(roomKey);
+    if (!pulse) return;
+    const collector = pulse.finish();
+    if (remove) pulseRooms.delete(roomKey);
+    pulse.emit(null);
+    if (collector && pulseRepository) {
+      pendingPulseSessions.add(collector);
+      void pulseRepository.flush(collector, { final: true })
+        .catch(error => console.error("[PULSE] Unable to save session", error.message));
+    }
+  });
+}
+
+if (pulseBetaEnabled) {
+  const pulseTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [roomKey, pulse] of pulseRooms) runPulse(() => {
+      const session = getSessionByRoomKey(roomKey);
+      if (session?.retiredFull || session?.inactivityShutdownAt) return finishPulse(roomKey, true);
+      pulse.expireFinished(now);
+      if (pulse.attendees.size || pulse.collector || pulse.score !== null) {
+        if (session) syncPulsePlayback(session, pulse, now);
+        pulse.sample(now);
+      }
+      const collector = pulse.collector;
+      if (collector && now >= collector.checkpointAt) {
+        void pulseRepository?.flush(collector, { at: now })
+          .catch(error => console.error("[PULSE] Unable to save checkpoint", error.message));
+      }
+    });
+    for (const collector of pendingPulseSessions) {
+      if (collector.saving || now < collector.closedAt + PULSE_CONFIG.localDelayMs ||
+        (collector.finalRetryAt && now < collector.finalRetryAt)) continue;
+      collector.lateSignals = null;
+      collector.finalRetryAt = now + PULSE_CONFIG.checkpointMs;
+      void pulseRepository.flush(collector, { final: true, at: now })
+        .then(() => pendingPulseSessions.delete(collector))
+        .catch(error => console.error("[PULSE] Unable to retry final checkpoint", error.message));
+    }
+  }, PULSE_CONFIG.sampleMs);
+  pulseTimer.unref();
 }
 
 const reactionMetricsSweep = setInterval(() => {
+  void sessionDataRepository?.flushRaffles().catch(error => console.error("Unable to persist raffle metrics", error));
   for (const session of sessions.values()) {
     void session.reactions.flush(presentationMetricsRepository, { deckId: session.deckId, sessionId: session.sessionId })
       .catch((error) => console.error("Unable to persist reactions", error));
@@ -1088,27 +1679,234 @@ app.use("/decks/:deckId/locales/en", async (req, res, next) => {
   const deckId = String(req.params.deckId || "");
   if (!/^[a-z0-9][a-z0-9-]*$/i.test(deckId)) return res.sendStatus(404);
   try {
-    const access = await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
+    const access = await getDeckFeatureAccess(deckId);
     if (!canUseFeature(access, CAPABILITIES.MULTILANGUAGE_MANAGE)) return res.sendStatus(404);
-    const manifest = JSON.parse(await fs.promises.readFile(path.join(DATA_DECKS_DIR, deckId, "manifest.json"), "utf8"));
-    if (manifest.locales?.en?.active !== true) return res.sendStatus(404);
+    const deckDir = path.join(DATA_DECKS_DIR, deckId);
+    const state = await readDeckSlideOrder(deckDir);
+    if (state.manifest.locales?.en?.active !== true) return res.sendStatus(404);
+    if (req.path === "/manifest.json" && (req.method === "GET" || req.method === "HEAD")) {
+      return res.set("Cache-Control", "no-store").json(await readEnglishSlideOrder(deckDir, state));
+    }
+    if (req.path.startsWith("/shared/")) {
+      const asset = localSlideImage(req.path.slice("/shared/".length));
+      if (!asset || !["GET", "HEAD"].includes(req.method)) return res.sendStatus(404);
+      return res.sendFile(asset, { root: deckDir });
+    }
     return next();
   } catch (_error) {
     return res.sendStatus(404);
+  }
+});
+app.use("/selfie/ping/assets", express.static(path.join(pingCollectionDir, "selfie-assets"), { immutable: true, maxAge: "1y" }));
+app.get("/decks/:deckId/manifest.json", async (req, res, next) => {
+  try {
+    const { deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+    const { manifest } = await readDeckSlideOrder(deckDir);
+    return res.set("Cache-Control", "no-store").json(manifest);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.statusCode === 400) return next();
+    return next(error);
+  }
+});
+app.get("/decks/:deckId/interactions.json", async (req, res, next) => {
+  try {
+    const { deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+    const { retiredIds } = await readDeckSlideOrder(deckDir);
+    if (retiredIds.length) return deckInteractionHandlers.getInteractions(req, res.set("Cache-Control", "no-store"));
+    return next();
+  } catch (error) {
+    if (error.code === "ENOENT" || error.statusCode === 400) return next();
+    return next(error);
+  }
+});
+app.use(async (req, res, next) => {
+  if (!commercialCapabilities.enforcing && !businessBenefits) return next();
+  let pathname;
+  try { pathname = path.posix.normalize(decodeURIComponent(req.path)); }
+  catch { return next(); }
+  const [, collection, deckId, resource] = pathname.split("/");
+  try {
+    if (collection === "decks" && deckId && ["brand-mentions.json", "brand-assets"].includes(resource) && !await deckSponsorsAvailable(deckId)) {
+      return res.sendStatus(404);
+    }
+    return next();
+  } catch (error) {
+    return next(error);
   }
 });
 app.use("/decks", express.static(DATA_DECKS_DIR));
 app.use("/profile-images", express.static(DATA_PROFILES_DIR, { immutable: true, maxAge: "1y" }));
 app.get("/auth", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "auth", "index.html")));
 app.get("/api/account/capabilities", betterAuthCompatibilityBridge.capabilitiesHandler);
-app.get("/", betterAuthCompatibilityBridge.requirePageAuth(), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "home", "index.html")));
-app.get("/home", betterAuthCompatibilityBridge.requirePageAuth(), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "home", "index.html")));
+const homePlansAvailable = process.env.RAILWAY_ENVIRONMENT_NAME !== "beta";
+async function sendHome(_req, res, next) {
+  const homeFile = path.join(PUBLIC_DIR, "home", "index.html");
+  if (homePlansAvailable && !referralRepository && !commercialRepository) return res.sendFile(homeFile);
+  try {
+    let html = await fs.promises.readFile(homeFile, "utf8");
+    if (!homePlansAvailable) html = html.replace(/<!-- plans -->[\s\S]*?<!-- \/plans -->/g, "");
+    if (commercialRepository) {
+      html = html.replace("</head>", '<link rel="stylesheet" href="/home/full-events.css?v=1"></head>');
+      html = html.replace("<!-- full-events -->", `<details id="homeFullEvents" class="event-invitations-panel" hidden>
+        <summary>Mis eventos Full</summary>
+        <button id="homeFullRefresh" type="button">Actualizar Decks</button>
+        <div id="homeFullEventsList"></div>
+      </details>
+      <script defer src="/home/full-events.js?v=1"></script>`);
+    }
+    if (referralRepository) html = decorateReferralPage(html, "home");
+    return res.type("html").send(html);
+  } catch (error) {
+    return next(error);
+  }
+}
+app.get("/", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
+app.get("/home", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
+if (!homePlansAvailable) {
+  app.get("/home/index.html", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
+}
 app.get("/presentacion-completada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "speaker.html")));
-app.get("/gracias-por-participar", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "audience.html")));
+app.get("/gracias-por-participar", async (_req, res, next) => {
+  const audiencePage = path.join(PUBLIC_DIR, "completion", "audience.html");
+  if (!referralRepository) return res.sendFile(audiencePage);
+  try {
+    return res.type("html").send(decorateReferralPage(await fs.promises.readFile(audiencePage, "utf8"), "completion"));
+  } catch (error) {
+    return next(error);
+  }
+});
 app.get("/presentacion-finalizada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "screen.html")));
 app.get("/operacion-finalizada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "backstage.html")));
 
 const requireAccount = betterAuthCompatibilityBridge.requireApiAuth();
+function fullDeckReady(manifest) {
+  return Boolean(manifest?.slides?.length
+    && ["ready", "converted"].includes(manifest.status || "ready")
+    && ["ready", "completed"].includes(manifest.conversion?.status || "ready"));
+}
+
+async function describeFullDeck(id) {
+  const manifest = await readManifest(id).catch(() => null);
+  return { id, title: manifest?.title || id, ready: !isSystemDemoDeckId(id) && fullDeckReady(manifest) };
+}
+
+async function fullRoomState(row, role) {
+  const state = roomState(row, role);
+  if (state.deckIds) state.deckIds = await Promise.all(state.deckIds.map(describeFullDeck));
+  return state;
+}
+
+function fullWatcherRoom(id, role) {
+  return "full-watch:" + id + ":" + role;
+}
+
+function beforeFullSwitch(row) {
+  if (activeInteractionCoordinator.hasAnyActive(fullSessionId(row))) {
+    throw catalogError("Cierra la actividad antes de cambiar el Deck.", 409);
+  }
+}
+
+function publishFullSwitch(previous, current) {
+  if (previous) {
+    const old = getSession(fullSessionId(previous), previous.event_deck_id);
+    const oldRoom = getRoomKey(old.sessionId, old.deckId);
+    old.retiredFull = true;
+    io.to(oldRoom).emit("full:deck-replaced");
+    io.in(oldRoom).disconnectSockets();
+    void shutdownInactiveSession(oldRoom, old).catch((error) => console.error("[full] No se pudo cerrar el Deck anterior", error));
+  }
+  for (const role of Object.keys(ROLE_CODES)) {
+    void fullRoomState(current, role).then((state) => {
+      io.to(fullWatcherRoom(current.event_room_id, role)).emit("full:state", state);
+    }).catch((error) => console.error("[full] No se pudo sincronizar el evento", error));
+  }
+}
+
+function invalidateBusinessDecks(ids) {
+  if (!ids.length) return;
+  const deckIds = new Set(ids);
+  for (const [roomKey, session] of sessions) {
+    if (!deckIds.has(session.deckId) || FULL_SESSION_ID.test(session.sessionId)
+      || session.commercialEventAccess?.commercialEvent.endsAt > Date.now()) continue;
+    session.businessAccessChanged = Symbol();
+    io.to(roomKey).emit("deck:commercial_access_changed");
+    io.in(roomKey).disconnectSockets();
+    brandMentionRuntime.stop(roomKey);
+    void liveGuests?.endSession({ roomKey, sessionId: session.sessionId, deckId: session.deckId })
+      .catch((error) => console.error("[business] Unable to close guest session", error));
+  }
+}
+
+async function publishTemporaryPermission({ workspaceId, deckId, capability }) {
+  try {
+    const deckIds = new Set(deckId === null ? await betterAuthCompatibilityBridge.listWorkspaceDeckIds(workspaceId) : [deckId]);
+    const expiryByDeck = new Map();
+    for (const [roomKey, session] of sessions) {
+      if (!deckIds.has(session.deckId) || !session.temporaryMedia?.has(capability)) continue;
+      if (!expiryByDeck.has(session.deckId)) {
+        expiryByDeck.set(session.deckId, temporaryPermissions.activeUntil(session.deckId, capability));
+      }
+      const expiresAt = await expiryByDeck.get(session.deckId);
+      if (sessions.get(roomKey) === session && session.temporaryMedia?.has(capability)) {
+        const presenters = io.to(getRoleRoomKey(roomKey, "presenter"));
+        presenters.emit("commercial:media-until", { capability, expiresAt });
+        if (capability === FX) presenters.emit("commercial:fx-until", expiresAt);
+      }
+    }
+  } catch (error) {
+    console.error("[commercial] No se pudo actualizar el permiso audiovisual", error.code || error.name);
+  }
+}
+
+if (commercialRepository) {
+  app.use(createCommercialRouter({
+    repository: commercialRepository,
+    businessBenefits,
+    temporaryPermissions,
+    requireAccount,
+    requirePage: betterAuthCompatibilityBridge.requirePageAuth(),
+    requireAdmin: requireImmersaAdmin,
+    demoDeckAvailable: () => readSystemDemoManifest(DATA_DECKS_DIR, DEMO_PUBLISHED_DECK_ID),
+    listWorkspaceDeckIds: betterAuthCompatibilityBridge.listWorkspaceDeckIds,
+    describeFullDeck,
+    fullRoomState,
+    beforeFullSwitch,
+    publishFullSwitch,
+    onBusinessSeatChange: invalidateBusinessDecks,
+    onTemporaryPermissionChange: publishTemporaryPermission,
+    prepareDeck: async (deckId) => {
+      try {
+        const manifest = await readManifest(deckId);
+        if (!fullDeckReady(manifest)) {
+          throw catalogError("El Deck debe estar listo antes de asignar el evento.", 409);
+        }
+      }
+      catch (error) {
+        if (error.message === "Deck manifest not found: " + deckId) {
+          throw catalogError("Publica el Deck antes de asignar el evento.", 409);
+        }
+        throw error;
+      }
+    }
+  }));
+}
+if (referralRepository) {
+  app.use(createReferralHttp({
+    repository: referralRepository,
+    proof: referralProof,
+    publicDir: PUBLIC_DIR,
+    baseURL: process.env.RAILWAY_ENVIRONMENT_ID ? BETA_URL : process.env.BETTER_AUTH_URL,
+    requireAccount,
+    requirePage: betterAuthCompatibilityBridge.requirePageAuth(),
+    requireAdmin: requireImmersaAdmin,
+    onProfileChange: id => referralLive.refreshProfile(id)
+  }));
+}
+// Pages are served by their guarded routes. Only the shared frontend assets are static.
+app.use("/referrals", (req, res, next) => {
+  if (!referralRepository || !/\.(css|js)$/.test(req.path)) return res.sendStatus(404);
+  return next();
+});
 app.get("/api/billing/catalog", requireAccount, billingHandlers.catalog);
 app.get("/api/billing/status", requireAccount, billingHandlers.status);
 app.post("/api/billing/checkout", requireAccount, billingHandlers.checkout);
@@ -1185,16 +1983,29 @@ app.get("/api/admin/event-hubs", requireAccount, requireImmersaAdmin, async (req
 app.get("/api/admin/event-hubs/:workspaceId", requireAccount, requireImmersaAdmin, async (req, res) => {
   if (!eventHubRepository) return eventHubUnavailable(res);
   try {
-    return res.json(await eventHubRepository.getHub(req.params.workspaceId));
+    const hub = await eventHubRepository.getHub(req.params.workspaceId);
+    if (!sponsorsAvailable(`event:${req.params.workspaceId}`)) hub.sponsorsAvailable = false;
+    return res.json(liveCameraEnabled && liveCameraSetup?.available(hub) ? { ...hub, liveCameraPilotAvailable: true } : hub);
   } catch (error) {
     return sendEventHubError(res, error);
   }
+});
+app.post("/api/admin/event-hubs/:workspaceId/activities/:activityId/live-camera-pilot", requireAccount, requireImmersaAdmin, async (req, res) => {
+  if (!liveCameraEnabled || !liveCameraSetup) return res.status(404).json({ error: "Piloto LIVE no disponible" });
+  if (req.get("origin") !== liveCameraSetup.origin) return res.status(403).json({ error: "Origen de solicitud no permitido" });
+  try {
+    const pilot = await liveCameraSetup.enroll({ ...req.params, accessLinks: accessLinkHandlers });
+    enableLiveCamera(pilot);
+    res.set("Cache-Control", "no-store");
+    return res.json({ urls: pilotRoleUrls(pilot) });
+  } catch (error) { return sendEventHubError(res, error); }
 });
 function eventBrandRequest(handler) {
   return async (req, res, next) => {
     try {
       if (!eventHubRepository) return eventHubUnavailable(res);
       await eventHubRepository.getHub(req.params.workspaceId);
+      if (!sponsorsAvailable(`event:${req.params.workspaceId}`)) return sponsorAccessDenied(res);
       req.params.deckId = req.params.workspaceId;
       return handler(req, res, next);
     } catch (error) { return sendEventHubError(res, error); }
@@ -1458,6 +2269,7 @@ app.post("/api/event/stages/:stageId/live-sessions", async (req, res) => {
   }
 });
 app.get("/api/event/stage-control/:deckId", requireStageDeck, async (req, res) => {
+  if (req.immersaAccess?.accessLink?.commercialDemo) return res.sendStatus(404);
   if (!eventHubRepository) return eventHubUnavailable(res);
   try {
     const control = await eventHubRepository.getStageControlForDeck(req.params.deckId, req.query?.eventActivityId);
@@ -1481,6 +2293,7 @@ app.post("/api/admin/event-hubs/:workspaceId/polls/close", requireAccount, requi
   catch (error) { return sendEventHubError(res, error); }
 });
 app.post("/api/event/stage-control/:deckId/conference/:action", requireStageDeck, async (req, res) => {
+  if (req.immersaAccess?.accessLink?.commercialDemo) return res.sendStatus(404);
   if (!eventHubRepository) return eventHubUnavailable(res);
   try {
     const action = String(req.params.action || "");
@@ -1552,6 +2365,7 @@ app.get("/api/event/public/:publicId/brand-mentions", async (req, res) => {
   try {
     const qr = await eventHubRepository.getPublicQr(req.params.publicId);
     res.setHeader("Cache-Control", "no-store");
+    if (!sponsorsAvailable(`event:${qr.eventWorkspaceId}`)) return res.json({ brands: [] });
     return res.json(await eventBrandMentionStore.read(qr.eventWorkspaceId));
   } catch (error) { return sendEventHubError(res, error); }
 });
@@ -1616,9 +2430,30 @@ app.post("/api/event/live-sessions/:liveSessionId/status", async (req, res) => {
     return sendEventHubError(res, error);
   }
 });
-app.get("/admin/accounts", betterAuthCompatibilityBridge.requirePageAuth(), requireImmersaAdmin, (_req, res) => {
-  res.sendFile(path.join(PUBLIC_DIR, "admin", "accounts.html"));
+app.get("/admin/accounts", betterAuthCompatibilityBridge.requirePageAuth(), requireImmersaAdmin, async (_req, res, next) => {
+  const accountsPage = path.join(PUBLIC_DIR, "admin", "accounts.html");
+  if (!referralRepository && !commercialRepository) return res.sendFile(accountsPage);
+  try {
+    const html = await fs.promises.readFile(accountsPage, "utf8");
+    const links = [
+      referralRepository ? '<a href="/admin/referidos">Referidos</a>' : '',
+      commercialRepository ? '<a href="/admin/comercial">Comercial</a>' : '',
+      globalImpact ? '<a href="/admin/global-impact">Global Impact</a>' : ''
+    ];
+    return res.type("html").send(html.replace("</nav>", links.join("") + "</nav>"));
+  } catch (error) {
+    return next(error);
+  }
 });
+if (globalImpact) {
+  const impact = createGlobalImpactHandlers(globalImpact, commercialRepository);
+  app.get("/admin/global-impact", betterAuthCompatibilityBridge.requirePageAuth(), requireImmersaAdmin, (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.sendFile(path.join(__dirname, "global-impact", "index.html"));
+  });
+  app.get("/api/admin/global-impact", requireAccount, requireImmersaAdmin, impact.json);
+  app.get("/api/admin/global-impact.xlsx", requireAccount, requireImmersaAdmin, impact.excel);
+}
 app.get("/admin/event-hub", betterAuthCompatibilityBridge.requirePageAuth(), requireImmersaAdmin, (_req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, "admin", "event-hub.html"));
 });
@@ -1642,9 +2477,8 @@ function requireDeckFeature(feature) {
   return async (req, res, next) => {
     try {
       const deckId = req.immersaAccess?.deck?.deckId || req.params?.deckId;
-      const access = isSystemDemoDeckId(deckId)
-        ? featureAccessForPlan("SPEAKER_PRO")
-        : await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
+      const demo = req.immersaAccess?.accessLink?.commercialDemo;
+      const access = demo ? demoFeatureAccess(demo) : await getDeckFeatureAccess(deckId, { link: req.immersaAccess?.accessLink });
       if (!canUseFeature(access, feature)) {
         return res.status(403).json({ error: "Disponible en planes de pago", code: "PLAN_FEATURE_LOCKED", feature });
       }
@@ -1680,9 +2514,7 @@ function requireDeckConfigurationWrite(req, res, next) {
       if (deckId === DEMO_PUBLISHED_DECK_ID) {
         return res.status(403).json({ error: "El Deck Demo publicado es de solo lectura", code: "SYSTEM_DEMO_IMMUTABLE" });
       }
-      const access = isSystemDemoDeckId(deckId)
-        ? featureAccessForPlan("SPEAKER_PRO")
-        : await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
+      const access = await getDeckFeatureAccess(deckId);
       const current = await deckInteractionHandlers.readDeckConfig(deckId);
       const unavailable = changedDeckCapabilities(req.body, current)
         .find((capability) => !canUseFeature(access, capability));
@@ -1746,6 +2578,9 @@ app.get("/api/decks", requireAccount, async (req, res) => {
     if (published) visibleDeckIds.push(DEMO_PUBLISHED_DECK_ID);
     if (isImmersaAdmin(req.accountContext)) visibleDeckIds.push(DEMO_MASTER_DECK_ID);
     const visibleDecks = await listDecks(visibleDeckIds);
+    await Promise.all(visibleDecks.map(async (deck) => {
+      if (!await deckSponsorsAvailable(deck.deckId)) deck.sponsorsAvailable = false;
+    }));
     const publishedDeck = visibleDecks.find((deck) => deck.deckId === DEMO_PUBLISHED_DECK_ID);
     if (publishedDeck) publishedDeck.session_id = demoSessionIdForAccount(req.accountContext);
     if (isImmersaAdmin(req.accountContext) && !visibleDecks.some((deck) => deck.deckId === DEMO_MASTER_DECK_ID)) {
@@ -1832,24 +2667,183 @@ app.get("/api/account/profile", requireAccount, profileHandlers.getProfile);
 app.put("/api/account/profile", requireAccount, profileHandlers.saveProfile);
 app.post("/api/account/profile/photo", requireAccount, profileHandlers.uploadPhoto);
 app.delete("/api/account/profile/photo", requireAccount, profileHandlers.deletePhoto);
-app.get("/api/decks/:deckId/speaker-profile", profileHandlers.getDeckSpeakerProfile);
+app.use(createCatalogRouter({
+  store: liveShopCatalog, requireAccount, requireOwnedDeck, requireAccountAdjustmentCleared,
+  couponImageProduct: liveShopRuntime.couponImageProduct
+}));
+app.use(createDeckSpeakersHttp({store:deckSpeakersStore,enabled:deckSpeakersEnabled,
+  owner:[...requireDeckAccount,requireAccountAdjustmentCleared],account:requireAccount,
+  legacyProfile:profileHandlers.getDeckSpeakerProfile}));
+app.use(createSelfieCollectionHttp({ store: pingCollectionStore,
+  base: '/api/admin/selfie/ping', collectionId: () => 'ping', owner: [requireAccount, requireImmersaAdmin] }));
+app.use(createSelfieCollectionHttp({ store: selfieCollectionStore,
+  owner: [...requireDeckAccount, requireAccountAdjustmentCleared] }));
 app.get("/api/demo-session/decks/:deckId/slide-visibility", requireControllerDeck, handleDemoSessionSlideVisibility);
 app.put("/api/demo-session/decks/:deckId/slide-visibility", requireControllerDeck, handleDemoSessionSlideVisibility);
 app.get("/api/decks/:deckId/interactions", deckInteractionHandlers.getInteractions);
+app.get("/api/decks/:deckId/participation-access", ...requireDeckAccount, async (req, res, next) => {
+  try {
+    const access = await getDeckFeatureAccess(req.params.deckId);
+    const capabilities = [
+      CAPABILITIES.POLLS_CONFIGURE, CAPABILITIES.TRIVIA_RUN,
+      CAPABILITIES.ASSESSMENTS_RUN, CAPABILITIES.MULTILANGUAGE_MANAGE,
+      CAPABILITIES.ACCESS_BACKSTAGE, CAPABILITIES.METRICS_BASIC, CAPABILITIES.METRICS_EXPORT
+    ];
+    const business = access.commercialBusiness;
+    return res.set("Cache-Control", "no-store").json({
+      capabilities: {
+        ...Object.fromEntries(capabilities.map((key) => [key, canUseFeature(access, key)])),
+        ...(pulseRepository ? { [PULSE]: canUseFeature(access, CAPABILITIES.METRICS_BASIC) } : {})
+      },
+      ...(business ? { business: { plan: business.plan, connections: business.connections } } : {})
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
 app.get("/api/decks/:deckId/audiovisual-library", deckInteractionHandlers.getDeckAudiovisualLibrary);
 app.put("/api/decks/:deckId/interactions", requireAccountOrControllerDeck, requireAccountAdjustmentCleared, requireDeckConfigurationWrite, deckInteractionHandlers.putInteractions);
 app.get("/api/audiovisual-library", (_req, res) => res.json({ resources: listAudiovisualResources() }));
 app.post("/api/decks/:deckId/knowledge-questions/:questionId/image", ...requireDeckAccount, requireAccountAdjustmentCleared, requireDeckFeature(CAPABILITIES.TRIVIA_RUN), deckInteractionHandlers.uploadQuestionImage);
-app.get("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, brandMentionHandlers.getConfig);
-app.post("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, requireAccountAdjustmentCleared, brandMentionHandlers.createBrand);
-app.put("/api/decks/:deckId/brand-mentions/order", ...requireDeckAccount, requireAccountAdjustmentCleared, brandMentionHandlers.reorderBrands);
-app.put("/api/decks/:deckId/brand-mentions/:brandId", ...requireDeckAccount, requireAccountAdjustmentCleared, brandMentionHandlers.updateBrand);
-app.delete("/api/decks/:deckId/brand-mentions/:brandId", ...requireDeckAccount, requireAccountAdjustmentCleared, brandMentionHandlers.deleteBrand);
+if (audienceRegistrationHandlers) {
+  app.get("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireDeckFeature(CAPABILITIES.METRICS_BASIC), audienceRegistrationHandlers.read);
+  app.put("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireAccountAdjustmentCleared, requireDeckFeature(CAPABILITIES.METRICS_BASIC), audienceRegistrationHandlers.save);
+}
+app.post("/api/audience/:public_id/registration", accessLinkHandlers.registerPublicAudience);
+app.get("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, requireDeckSponsors, brandMentionHandlers.getConfig);
+app.post("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers.createBrand);
+app.put("/api/decks/:deckId/brand-mentions/order", ...requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers.reorderBrands);
+app.put("/api/decks/:deckId/brand-mentions/:brandId", ...requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers.updateBrand);
+app.delete("/api/decks/:deckId/brand-mentions/:brandId", ...requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers.deleteBrand);
 app.get("/api/decks/:deckId/qna/history", ...requireDeckAccount, requireDeckFeature(CAPABILITIES.METRICS_BASIC), qnaHistoryHandlers.listHistory);
 app.get("/api/decks/:deckId/knowledge-activities/history", ...requireDeckAccount, requireDeckFeature(CAPABILITIES.METRICS_EXPORT), knowledgeActivityHistoryHandlers.listHistory);
+if (sessionDataHandlers) {
+  app.get("/api/decks/:deckId/metrics/sessions/:sessionId/summary", ...requireDeckAccount,
+    requireDeckFeature(CAPABILITIES.METRICS_BASIC), sessionDataHandlers.summary);
+  app.get("/api/decks/:deckId/metrics/sessions/:sessionId/export", ...requireDeckAccount,
+    requireDeckFeature(CAPABILITIES.METRICS_EXPORT), sessionDataHandlers.export);
+}
+if (pulseRepository) {
+  app.get("/api/decks/:deckId/metrics/sessions/:sessionId/pulse", ...requireDeckAccount,
+    requireDeckFeature(CAPABILITIES.METRICS_BASIC), async (req, res, next) => {
+      try {
+        res.set("Cache-Control", "no-store");
+        const pulse = await pulseRepository.details(req.params.deckId, req.params.sessionId);
+        if (!pulse) return res.sendStatus(404);
+        res.json(pulse);
+      } catch (error) { next(error); }
+    });
+}
 if (presentationMetricsHandlers) {
+  app.get("/api/decks/:deckId/metrics/sessions/:sessionId/engagement", ...requireDeckAccount,
+    requireDeckFeature(CAPABILITIES.METRICS_BASIC), createEngagementHandler(audienceEngagementRepository));
   app.get("/api/decks/:deckId/metrics/basic", ...requireDeckAccount, requireDeckFeature(CAPABILITIES.METRICS_BASIC), presentationMetricsHandlers.listDeckSessions);
 }
+function requireOrganizerDeck(req, res, next) {
+  if (isSystemDemoDeckId(req.params.deckId)) {
+    return res.status(403).json({ code: "SYSTEM_DEMO_IMMUTABLE", error: "El organizador está disponible para Decks de tu cuenta." });
+  }
+  return next();
+}
+
+function sendSlideOrderError(res, error) {
+  const status = error.statusCode || (error.code === "ENOENT" ? 404 : 500);
+  if (status >= 500) console.error("Unable to manage slide order", error);
+  const message = status >= 500 ? "No se pudieron guardar o leer los slides."
+    : status === 404 ? "Deck no encontrado." : error.publicMessage || error.message;
+  return res.status(status).json({ error: message, code: status < 500 ? error.code : undefined });
+}
+
+function organizerSlideList({ manifest, revision, englishRevision, englishSlides }) {
+  const slides = Array.isArray(manifest.slides) ? manifest.slides : [];
+  const ids = slideIds(slides);
+  return {
+    revision, locales: manifest.locales, englishRevision,
+    english: [...englishSlides].map(([id, { mode }]) => ({ id, mode })),
+    slides: slides.map((slide, index) => ({ ...slide, id: ids[index] }))
+  };
+}
+
+async function assertSlideOrderEditable(deckId, joining) {
+  const rooms = io.of("/").adapter.rooms;
+  const inUse = [...sessions].some(([roomKey, session]) => session.deckId === deckId
+    && (rooms.get(roomKey)?.size || session.recordingPresentationId || session.nonRecordingLifecycle?.mode === "live"));
+  if (joining() || inUse || await presentationMetricsRepository?.hasLiveDeckSession(deckId)) {
+    throw Object.assign(new Error("Cierra Speaker, Stage, Pantalla y Público y finaliza la sesión antes de guardar el orden."), {
+      statusCode: 409, code: "DECK_IN_USE"
+    });
+  }
+}
+
+app.get("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireOrganizerDeck, async (req, res) => {
+  try {
+    const { deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+    const state = await readDeckSlideOrder(deckDir);
+    return res.set("Cache-Control", "no-store").json(organizerSlideList(state));
+  } catch (error) {
+    return sendSlideOrderError(res, error);
+  }
+});
+
+app.get("/api/decks/:deckId/locales/en/slide-preview", ...requireDeckAccount, requireOrganizerDeck,
+  requireDeckFeature(CAPABILITIES.MULTILANGUAGE_MANAGE), async (req, res) => {
+    try {
+      const { deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+      const asset = englishSlidePreview(await readDeckSlideOrder(deckDir), String(req.query.slideId || ""));
+      if (!asset) return res.sendStatus(404);
+      return res.set("Cache-Control", "no-store").sendFile(asset, { root: deckDir });
+    } catch (error) {
+      return sendSlideOrderError(res, error);
+    }
+  });
+app.put("/api/decks/:deckId/slide-order", ...requireDeckAccount, requireAccountAdjustmentCleared, requireOrganizerDeck,
+  receiveSlideImages(DATA_TMP_DIR, async (req, res) => {
+    try {
+      const { deckId, deckDir } = resolveDataDeckDirForDelete(req.params.deckId);
+      let draft = req.body;
+      if (req.slideUploadDir) {
+        try { draft = JSON.parse(req.body.draft); }
+        catch {
+          return res.status(400).json({ code: "INVALID_SLIDE_ORDER", error: "El borrador de slides no es válido." });
+        }
+      }
+      if (draft?.englishChanges !== undefined || req.files?.some(file => file.fieldname.startsWith("en:"))) {
+        const access = await getDeckFeatureAccess(deckId);
+        if (!canUseFeature(access, CAPABILITIES.MULTILANGUAGE_MANAGE)) {
+          return res.status(403).json({ error: "Tu plan no incluye versiones en otros idiomas." });
+        }
+      }
+      const saved = await deckSlideOrderGate.publish(deckId, async joining => {
+        const releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
+        try {
+          const guard = () => assertSlideOrderEditable(deckId, joining);
+          await guard();
+          return await saveDeckSlideOrder(deckDir, {
+            expectedRevision: draft?.revision,
+            expectedEnglishRevision: draft?.englishRevision,
+            englishChanges: draft?.englishChanges,
+            ids: draft?.slideIds,
+            editImages: Boolean(req.slideUploadDir || draft?.editImages === true),
+            confirmedVideoDeletes: draft?.confirmedVideoDeletes,
+            files: req.files || [],
+            stageDir: req.slideUploadDir,
+            measureStorage: directorySizeBytes,
+            accountForStorage: sourceSizeBytes => betterAuthCompatibilityBridge.replaceDeckSource(req, { deckId, sourceSizeBytes }),
+            rollbackStorage: sourceSizeBytes => betterAuthCompatibilityBridge.setDeckSourceSize(req, deckId, sourceSizeBytes),
+            beforePublish: guard
+          });
+        } finally {
+          await releaseLock().catch(error => console.error("Unable to release Deck change lock", error));
+        }
+      });
+      delete deckSlideCounts[deckId];
+      return res.json(organizerSlideList(saved));
+    } catch (error) {
+      return sendSlideOrderError(res, error);
+    }
+  }, sendSlideOrderError)
+);
+
 app.post(
   "/api/decks/:deckId/replace",
   ...requireDeckAccount,
@@ -1876,7 +2870,7 @@ app.post("/api/decks/:deckId/locales/en", ...requireDeckAccount, requireAccountA
 app.get("/api/decks/:deckId/locales", ...requireDeckAccount,
   requireDeckFeature(CAPABILITIES.MULTILANGUAGE_MANAGE), async (req, res) => {
     try {
-      const manifest = JSON.parse(await fs.promises.readFile(path.join(await findDeckDir(req.params.deckId), "manifest.json"), "utf8"));
+      const manifest = await readManifest(req.params.deckId);
       res.json({ baseLocale: "es", en: manifest.locales?.en || null });
     } catch (_error) { res.status(404).json({ error: "Deck no encontrado" }); }
   });
@@ -1920,11 +2914,13 @@ app.delete("/api/decks/:deckId", ...requireDeckAccount, async (req, res) => {
     if (isSystemDemoDeckId(req.params.deckId)) return res.status(409).json({ error: "El Deck Demo no puede eliminarse" });
     const deckId = await deleteDataDeck(req.params.deckId);
     await betterAuthCompatibilityBridge.unregisterDeck(req, deckId);
+    if(deckSpeakersEnabled())await deckSpeakersStore.removeDeck(deckId).catch(error=>console.warn("Unable to remove pilot Deck profiles",error.code||"UNKNOWN"));
+    if (liveShopEnabled()) await liveShopCatalog.removeDeck(deckId).catch(error => console.warn("Unable to remove Live Shop catalog", error.code));
     res.json({ ok: true, deckId });
   } catch (error) {
     const statusCode = error.statusCode || 500;
     if (statusCode >= 500) console.error("Unable to delete deck", error);
-    res.status(statusCode).json({ error: statusCode === 404 ? "Deck not found" : statusCode === 400 ? "Invalid deck id" : "Unable to delete deck" });
+    res.status(statusCode).json({ error: statusCode === 404 ? "Deck not found" : statusCode === 400 ? "Invalid deck id" : statusCode === 409 ? error.publicMessage : "Unable to delete deck" });
   }
 });
 app.post("/api/admin/demo/master", requireAccount, requireImmersaAdmin, createUploadHandler({
@@ -1968,6 +2964,7 @@ app.get(
   knowledgeActivityHistoryHandlers.exportExecution
 );
 app.delete("/api/qna/history/:access_token", accessLinkHandlers.guardAccessRoles(["speaker"]), requireDeckFeature(CAPABILITIES.METRICS_BASIC), qnaHistoryHandlers.clearHistory);
+app.get("/guest/:token", liveGuests.openGuest);
 app.get("/speaker/:access_token", accessLinkHandlers.openRole("speaker", "presenter"));
 app.get("/presenter/:access_token", accessLinkHandlers.openRole("speaker", "presenter"));
 app.get("/stage/:access_token", accessLinkHandlers.openRole("stage", "stage"));
@@ -1982,16 +2979,27 @@ app.get("/api/conversion-health", async (_req, res) => {
     res.status(500).json({ error: "Unable to check conversion health" });
   }
 });
-app.post("/api/upload-pptx", requireAccount, requireAccountAdjustmentCleared, createUploadHandler({
+const newDeckHooks = {
   onDeckCreateStart: ({ req, deck }) => reserveUploadedDeck(req, deck),
   onDeckCreateFinalized: ({ req, deck }) => betterAuthCompatibilityBridge.replaceDeckSource(req, deck),
-  onDeckCreateFailed: ({ req, deck }) => betterAuthCompatibilityBridge.unregisterDeck(req, deck.deckId)
-}));
+  onDeckCreateFailed: ({ req, deck }) => betterAuthCompatibilityBridge.unregisterDeck(req, deck.deckId, { recordImpact: false })
+};
+app.post("/api/upload-pptx", requireAccount, requireAccountAdjustmentCleared, createUploadHandler(newDeckHooks));
+app.post("/api/upload-slide-images", requireAccount, requireAccountAdjustmentCleared,
+  receiveSlideImages(DATA_TMP_DIR, async (req, res) => {
+    const summary = await createImageDeck({ req, stageDir: req.slideUploadDir, files: req.files || [], ...newDeckHooks });
+    return res.status(201).json(summary);
+  }, sendSlideOrderError)
+);
 app.get("/presenter", accessLinkHandlers.guardLegacyRoute("speaker", "presenter"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "presenter", "index.html")));
 app.get("/screen", accessLinkHandlers.guardLegacyRoute("screen", "screen"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "screen", "index.html")));
 app.get("/viewer", accessLinkHandlers.guardLegacyRoute("viewer", "viewer"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "screen", "index.html")));
 app.get("/stage", accessLinkHandlers.guardLegacyRoute("stage", "stage"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "stage", "index.html")));
 app.get("/audience", accessLinkHandlers.guardLegacyRoute("audience", "audience"), (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "audience", "index.html")));
+app.get("/audience/tutorial-v1.html", (_req, res) => {
+  if (!audienceTutorialEnabled) return res.sendStatus(404);
+  res.sendFile(path.join(PUBLIC_DIR, "audience", "tutorial-v1.html"), { maxAge: "1h" });
+});
 app.get("/assets/games/breakout/intro.mp4", (_req, res) => {
   res.set("Cache-Control", "no-store");
   res.type("video/mp4");
@@ -2012,6 +3020,7 @@ app.get("/p_evt_:eventPublicId", async (req, res, next) => {
 });
 app.get("/event-hubs/:workspaceId/brand-assets/:fileName", async (req, res) => {
   if (!eventHubRepository) return res.sendStatus(404);
+  if (!sponsorsAvailable(`event:${req.params.workspaceId}`)) return res.sendStatus(404);
   try {
     await eventHubRepository.getHub(req.params.workspaceId);
     const asset = eventBrandMentionStore.assetPath(req.params.workspaceId, req.params.fileName);
@@ -2025,14 +3034,55 @@ app.use(express.static(PUBLIC_DIR));
 io.use(betterAuthCompatibilityBridge.socketMiddleware);
 io.on("connection", (socket) => {
   eventHubAdminInteractions?.attach(socket);
+  let fullWatchRoom = null;
+  if (businessBenefits) socket.on("full:watch", async (input = {}) => {
+    const { id, role, proof } = input || {};
+    try {
+      const row = await businessBenefits.fullRoom(id);
+      if (!row || !validRoomProof(row, role, proof)) return socket.emit("full:unavailable");
+      const room = fullWatcherRoom(id, role);
+      if (fullWatchRoom && fullWatchRoom !== room) return socket.emit("full:unavailable");
+      fullWatchRoom = room;
+      await socket.join(room);
+      // Read after subscribing so a switch racing the initial join is visible.
+      const current = await businessBenefits.fullRoom(id);
+      if (current) socket.emit("full:state", await fullRoomState(current, role));
+    } catch (error) {
+      console.error("[full] No se pudo abrir el evento", error);
+      socket.emit("full:unavailable");
+    }
+  });
   let currentRoomKey = null;
   let currentRole = null;
   let currentSessionId = null;
   let currentDeckId = null;
+  let currentRoleToken = "";
   let currentAudienceId = null;
   let currentFeatureAccess = featureAccessForPlan("FREE");
+  let currentBusinessAccessVersion;
+  let currentCommercialDemo = null;
+  let currentTutorialAvailable = false;
+  let demoExpiryTimer = null;
+  let eventExpiryTimer = null;
+
+  function expireCommercialEvent(endsAt) {
+    const remaining = endsAt - Date.now();
+    if (remaining <= 0) return socket.disconnect(true);
+    eventExpiryTimer = setTimeout(() => expireCommercialEvent(endsAt), Math.min(remaining, 2_147_483_647));
+    eventExpiryTimer.unref();
+  }
 
   socket.use(([eventName], next) => {
+    const scoped = currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness;
+    if (scoped?.endsAt <= Date.now()) return socket.disconnect(true);
+    if (currentRoomKey && getSessionByRoomKey(currentRoomKey)?.businessAccessChanged !== currentBusinessAccessVersion) {
+      return socket.disconnect(true);
+    }
+    if (getSessionByRoomKey(currentRoomKey)?.retiredFull) return socket.disconnect(true);
+    if ((currentCommercialDemo || scoped) && eventName === "selfie:start" && !currentFeatureAccess.capabilities[PING]) {
+      socket.emit("plan:feature_locked", { feature: PING, message: "Tarjetas PING no está disponible para este producto." });
+      return;
+    }
     const feature = requiredCapabilityForControllerEvent(eventName);
     if (!feature || canUseFeature(currentFeatureAccess, feature)) return next();
     socket.emit("plan:feature_locked", {
@@ -2068,6 +3118,10 @@ io.on("connection", (socket) => {
     deckId: currentDeckId,
     audienceId: currentAudienceId
   }));
+  selfieRuntime.attach(socket, () => ({
+    roomKey: currentRoomKey, role: currentRole, sessionId: currentSessionId,
+    deckId: currentDeckId, audienceId: currentAudienceId
+  }));
   qnaRuntime.attach(socket, () => ({
     roomKey: currentRoomKey,
     role: currentRole,
@@ -2092,20 +3146,98 @@ io.on("connection", (socket) => {
   presentationLifecycleRuntime.attach(socket, () => canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC) ? lifecycleContext() : null);
   nonRecordingLifecycleRuntime.attach(socket, () => !canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC) && canUseFeature(currentFeatureAccess, CAPABILITIES.PRESENTATION_LIFECYCLE) ? lifecycleContext() : null);
 
-  socket.on("join_presentation", async ({ session: sessionId, deck: deckId, role, audienceId, audienceName, label, locale }) => {
+  const liveShop = liveShopEnabled() ? liveShopRuntime.attach(socket, lifecycleContext) : null;
+  const syncReferrals = referralLive?.attach(socket, lifecycleContext);
+  socket.on("join_presentation", async (payload = {}) => {
+    if (!payload?.role) return;
+    const deckId = normalizeDeckId(payload.deck);
+    if (!/^[a-z0-9][a-z0-9-]*$/i.test(deckId)) return;
+    const releaseJoin = await deckSlideOrderGate.beginJoin(deckId);
+    try {
+      if (!socket.connected) return;
+      // Older links without a manifest keep their existing join behavior.
+      const manifest = await readManifest(deckId).catch(error => {
+        if (error.message === "Deck manifest not found: " + deckId) return null;
+        throw error;
+      });
+      const slideRevision = manifest?.slideRevision;
+      if (slideRevision !== (payload.slideRevision || undefined)) {
+        socket.emit("deck:slide_order_changed", { slideRevision });
+        return;
+      }
+      await joinPresentation({ ...payload, slideRevision, pulseManifest: pulseBetaEnabled ? manifest : null });
+    } catch (error) {
+      console.error("Unable to join presentation", error);
+    } finally {
+      releaseJoin();
+    }
+  });
+
+  async function joinPresentation({ session: sessionId, deck: deckId, role, audienceId, audienceName, registrationToken, label, locale, liveShopToken, slideRevision, pulseManifest, pulseVisible }) {
     if (!role) return;
     const joinedSessionId = normalizeSessionId(sessionId);
     const joinedDeckId = normalizeDeckId(deckId);
-    currentRoomKey = getRoomKey(joinedSessionId, joinedDeckId);
+    const joinedRoomKey = getRoomKey(joinedSessionId, joinedDeckId);
+    const businessAccessVersion = getSessionByRoomKey(joinedRoomKey)?.businessAccessChanged;
+    const linkRole = role === "presenter" ? "speaker" : role;
+    let fullLink;
+    if (FULL_SESSION_ID.test(joinedSessionId)) {
+      fullLink = (await businessBenefits?.resolveFull(String(liveShopToken || "")))?.accessLink;
+      if (fullLink?.role !== linkRole || fullLink?.session_id !== joinedSessionId || fullLink?.deck_id !== joinedDeckId
+        || (currentRoomKey && currentRoomKey !== joinedRoomKey)) return socket.disconnect(true);
+    }
+    if (DEMO_SESSION_ID.test(joinedSessionId)) {
+      const demo = await commercialRepository?.resolveDemo(String(liveShopToken || ""));
+      const link = demo?.accessLink;
+      if (link?.role !== linkRole || link?.session_id !== joinedSessionId || link?.deck_id !== joinedDeckId
+        || !socket.connected || (currentRoomKey && currentRoomKey !== joinedRoomKey)) {
+        return socket.disconnect(true);
+      }
+      currentCommercialDemo = link.commercialDemo;
+      if (!demoExpiryTimer) {
+        demoExpiryTimer = setTimeout(() => socket.disconnect(true), Math.max(0, currentCommercialDemo.expiresAt - Date.now()));
+        demoExpiryTimer.unref();
+      }
+    } else if (currentCommercialDemo) {
+      return socket.disconnect(true);
+    }
+    let access;
+    try {
+      access = currentCommercialDemo ? demoFeatureAccess(currentCommercialDemo) : await getStageFeatureAccess(joinedDeckId, fullLink);
+    } catch (error) {
+      access = featureAccessForPlan("FREE");
+      if (individualMediaDefaults) {
+        Object.assign(access.capabilities, individualMediaDefaults);
+        Object.assign(access.features, individualMediaDefaults);
+      }
+      console.error("Unable to resolve live plan features", error);
+    }
+    if (fullLink && !access.commercialEvent) return socket.disconnect(true);
+    const scoped = access.commercialEvent || access.commercialBusiness;
+    if (scoped && !fullLink) {
+      const token = String(liveShopToken || "");
+      const resolved = role === "audience" && token.startsWith("p_")
+        ? await accessLinkHandlers.resolvePublicAudienceLink(token)
+        : await accessLinkHandlers.resolveRoleLink(token, linkRole);
+      if (resolved?.deck.deckId !== joinedDeckId || resolved?.accessLink.session_id !== joinedSessionId
+        || (currentRoomKey && currentRoomKey !== joinedRoomKey) || scoped.endsAt <= Date.now()) {
+        return socket.disconnect(true);
+      }
+    } else if (!scoped && (currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness)) {
+      return socket.disconnect(true);
+    }
+    if (scoped) {
+      clearTimeout(eventExpiryTimer);
+      expireCommercialEvent(scoped.endsAt);
+    }
+    if (!socket.connected) return;
+    currentFeatureAccess = access;
+    currentBusinessAccessVersion = businessAccessVersion;
+    currentRoomKey = joinedRoomKey;
     currentRole = role;
     currentSessionId = joinedSessionId;
     currentDeckId = joinedDeckId;
-    try {
-      currentFeatureAccess = await getStageFeatureAccess(joinedDeckId);
-    } catch (error) {
-      currentFeatureAccess = featureAccessForPlan("FREE");
-      console.error("Unable to resolve live plan features", error);
-    }
+    currentRoleToken = typeof liveShopToken === "string" ? liveShopToken : "";
     let session = getSessionByRoomKey(currentRoomKey);
     try {
       if (session && isSessionInactive(session, Date.now(), SESSION_INACTIVITY_MS)) {
@@ -2122,6 +3254,17 @@ io.on("connection", (socket) => {
       console.error("Unable to verify session inactivity during join", error);
     }
     session = getSession(joinedSessionId, joinedDeckId);
+    if (currentCommercialDemo) session.commercialDemo = currentCommercialDemo;
+    if (currentFeatureAccess.commercialEvent) session.commercialEventAccess = currentFeatureAccess;
+    session.commercialBusinessAccess = currentFeatureAccess.commercialBusiness ? currentFeatureAccess : null;
+    session.temporaryMedia = currentFeatureAccess.temporaryMediaUntil
+      ? new Set(Object.keys(currentFeatureAccess.temporaryMediaUntil)) : null;
+    if (session.slideRevision !== slideRevision) {
+      session.slideRevision = slideRevision;
+      session.presenterSlideIndex = 0;
+      session.slideIndex = 0;
+      session.liveSlideIndex = 0;
+    }
     touchSession(currentRoomKey);
     if (role === "presenter" && ["es", "en"].includes(locale)) {
       try {
@@ -2138,6 +3281,25 @@ io.on("connection", (socket) => {
         const manifest = await readManifest(joinedDeckId);
         session.operationalLocale = resolveOperationalLocale(session.operationalLocale, currentFeatureAccess, manifest);
       } catch (_error) { session.operationalLocale = "es"; }
+    }
+    let brandSourceId = joinedDeckId;
+    let brandSourceResolved = true;
+    if (!currentCommercialDemo && (role === "audience" || commercialCapabilities.active)) {
+      try {
+        const liveEvent = await eventHubRepository?.getLiveEventForDeck(joinedDeckId);
+        if (liveEvent?.event_workspace_id) brandSourceId = `event:${liveEvent.event_workspace_id}`;
+      } catch (error) {
+        brandSourceResolved = !commercialCapabilities.enforcing;
+        console.error("Unable to resolve Event Hub brands", error);
+      }
+    }
+    if (!currentCommercialDemo && !scoped && commercialCapabilities.active) {
+      const allowed = brandSourceResolved && sponsorsAvailable(brandSourceId);
+      currentFeatureAccess = {
+        ...currentFeatureAccess,
+        capabilities: { ...currentFeatureAccess.capabilities, [SPONSORS]: allowed }
+      };
+      if (!allowed) brandMentionRuntime.stop(currentRoomKey);
     }
     socket.emit("plan:features", currentFeatureAccess);
     if (currentFeatureAccess.adjustmentRequired) {
@@ -2157,6 +3319,23 @@ io.on("connection", (socket) => {
     }
     const slideCount = await refreshSessionDeck(session, joinedDeckId);
     if (role === "presenter") console.log("[session]", joinedSessionId, "deck", session.deckId, "room", currentRoomKey, "slideCount", slideCount);
+    let registration = null;
+    if (role === "audience" && audienceRegistrationRepository && !currentCommercialDemo) {
+      try {
+        const registrationDeck = fullLink?.commercialFull.registrationDeckId || joinedDeckId;
+        const config = await audienceRegistrationRepository.config(registrationDeck);
+        registration = await audienceRegistrationRepository.verify(registrationDeck, audienceId, registrationToken);
+        if (config.mode === "required" && !registration) {
+          socket.emit("audience:registration_required", { message: "Completa el registro para entrar a esta presentación." });
+          return socket.disconnect(true);
+        }
+      } catch (error) {
+        console.error("Unable to validate audience registration", error);
+        socket.emit("audience:registration_unavailable", { message: "No se pudo verificar tu registro. Intenta entrar de nuevo." });
+        return socket.disconnect(true);
+      }
+    }
+    if (!socket.connected || session.retiredFull || session.businessAccessChanged !== businessAccessVersion) return socket.disconnect(true);
     socket.join(currentRoomKey);
     socket.join(getRoleRoomKey(currentRoomKey, role));
 
@@ -2166,6 +3345,7 @@ io.on("connection", (socket) => {
     }
     if (role === "screen") session.screenConnected = true;
     if (role === "stage") session.stageConnected = true;
+    let joinedAudienceName = "";
     if (role === "audience") {
       const requestedAudienceId = String(audienceId || socket.id);
       let eventStageCapacity = null;
@@ -2174,24 +3354,30 @@ io.on("connection", (socket) => {
       } catch (error) {
         console.error("Unable to resolve Event Stage capacity", error);
       }
-      const audienceLimit = eventStageCapacity?.audienceCapacity || getPlanLimits(currentFeatureAccess.plan).audience;
-      if (!canRegisterAudience(session, requestedAudienceId, audienceLimit)) {
+      if (!socket.connected || session.businessAccessChanged !== businessAccessVersion) return socket.disconnect(true);
+      const audienceLimit = scoped?.connections
+        ?? (eventStageCapacity?.audienceCapacity || currentFeatureAccess.individualAudienceLimit || getPlanLimits(currentFeatureAccess.plan).audience);
+      const business = currentFeatureAccess.commercialBusiness;
+      const inOtherRooms = business ? businessAudienceInOtherRooms(sessions.values(), session, business.licenseId) : 0;
+      if (!canRegisterAudience(session, requestedAudienceId, audienceLimit - inOtherRooms)) {
         socket.emit("plan:audience_limit", {
           code: "AUDIENCE_LIMIT_REACHED",
           limit: audienceLimit,
-          plan: eventStageCapacity ? null : currentFeatureAccess.plan,
+          plan: business?.plan || (eventStageCapacity ? null : currentFeatureAccess.plan),
           eventStageId: eventStageCapacity?.eventStageId || null,
-          message: "Esta presentación alcanzó el límite de Público simultáneo."
+          message: business ? "La licencia Business alcanzó su límite de Público simultáneo." : "Esta presentación alcanzó el límite de Público simultáneo."
         });
         return socket.disconnect(true);
       }
+      joinedAudienceName = String(registration?.name || audienceName || "").slice(0, 120);
       currentAudienceId = registerAudience(session, {
         audienceId: requestedAudienceId,
         socketId: socket.id,
-        audienceName,
+        audienceName: joinedAudienceName,
         label,
         locale: locale === "en" && canUseFeature(currentFeatureAccess, CAPABILITIES.MULTILANGUAGE_MANAGE) ? "en" : "es"
       });
+      session.audience.get(currentAudienceId).registration = registration;
       socket.join(getRoleRoomKey(currentRoomKey, "audience:" + currentAudienceId));
     }
     const joinedContext = {
@@ -2199,14 +3385,44 @@ io.on("connection", (socket) => {
       role: currentRole,
       sessionId: currentSessionId,
       deckId: currentDeckId,
-      audienceId: currentAudienceId
+      audienceId: currentAudienceId,
+      brandSourceId
     };
-    if (role === "audience") {
-      try {
-        const liveEvent = await eventHubRepository?.getLiveEventForDeck(currentDeckId);
-        if (liveEvent?.event_workspace_id) joinedContext.brandSourceId = `event:${liveEvent.event_workspace_id}`;
-      } catch (error) { console.error("Unable to resolve Event Hub brands", error); }
-    }
+    currentTutorialAvailable = audienceTutorialEnabled && role === "audience"
+      && !currentFeatureAccess.eventHubStage && !brandSourceId.startsWith("event:");
+    if(role==="audience"&&deckSpeakersEnabled())socket.emit("speaker-profiles:changed",{deckId:joinedDeckId});
+    runPulse(() => {
+      if (!pulseManifest || !["presenter", "audience", "stage"].includes(role)) return;
+      const pulseAllowed = currentCommercialDemo ? canUseFeature(currentFeatureAccess, PULSE)
+        : currentFeatureAccess.individualPulse !== false;
+      if (!pulseAllowed) {
+        if (pulseRooms.has(joinedRoomKey)) {
+          finishPulse(joinedRoomKey, true);
+          io.to(joinedRoomKey).emit("pulse:unavailable");
+        } else {
+          socket.emit("pulse:unavailable");
+        }
+        return;
+      }
+      session.pulseSlides = pulseManifest.slides;
+      let pulse = pulseRooms.get(joinedRoomKey);
+      const firstPulseJoin = !pulse;
+      if (firstPulseJoin) {
+        pulse = new PulseRuntime({
+          activityFloor: (attendees, at) => pulseActivityFloor(session, attendees, at),
+          emit: value => io.to(getRoleRoomKey(joinedRoomKey, "presenter")).volatile.emit("pulse:state", { value })
+        });
+        pulseRooms.set(joinedRoomKey, pulse);
+        if (pulseRepository && session.recordingPresentationId) {
+          pulse.start(session.recordingPresentationId, pulseSlide(session));
+        }
+      }
+      pulse.setSlide(pulseSlide(session));
+      if (role === "presenter") socket.emit("pulse:state", { value: pulse.score });
+      if (role === "audience") pulse.setPresence(currentAudienceId, pulseVisible === true);
+      if (firstPulseJoin) io.to(getRoleRoomKey(joinedRoomKey, "audience")).emit("pulse:available");
+      else if (role === "audience") socket.emit("pulse:available");
+    });
     emitState(currentRoomKey, session);
     socket.emit("audiovisual:state", session.audiovisual);
     socket.emit("audio-react:state", session.audioReact || (session.audioReact = createAudioReactState()));
@@ -2226,7 +3442,7 @@ io.on("connection", (socket) => {
     } else if (role === "audience" && canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC)) {
       void presentationMetricsRepository?.recordAudienceConnection(
         joinedContext,
-        { audienceId: currentAudienceId, locale: session.audience.get(currentAudienceId)?.locale },
+        getMetricsAudience(currentRoomKey).find(audience => audience.audienceId === currentAudienceId),
         session.audience.size
       ).catch((error) => console.error("Unable to persist presentation attendance", error));
     }
@@ -2235,8 +3451,22 @@ io.on("connection", (socket) => {
       ["game queue", () => gameQueueSockets.sendCurrentState(socket, joinedContext)],
       ["poll", () => interactionSockets.sendCurrentState(socket, joinedContext)],
       ["raffle", () => raffleSockets.sendCurrentState(socket, joinedContext)],
-      ["Q&A", () => canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC) ? qnaRuntime.sendCurrentState(socket, joinedContext) : null],
-      ["knowledge activity", () => canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC) ? knowledgeActivityRuntime.sendCurrentState(socket, joinedContext) : null],
+      ["selfie", () => selfieRuntime.sendCurrentState(socket, joinedContext)],
+      ["Live Shop", () => !currentCommercialDemo && liveShop?.join({ ...joinedContext, audienceName: joinedAudienceName }, liveShopToken)],
+      ["referrals", async () => {
+        if (!syncReferrals || currentCommercialDemo) return;
+        let link;
+        if (!currentFeatureAccess.eventHubStage && typeof liveShopToken === "string" && liveShopToken.length < 192) {
+          if (role === "presenter") link = await accessLinkHandlers.resolveRoleLink(liveShopToken, "speaker");
+          if (role === "audience") link = await accessLinkHandlers.resolvePublicAudienceLink(liveShopToken)
+            || await accessLinkHandlers.resolveRoleLink(liveShopToken, "audience");
+        }
+        return syncReferrals(joinedContext, link);
+      }],
+      ["Q&A", () => canUseFeature(currentFeatureAccess, currentCommercialDemo ? CAPABILITIES.QNA_RUN : CAPABILITIES.METRICS_BASIC)
+        ? qnaRuntime.sendCurrentState(socket, joinedContext) : null],
+      ["knowledge activity", () => canUseFeature(currentFeatureAccess, currentCommercialDemo ? CAPABILITIES.TRIVIA_RUN : CAPABILITIES.METRICS_BASIC)
+        ? knowledgeActivityRuntime.sendCurrentState(socket, joinedContext) : null],
       ["presentation lifecycle", () => (canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC) ? presentationLifecycleRuntime : nonRecordingLifecycleRuntime).sendCurrentState(socket, joinedContext)]
     ];
     void Promise.allSettled(snapshotJobs.map(([, send]) => Promise.resolve().then(send)))
@@ -2246,14 +3476,18 @@ io.on("connection", (socket) => {
             console.error("[join] Unable to synchronize " + snapshotJobs[index][0], result.reason);
           }
         });
+        if (currentTutorialAvailable && socket.connected && currentRoomKey === joinedRoomKey
+          && session.audience.get(joinedContext.audienceId)?.socketId === socket.id) {
+          socket.emit("audience:tutorial-ready");
+        }
       });
 
-    if (role === "audience") {
+    if (role === "audience" && brandSourceResolved) {
       void Promise.resolve(brandMentionRuntime.start(joinedContext))
         .then(() => brandMentionRuntime.sendCurrentState(socket, joinedContext))
         .catch((error) => console.error("[join] Unable to start brand mentions", error));
     }
-  });
+  }
 
   socket.on("local-library:publish", (payload = {}) => {
     if (!currentRoomKey || currentRole !== "screen") return;
@@ -2269,12 +3503,37 @@ io.on("connection", (socket) => {
     if (!session) return;
     const action = String(payload.action || "");
     const channels = getAudiovisualChannels(session);
+    const globalContext = { roomKey: currentRoomKey, session };
+    if (action === "volume") { audiovisualGlobalRuntime.setVolume(globalContext, payload.volume); return; }
+    if (action === "stop-all") { audiovisualGlobalRuntime.stopAll(globalContext); return; }
     const requestedId = String(payload.resourceId || "");
     const requestedType = payload.type === "video" || payload.type === "audio" ? payload.type : "";
     const channelType = requestedType || (channels.audio.resource && String(channels.audio.resource.id) === requestedId ? "audio" : channels.video.resource && String(channels.video.resource.id) === requestedId ? "video" : "");
     const publish = () => {
       io.to(currentRoomKey).emit("audiovisual:state", session.audiovisual);
       emitState(currentRoomKey, session);
+    };
+    const commercialProduct = currentCommercialDemo || currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness;
+    const role = currentRole;
+    const sessionId = currentSessionId;
+    const deckId = currentDeckId;
+    const roleToken = currentRoleToken;
+    const stillInRoom = () => socket.connected && currentRoomKey === globalContext.roomKey && currentRole === role;
+    const canPlayResource = async (resource) => {
+      const capability = isAudiovisualFx(resource) ? FX : resource.category === FLOATING_VIDEO ? FLOATING_VIDEO : null;
+      if (!capability) return true;
+      if (currentFeatureAccess.capabilities[capability] ?? !commercialProduct) return true;
+      if (!Object.hasOwn(currentFeatureAccess.temporaryMediaUntil || {}, capability) || !roleToken) return false;
+      const linkRole = role === "presenter" ? "speaker" : role;
+      try {
+        const resolved = await accessLinkHandlers.resolveRoleLink(roleToken, linkRole);
+        if (resolved?.deck.deckId !== deckId || resolved?.accessLink.session_id !== sessionId) return false;
+        const expiresAt = await temporaryPermissions.activeUntil(deckId, capability);
+        return expiresAt > Date.now();
+      } catch (error) {
+        console.error("[commercial] No se pudo validar el permiso audiovisual", error.code || error.name);
+        return false;
+      }
     };
 
     if (action === "select" || action === "select-playlist") {
@@ -2291,10 +3550,15 @@ io.on("connection", (socket) => {
           return;
         }
       }
+      if (!await canPlayResource(resource) || !stillInRoom()) return;
       const type = resource.type;
       const current = channels[type];
       const savedVolume = Number(session.audiovisualVolume);
       const next = { resource, status: "playing", loop: Boolean(payload.loop), volume: Number.isFinite(savedVolume) ? savedVolume : 1, position: 0, startedAt: Date.now(), updatedAt: Date.now(), lastAction: "select" };
+      if (isAudiovisualFx(resource)) {
+        next.loop = false;
+        next.fxPlayback = audiovisualFxRuntime.begin(resource, session);
+      }
       const shouldFade = type === "audio" && current.resource && current.status === "playing" && String(current.resource.id) !== String(resource.id);
       if (shouldFade) {
         const fadingResourceId = String(current.resource.id);
@@ -2317,6 +3581,7 @@ io.on("connection", (socket) => {
     if (!type) return;
     const current = channels[type];
     if (!current?.resource) return;
+    if (current.fadeOut && action !== "stop") return;
 
     if (action === "fade-stop" && type === "audio" && current.status === "playing") {
       const fadedResourceId = String(current.resource.id);
@@ -2324,7 +3589,7 @@ io.on("connection", (socket) => {
       publish();
       setTimeout(() => {
         const latest = getAudiovisualChannels(session).audio;
-        if (!latest || latest.status !== "fading" || String(latest.resource?.id) !== fadedResourceId) return;
+        if (!latest || latest.status !== "fading" || latest.fadeOut || String(latest.resource?.id) !== fadedResourceId) return;
         getAudiovisualChannels(session).audio = { ...latest, status: "stopped", position: 0, startedAt: null, updatedAt: Date.now(), lastAction: "stop" };
         publish();
       }, 1000);
@@ -2332,38 +3597,32 @@ io.on("connection", (socket) => {
     }
 
     if (action === "stop") {
-      channels[type] = { ...current, status: "stopped", position: 0, startedAt: null, updatedAt: Date.now(), lastAction: "stop" };
+      channels[type] = { ...current, status: "stopped", position: 0, startedAt: null, fadeOut: null, pendingResource: null, updatedAt: Date.now(), lastAction: "stop" };
       publish();
       return;
     }
+    if (!await canPlayResource(current.resource) || !stillInRoom() || channels[type] !== current) return;
 
     const now = Date.now();
     const currentPosition = current.status === "playing" && current.startedAt ? Math.max(0, Number(current.position || 0) + ((now - current.startedAt) / 1000)) : Number(current.position || 0);
     const nextStatus = action === "play" ? "playing" : action === "pause" ? "paused" : current.status;
     const nextPosition = action === "seek" ? Math.max(0, Number(payload.position) || 0) : (nextStatus === "playing" ? currentPosition : action === "pause" ? currentPosition : current.position);
-    const nextVolume = action === "volume" ? Math.max(0, Math.min(1, Number(payload.volume))) : current.volume;
-    if (action === "volume") {
-      session.audiovisualVolume = nextVolume;
-      Object.keys(channels).forEach((key) => {
-        channels[key] = { ...channels[key], volume: nextVolume, updatedAt: now, lastAction: "volume" };
-      });
-    } else {
+    const nextVolume = current.volume;
       channels[type] = {
         ...current,
         status: nextStatus,
-        loop: action === "loop" ? Boolean(payload.loop) : current.loop,
+        loop: isAudiovisualFx(current.resource) ? false : action === "loop" ? Boolean(payload.loop) : current.loop,
         volume: nextVolume,
         position: nextPosition,
         startedAt: nextStatus === "playing" ? now : null,
         updatedAt: now,
         lastAction: action
       };
-    }
     publish();
   });
 
   socket.on("audio-react:control", (payload = {}) => {
-    if (!currentRoomKey || !canControlPresentation(currentRole)) return;
+    if (!AUDIO_REACT_AVAILABLE || !currentRoomKey || !canControlPresentation(currentRole)) return;
     const session = getSessionByRoomKey(currentRoomKey);
     if (!session) return;
     const previous = session.audioReact || createAudioReactState();
@@ -2372,6 +3631,7 @@ io.on("connection", (socket) => {
       ? (Number(previous.reaction || 0) + 1) % 12
       : Math.max(0, Math.min(11, Number.isFinite(Number(payload.reaction)) ? Math.floor(Number(payload.reaction)) : Number(previous.reaction || 0)));
     session.audioReact = {
+      available: AUDIO_REACT_AVAILABLE,
       enabled: typeof payload.enabled === "boolean" ? payload.enabled : previous.enabled === true,
       reaction: nextReaction,
       updatedAt: Date.now()
@@ -2393,9 +3653,17 @@ io.on("connection", (socket) => {
     io.to(getRoleRoomKey(currentRoomKey, "presenter")).emit("audiovisual:state", session.audiovisual);
   });
 
+  socket.on("audiovisual:fx-cue", (payload = {}) => {
+    if (!currentRoomKey || currentRole !== "screen") return;
+    const session = getSessionByRoomKey(currentRoomKey);
+    if (!session) return;
+    void audiovisualFxRuntime.advance({ role: currentRole, roomKey: currentRoomKey, session }, payload)
+      .catch((error) => console.error("Unable to advance FX transition", error));
+  });
+
   function advanceLocalPlaylistChannel(session, channels, type, resourceId, finishOnLast) {
     const channel = channels[type];
-    if (!channel?.resource || String(resourceId) !== String(channel.resource.id)) return false;
+    if (!channel?.resource || channel.status !== "playing" || String(resourceId) !== String(channel.resource.id)) return false;
     const playlistId = String(channel.resource.playlist?.id || "");
     if (!playlistId) return false;
     const playlist = localPlaylistItems(session, playlistId, type);
@@ -2429,6 +3697,8 @@ io.on("connection", (socket) => {
     const type = payload.type === "video" || payload.type === "audio" ? payload.type : "";
     const channel = type ? channels[type] : Object.values(channels).find((item) => String(item.resource?.id || "") === String(payload.resourceId));
     if (!channel?.resource || String(payload.resourceId) !== String(channel.resource.id)) return;
+    if (isAudiovisualFx(channel.resource) && payload.playbackId !== channel.fxPlayback?.id) return;
+    if (channel.fadeOut) return;
     if (advanceLocalPlaylistChannel(session, channels, type, payload.resourceId, true)) {
       io.to(currentRoomKey).emit("audiovisual:state", session.audiovisual);
       emitState(currentRoomKey, session);
@@ -2508,9 +3778,58 @@ io.on("connection", (socket) => {
     audience.locale = locale === "en" && canUseFeature(currentFeatureAccess, CAPABILITIES.MULTILANGUAGE_MANAGE) ? "en" : "es";
     void presentationMetricsRepository?.recordAudienceConnection(
       { deckId: currentDeckId, sessionId: currentSessionId },
-      { audienceId: currentAudienceId, locale: audience.locale },
+      getMetricsAudience(currentRoomKey).find(item => item.audienceId === currentAudienceId),
       session.audience.size
     ).catch((error) => console.error("Unable to persist audience locale", error));
+  });
+
+  if (pulseBetaEnabled) socket.on("pulse:report", (payload) => {
+    if (currentRole !== "audience" || !currentAudienceId) return;
+    const session = getSessionByRoomKey(currentRoomKey);
+    if (session?.audience.get(currentAudienceId)?.socketId !== socket.id) return;
+    runPulse(() => {
+      const pulse = pulseRooms.get(currentRoomKey);
+      if (!pulse) return;
+      const now = Date.now();
+      if (typeof payload?.visible === "boolean") pulse.setPresence(currentAudienceId, payload.visible, now);
+      if (currentTutorialAvailable && typeof payload?.tutorial === "boolean") {
+        pulse.setTutorial(currentAudienceId, payload.tutorial, now);
+      }
+      pulse.local(currentAudienceId, payload?.actions, now, currentTutorialAvailable && typeof payload?.tutorial === "boolean");
+    });
+  });
+
+  socket.on("slide:download", (payload) => {
+    if (currentRole !== "audience" || !currentAudienceId || !canUseFeature(currentFeatureAccess, CAPABILITIES.METRICS_BASIC)) return;
+    const session = getSessionByRoomKey(currentRoomKey);
+    const audience = session?.audience.get(currentAudienceId);
+    const slideIndex = payload?.slideIndex;
+    if (audience?.socketId !== socket.id || !Number.isInteger(slideIndex) || slideIndex < 0 || slideIndex >= session.slideCount) return;
+
+    void sessionDataRepository?.recordSlideDownload({
+      deckId: currentDeckId, sessionId: currentSessionId, slideNumber: slideIndex + 1,
+      locale: audience.locale === "en" ? "en" : "es"
+    }).catch(error => console.error("Unable to record slide download", error.code || error.name));
+  });
+
+  socket.on("brand_mention:engagement", async (payload, acknowledge) => {
+    const respond = typeof acknowledge === "function" ? acknowledge : () => {};
+    if (currentRole !== "audience" || !currentAudienceId || currentFeatureAccess.capabilities?.[SPONSORS] === false) {
+      return respond({ ok: false });
+    }
+    const session = getSessionByRoomKey(currentRoomKey);
+    if (session?.audience.get(currentAudienceId)?.socketId !== socket.id) return respond({ ok: false });
+    const measure = payload?.kind === "click" ? capturePulseAction({ roomKey: currentRoomKey, audienceId: currentAudienceId }, socket) : null;
+    try {
+      const ok = await brandMentionRuntime.recordAudienceEvent({
+        roomKey: currentRoomKey, role: currentRole, deckId: currentDeckId, sessionId: currentSessionId, audienceId: currentAudienceId
+      }, payload);
+      if (ok) measure?.("sponsor");
+      respond({ ok: Boolean(ok) });
+    } catch (error) {
+      console.error("Unable to persist banner engagement", error);
+      // A timeout lets the client retry the same event ID without duplicating it.
+    }
   });
 
   socket.on("reaction", (payload) => {
@@ -2519,7 +3838,10 @@ io.on("connection", (socket) => {
     if (!session || session.audience.get(currentAudienceId)?.socketId !== socket.id) return;
     const accepted = session.reactions.react({ socket, audienceId: currentAudienceId, emoji: payload?.emoji,
       showOnScreen: session.overlays.showReactions ?? session.overlays.reactionsOnScreen });
-    if (accepted) touchSession(currentRoomKey);
+    if (accepted) {
+      capturePulseAction({ roomKey: currentRoomKey, audienceId: currentAudienceId }, socket)?.("reaction");
+      touchSession(currentRoomKey);
+    }
   });
 
   socket.on("drawing_stroke", (stroke) => {
@@ -2571,6 +3893,8 @@ io.on("connection", (socket) => {
   });
 
   socket.on("disconnect", () => {
+    clearTimeout(demoExpiryTimer);
+    clearTimeout(eventExpiryTimer);
     if (!currentRoomKey) return;
     const session = getSessionByRoomKey(currentRoomKey);
     if (!session) return;
@@ -2581,7 +3905,9 @@ io.on("connection", (socket) => {
     if (currentRole === "screen") session.screenConnected = false;
     if (currentRole === "stage") session.stageConnected = false;
     if (currentRole === "audience" && currentAudienceId) {
-      unregisterAudience(session, currentAudienceId, socket.id);
+      if (unregisterAudience(session, currentAudienceId, socket.id)) {
+        runPulse(() => pulseRooms.get(currentRoomKey)?.setPresence(currentAudienceId, null));
+      }
       if (session.audience.size === 0) brandMentionRuntime.stop(currentRoomKey);
     }
     emitState(currentRoomKey, session);
@@ -2595,6 +3921,8 @@ server.listen(PORT, () => {
   console.log("Session inactivity shutdown:", Math.round(SESSION_INACTIVITY_MS / 60_000), "minutes");
   logConversionHealth();
 });
+
+globalImpact?.start();
 
 knowledgeActivityRuntime.start().catch((error) => {
   console.error("Unable to start contest and assessment runtime", error);

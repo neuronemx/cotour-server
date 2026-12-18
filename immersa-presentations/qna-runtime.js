@@ -31,7 +31,7 @@ function createQnaRuntime(options = {}) {
   if (!qnaEnabled(env)) return disabledRuntime();
 
   const pool = options.pool || (options.createPool || createMysqlPool)({ env });
-  const repository = options.repository || new QnaRepository(pool);
+  const repository = options.repository || new QnaRepository(pool, { preserveImpact: options.preserveImpact });
   const executionCoordinator = options.executionCoordinator || new QnaExecutionCoordinator(repository);
   const logger = options.logger || console;
 
@@ -55,6 +55,8 @@ function createQnaRuntime(options = {}) {
     getRoleRoomKey: options.getRoleRoomKey,
     getRoomKey: options.getRoomKey,
     getConnectedAudience: options.getConnectedAudience,
+    onScreenChanged: options.onScreenChanged,
+    capturePulseAction: options.capturePulseAction,
     resolvePresentationSessionId
   });
 
@@ -78,8 +80,9 @@ function createQnaRuntime(options = {}) {
     async listHistory({ deckId }) {
       return repository.listPresentationSessions(deckId);
     },
-    async exportDeckCsv({ deckId }) {
-      const rows = await repository.listExportQuestionsByDeck(deckId);
+    async exportDeckCsv({ deckId, presentationSessionId }) {
+      const history = await repository.listExportQuestionsByDeck(deckId);
+      const rows = presentationSessionId ? history.filter((row) => row.presentationSessionId === presentationSessionId) : history;
       return {
         csv: buildQnaCsv(rows),
         deckId,
@@ -123,6 +126,7 @@ function createQnaRuntime(options = {}) {
       if (pool?.end) await pool.end();
     },
     repository,
+    getPublicScreenState: sockets.getPublicScreenState,
     pool
   };
 }

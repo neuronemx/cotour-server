@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>IMMERSA Global Impact</title>
+  <link rel="stylesheet" href="/admin/accounts.css?v=3">
+  <link rel="stylesheet" href="/admin/global-impact.css?v=3">
+  <script defer src="/admin/global-impact.js?v=4"></script>
+</head>
+<body class="impact">
+  <header class="admin-header">
+    <a href="/home" class="brand">IMMERSA</a>
+    <div><p>Administración</p><h1>Global Impact</h1></div>
+    <nav class="admin-nav" aria-label="Administración">
+      <a href="/admin/accounts">Cuentas</a>
+      <a href="/admin/event-hub">Event Hub</a>
+    </nav>
+  </header>
+  <main class="impact-main">
+    <section class="impact-heading" aria-labelledby="impact-title">
+      <div class="impact-heading-text">
+        <h2 id="impact-title">Impacto global</h2>
+        <div class="impact-meta" role="status">
+          <span id="feedback">Cargando estadísticas de Beta…</span>
+          <span id="coverage" class="impact-coverage" hidden>Cobertura parcial en los datos</span>
+        </div>
+      </div>
+      <form class="impact-filters" id="filters" aria-label="Filtros de estadísticas">
+        <label>Periodo
+          <select name="period" id="period">
+            <option value="all">Histórico completo</option>
+            <option value="today">Hoy</option>
+            <option value="7d">Últimos 7 días</option>
+            <option value="30d">Últimos 30 días</option>
+            <option value="year">Este año</option>
+            <option value="custom">Periodo personalizado</option>
+          </select>
+        </label>
+        <label>Plan <select name="plan" id="plan"><option value="">Todos</option></select></label>
+        <a class="impact-export" id="export" href="/api/admin/global-impact.xlsx" hidden>Exportar Excel</a>
+        <fieldset id="dates" hidden>
+          <legend>Periodo personalizado</legend>
+          <label>Desde <input type="date" name="from" id="from"></label>
+          <label>Hasta <input type="date" name="to" id="to"></label>
+          <button type="submit">Aplicar</button>
+        </fieldset>
+      </form>
+    </section>
+    <div id="dashboard" hidden>
+      <section class="impact-hero" id="overview" aria-label="En resumen"></section>
+      <div id="overview-detail" class="impact-detail-slot" hidden></div>
+      <section class="impact-columns" id="groups" aria-label="Detalle del periodo"></section>
+      <div id="groups-detail" class="impact-detail-slot" hidden></div>
+      <section class="impact-records" aria-labelledby="record-title">
+        <h2 id="record-title">Récords históricos</h2>
+        <div class="impact-record-grid" id="records"></div>
+        <div class="impact-minor-records" id="minor-records"></div>
+      </section>
+      <details class="impact-more">
+        <summary>Más indicadores</summary>
+        <div id="more" class="impact-columns"></div>
+        <div id="more-detail" class="impact-detail-slot" hidden></div>
+      </details>
+    </div>
+  </main>
+</body>
+</html>

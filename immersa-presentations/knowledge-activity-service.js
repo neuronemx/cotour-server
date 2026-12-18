@@ -58,6 +58,12 @@ class KnowledgeActivityService {
     return this.isExecutionActive(this.executions.get(this.key(sessionId)));
   }
 
+  runningAssessment(sourceSessionId, deckId, at = this.now()) {
+    const execution = this.executions.get(this.key(sourceSessionId));
+    return execution?.deckId === deckId && execution.category === "assessment" && execution.state === "ACTIVE"
+      && Date.parse(execution.deadlineAt) > at ? execution : null;
+  }
+
   subscribe(listener) {
     if (typeof listener !== "function") throw new Error("listener must be a function");
     this.listeners.add(listener);

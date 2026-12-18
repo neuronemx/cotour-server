@@ -48,6 +48,7 @@ class QnaRepository {
     if (!pool?.getConnection) throw new Error("A MySQL pool is required");
     this.pool = pool;
     this.createId = options.createId || randomUUID;
+    this.preserveImpact = options.preserveImpact;
     this.now = typeof options.now === "function" ? options.now : Date.now;
   }
 
@@ -462,6 +463,7 @@ class QnaRepository {
         [normalizedDeckId]
       );
       const counts = countRows[0] || {};
+      await this.preserveImpact?.(connection, "sessionHistory", normalizedDeckId);
 
       if (!active) {
         await connection.execute("DELETE FROM presentation_sessions WHERE deck_id = ?", [normalizedDeckId]);
