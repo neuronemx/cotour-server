@@ -6,7 +6,7 @@ const { runInNewContext } = require("node:vm");
 const { setImmediate: flush } = require("node:timers/promises");
 const client = readFileSync(resolve(__dirname, "../public/live-guests/client.js"), "utf8");
 
-function mount({ shared = false, unlocked = false, eventAudio } = {}) {
+function mount({ shared = false, unlocked = false, eventAudio, eventAudioIncluded = false } = {}) {
   const nodes = [];
   const listeners = new Map();
   const handlers = new Map();
@@ -22,6 +22,8 @@ function mount({ shared = false, unlocked = false, eventAudio } = {}) {
       querySelector: () => element(),
       append(child) { child.isConnected = true; child.parentElement = this; },
       remove() { this.isConnected = false; },
+      showModal() { this.open = true; },
+      close() { this.open = false; },
       closest() { return this; }
     };
     nodes.push(node);
@@ -37,6 +39,7 @@ function mount({ shared = false, unlocked = false, eventAudio } = {}) {
   const original = shared ? addShared() : null;
   const document = {
     body: { dataset: {}, append() {} },
+    currentScript: { dataset: { eventAudio: eventAudioIncluded ? "included" : "" } },
     getElementById: () => host,
     createElement: element,
     querySelector: () => null,
@@ -63,8 +66,29 @@ function mount({ shared = false, unlocked = false, eventAudio } = {}) {
   return { original, host, addShared, window, sent, observe: () => observe(), resumes: () => resumes,
     receive: (event, payload) => handlers.get(event)(payload),
     buttons: () => document.querySelectorAll(),
+    eventAudioButton: nodes.find(node => node.className === "guest-event-audio"),
+    eventAudioDialog: nodes.find(node => node.className === "guest-production"),
     click: button => document.dispatchEvent({ type: "click", target: button }) };
 }
+
+test("Screen shows event audio only while Stream is prepared or when the event includes it", () => {
+  const individual = mount();
+  assert.equal(individual.eventAudioButton.hidden, true);
+  individual.eventAudioButton.onclick();
+  assert.ok(!individual.eventAudioDialog.open);
+  individual.receive("guest:state", { phase: "waiting", streamActive: true });
+  assert.equal(individual.eventAudioButton.hidden, false);
+  individual.eventAudioButton.onclick();
+  assert.equal(individual.eventAudioDialog.open, true);
+  individual.receive("guest:state", { phase: "ended", streamActive: false });
+  assert.equal(individual.eventAudioButton.hidden, true);
+  assert.equal(individual.eventAudioDialog.open, false);
+
+  const event = mount({ eventAudioIncluded: true });
+  assert.equal(event.eventAudioButton.hidden, false);
+  event.receive("guest:state", { phase: "waiting", streamActive: false });
+  assert.equal(event.eventAudioButton.hidden, false);
+});
 
 test("the existing Screen audio button also prepares LIVE guests without being removed by guests", async () => {
   const app = mount({ shared: true });

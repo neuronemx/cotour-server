@@ -49,7 +49,7 @@ test("Local scanner pairs same-name TXT only within FX folders and preserves ord
 
 test("Server recomputes FX markers and rejects invalid/out-of-duration clips without creating playlists", () => {
   const source = read("server.js");
-  const c = vm.createContext({ normalizeFxCue: Fx.normalizeCue });
+  const c = vm.createContext({ normalizeFxCue: Fx.normalizeCue, FX: "fx" });
   vm.runInContext(source.slice(source.indexOf("function normalizeLocalAudiovisualResources("), source.indexOf("function localPlaylistItems(")), c);
   const item = { ...resource(), name: "Curtain", duration: 6, fx: { ...resource().fx, seconds: 999 }, playlist: { id: "local-playlist:video:fake", name: "FX" } };
   const result = c.normalizeLocalAudiovisualResources({ resources: [item, { ...item, id: "local:bad", duration: 3 }, { ...item, id: "local:bad2", fx: null }, { id: "local:ordinary", type: "audio", name: "Music", duration: 20 }] });
@@ -57,6 +57,27 @@ test("Server recomputes FX markers and rejects invalid/out-of-duration clips wit
   assert.equal(result[0].fx.seconds, 3.5);
   assert.equal(result[0].playlist, null);
   assert.equal(result[1].category, undefined);
+});
+
+test("The local library keeps regular videos and floating videos in separate playlists", () => {
+  const source = read("server.js");
+  const context = vm.createContext({ FLOATING_VIDEO: "floating-video" });
+  vm.runInContext(source.slice(source.indexOf("function normalizeLocalAudiovisualResources("), source.indexOf("function getSession(")), context);
+  const playlist = { id: "local-playlist:video:qa", name: "QA", order: 0 };
+  const clip = { type: "video", name: "Clip", duration: 5, playlist };
+  const [video, floating, legacy] = context.normalizeLocalAudiovisualResources({ resources: [
+    { ...clip, id: "local:regular", category: "video" },
+    { ...clip, id: "local:floating", category: "floating-video" },
+    { ...clip, id: "local:older-screen" }
+  ] });
+  assert.equal(video.category, "video");
+  assert.equal(floating.category, "floating-video");
+  assert.equal(legacy.category, "floating-video");
+  assert.notEqual(floating.playlist.id, video.playlist.id);
+  assert.deepEqual(
+    Array.from(context.localPlaylistItems({ localAudiovisual: [video, floating, legacy] }, video.playlist.id, "video"), item => item.id),
+    ["local:regular"]
+  );
 });
 
 function monitorHarness(useFrames = true) {
@@ -157,6 +178,6 @@ test("Beta serves the FX runtime before Screen and preserves the FX category alo
   const fxScript = html.indexOf('/shared/audiovisual-fx.js?v=1');
   const screenScript = html.indexOf('/screen/screen.js?v=');
   assert.ok(fxScript >= 0 && screenScript > fxScript);
-  assert.match(presenter, /\[\.\.\.\(videoAllowed \? \["video"\] : \[\]\), \.\.\.\(fxAllowed \? \["fx"\] : \[\]\), "audio"/);
+  assert.match(presenter, /\["video", \.\.\.\(floatingVideoAllowed \? \["floating-video"\] : \[\]\), \.\.\.\(fxAllowed \? \["fx"\] : \[\]\), "audio"/);
   assert.match(read("public/presenter/presenter.css"), /grid-template-columns:repeat\(auto-fit,minmax\(0,1fr\)\)/);
 });

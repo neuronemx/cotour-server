@@ -1253,8 +1253,17 @@ function normalizeLocalAudiovisualResources(payload = {}) {
     if (!type || !id.startsWith("local:") || !name) return null;
     const fx = item.category === "fx" && type === "video" ? normalizeFxCue(item.fx) : null;
     if (item.category === "fx" && (!fx || !duration || fx.seconds >= duration)) return null;
-    const playlist = playlistId.startsWith("local-playlist:" + type + ":") && playlistName
-      ? { id: playlistId.slice(0, 240), name: playlistName, order: playlistOrder }
+    // Screens with older JavaScript may publish videos without a category.
+    const category = type === "video" ? (fx ? FX : item.category === "video" ? "video" : FLOATING_VIDEO) : "";
+    const playlistPrefix = "local-playlist:" + type + ":";
+    const playlist = !fx && playlistId.startsWith(playlistPrefix) && playlistName
+      ? {
+          id: (category === FLOATING_VIDEO
+            ? "local-playlist:floating-video:" + playlistId.slice(playlistPrefix.length)
+            : playlistId).slice(0, 240),
+          name: playlistName,
+          order: playlistOrder
+        }
       : null;
     return {
       id: id.slice(0, 240),
@@ -1263,8 +1272,9 @@ function normalizeLocalAudiovisualResources(payload = {}) {
       source: "local",
       thumbnail_url: thumbnailUrl.startsWith("data:image/") && thumbnailUrl.length <= 260000 ? thumbnailUrl : "",
       duration,
-      playlist: fx ? null : playlist,
-      ...(fx ? { category: "fx", fx } : {})
+      playlist,
+      ...(category ? { category } : {}),
+      ...(fx ? { fx } : {})
     };
   }).filter(Boolean);
 }
@@ -3510,8 +3520,8 @@ io.on("connection", (socket) => {
     const roleToken = currentRoleToken;
     const stillInRoom = () => socket.connected && currentRoomKey === globalContext.roomKey && currentRole === role;
     const canPlayResource = async (resource) => {
-      if (resource.type !== "video") return true;
-      const capability = isAudiovisualFx(resource) ? FX : FLOATING_VIDEO;
+      const capability = isAudiovisualFx(resource) ? FX : resource.category === FLOATING_VIDEO ? FLOATING_VIDEO : null;
+      if (!capability) return true;
       if (currentFeatureAccess.capabilities[capability] ?? !commercialProduct) return true;
       if (!Object.hasOwn(currentFeatureAccess.temporaryMediaUntil || {}, capability) || !roleToken) return false;
       const linkRole = role === "presenter" ? "speaker" : role;
