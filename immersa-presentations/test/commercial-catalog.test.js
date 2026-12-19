@@ -81,6 +81,23 @@ test("product demos use the first active plan's exceptions and inherit any remai
   assert.equal(demoSnapshot(validateCatalog(draft), "full").capabilities.fx, true);
 });
 
+test("Business gets 25 Decks and 1 GB by default, while Commercial can set each quota", async () => {
+  const { repository, revisions } = createRepository();
+  const plan = (catalog) => catalog.products.find(({ id }) => id === "business").plans[0];
+  assert.deepEqual(plan(baseCatalog).conditions, { connections: 50, decks: 25, storageMiB: 1024 });
+
+  const previous = structuredClone(baseCatalog);
+  plan(previous).conditions = { connections: 50, decks: 40 };
+  revisions.set(1, { revision: 1, catalog: JSON.stringify(previous) });
+  const { catalog } = await repository.readCatalog();
+  assert.deepEqual(plan(catalog).conditions, { connections: 50, decks: 40, storageMiB: 1024 });
+  assert.deepEqual(plan((await repository.readCatalog(1)).catalog).conditions, { connections: 50, decks: 40 });
+
+  plan(catalog).conditions.storageMiB = 2048;
+  await repository.save({ expectedRevision: 1, input: catalog, actor: "admin" });
+  assert.deepEqual(plan((await repository.readCatalog()).catalog).conditions, { connections: 50, decks: 40, storageMiB: 2048 });
+});
+
 test("catalog edits and rollbacks are versioned, and a demo keeps its snapshot and role-scoped links", async () => {
   const { repository, demos } = createRepository();
   const first = await repository.createDemo({ product: "business", actor: "admin" });

@@ -47,6 +47,7 @@ const baseCatalog = {
 const CONDITION_FIELDS = [
   "connections", "decks", "storageMiB", "impacts", "validityDays", "monthlyMXN", "annualMXN", "eventMXN"
 ];
+const BUSINESS_QUOTA_DEFAULTS = { decks: 25, storageMiB: 1024 };
 const DEMO_BETA_CAPABILITIES = Object.fromEntries(Object.keys(DEMO_FEATURES).map((key) => [key, true]));
 const PRO_CAPABILITIES = featureAccessForPlan("SPEAKER_PRO").capabilities;
 const DEFAULT_PRODUCT_CAPABILITIES = Object.fromEntries(Object.keys(DEMO_FEATURES).map((key) => [key, PRO_CAPABILITIES[key] === true]));
@@ -94,6 +95,13 @@ function validatedConditions(value) {
   }));
 }
 
+function applyBusinessQuotaDefaults(catalog) {
+  const business = catalog.products.find(({ id }) => id === "business");
+  const standardPlan = business?.plans.find(({ id }) => id === "business");
+  if (standardPlan) standardPlan.conditions = { ...BUSINESS_QUOTA_DEFAULTS, ...standardPlan.conditions };
+  return catalog;
+}
+
 function validateCatalog(input) {
   if (!Array.isArray(input?.products) || !input.products.length || input.products.length > 50) {
     throw catalogError("El catálogo debe contener entre 1 y 50 productos.");
@@ -132,7 +140,7 @@ function validateCatalog(input) {
       throw catalogError("El plan anual del beneficio debe existir en el catálogo.");
     }
   }
-  return { products };
+  return applyBusinessQuotaDefaults({ products });
 }
 
 function availableFullPlans({ products }) {
@@ -187,6 +195,6 @@ function demoFeatureAccess(snapshot) {
 }
 
 module.exports = {
-  baseCatalog: validateCatalog(baseCatalog), availableDemos, availableFullPlans, catalogError, commercialEnabled,
+  baseCatalog: validateCatalog(baseCatalog), applyBusinessQuotaDefaults, availableDemos, availableFullPlans, catalogError, commercialEnabled,
   CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, productFeatureAccess, validateCatalog
 };
