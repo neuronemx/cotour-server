@@ -68,7 +68,7 @@ const { ReactionRuntime } = require("./reaction-runtime");
 const { createBrandMentionHandlers } = require("./brand-mentions-api");
 const { BrandMentionRuntime } = require("./brand-mention-runtime");
 const { SPONSORS, createCommercialCapabilityResolver } = require("./auth/commercial-capabilities");
-const { commercialEnabled, catalogError, demoFeatureAccess, productFeatureAccess, FLOATING_VIDEO, FX, PING } = require("./commercial/catalog");
+const { commercialEnabled, catalogError, demoFeatureAccess, planOverview, productFeatureAccess, FLOATING_VIDEO, FX, PING } = require("./commercial/catalog");
 const { BusinessBenefits } = require("./commercial/business-benefits");
 const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
 const { createCommercialRouter } = require("./commercial/http");
@@ -1738,13 +1738,13 @@ app.use("/decks", express.static(DATA_DECKS_DIR));
 app.use("/profile-images", express.static(DATA_PROFILES_DIR, { immutable: true, maxAge: "1y" }));
 app.get("/auth", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "auth", "index.html")));
 app.get("/api/account/capabilities", betterAuthCompatibilityBridge.capabilitiesHandler);
-const homePlansAvailable = process.env.RAILWAY_ENVIRONMENT_NAME !== "beta";
+const homePlansPreview = process.env.RAILWAY_ENVIRONMENT_NAME === "beta";
 async function sendHome(_req, res, next) {
   const homeFile = path.join(PUBLIC_DIR, "home", "index.html");
-  if (homePlansAvailable && !referralRepository && !commercialRepository) return res.sendFile(homeFile);
+  if (!homePlansPreview && !referralRepository && !commercialRepository) return res.sendFile(homeFile);
   try {
     let html = await fs.promises.readFile(homeFile, "utf8");
-    if (!homePlansAvailable) html = html.replace(/<!-- plans -->[\s\S]*?<!-- \/plans -->/g, "");
+    if (homePlansPreview) html = html.replace('id="billingModal"', 'id="billingModal" data-plan-preview="true"');
     if (commercialRepository) {
       html = html.replace("</head>", '<link rel="stylesheet" href="/home/full-events.css?v=1"></head>');
       html = html.replace("<!-- full-events -->", `<details id="homeFullEvents" class="event-invitations-panel" hidden>
@@ -1762,7 +1762,7 @@ async function sendHome(_req, res, next) {
 }
 app.get("/", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
 app.get("/home", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
-if (!homePlansAvailable) {
+if (homePlansPreview) {
   app.get("/home/index.html", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
 }
 app.get("/presentacion-completada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "speaker.html")));
@@ -2602,6 +2602,20 @@ app.get("/api/decks", requireAccount, async (req, res) => {
   } catch (error) {
     console.error("Unable to list decks", error);
     res.status(500).json({ error: "Unable to list decks" });
+  }
+});
+app.get("/api/account/plan-options", requireAccount, async (req, res) => {
+  try {
+    const workspace = req.accountContext.workspace;
+    const [terms, business] = await Promise.all([
+      commercialRepository?.readCatalog(),
+      businessBenefits?.activeSeatForWorkspace(workspace.id)
+    ]);
+    res.set("Cache-Control", "no-store");
+    res.json(planOverview(terms?.catalog, business, workspace.plan));
+  } catch (error) {
+    console.error("Unable to load plan options", error);
+    res.status(500).json({ error: "No se pudieron consultar las capacidades de los planes." });
   }
 });
 app.get("/api/account/plan", requireAccount, async (req, res) => {

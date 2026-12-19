@@ -225,7 +225,7 @@ test("Home shows the assigned Business license and keeps the real account usage"
     planUsage, accountPlanBadge: badge, planName: {}, planUsageTitle: {}, planUsagePanel: null,
     planDeckUsage: {}, planStorageUsage: {}, planAudienceLimit: { closest: () => audienceMetric },
     planPassStatus: null, planDeckBar: null, planStorageBar: null, planLimitMessage: null,
-    currentPlanBlockMessage: () => "", planLabel: (value) => value, billingOpenButton: null, planBadge: null,
+    currentPlanBlockMessage: () => "", planLabel: (value) => value, billingActionsAvailable: false, planBadge: null,
     fileDrop: { classList: { toggle() {} }, setAttribute() {} }, fileInput: {}, createDeckFromImages: null,
     syncPlanTabs() {}, adminAccountsLink: null, detailDeck: null
   };
@@ -252,8 +252,8 @@ test("Cobros renders FREE as a non-purchasable in-app plan reference", () => {
   const css = fs.readFileSync(path.join(appDir, "public", "home", "billing.css"), "utf8");
 
   assert.match(billing, /function freePlanFeatures\(\)/);
-  assert.match(billing, /"2 Decks · 50 MB"/);
-  assert.match(billing, /"Hasta 25 personas"/);
+  assert.match(billing, /planLimitFeatures\(planOptions\?\.individual\.FREE\)/);
+  assert.match(billing, /fetch\("\/api\/account\/plan-options"/);
   assert.match(billing, /"Compartir pantalla"/);
   assert.match(billing, /"Trazo y reacciones en vivo"/);
   assert.match(billing, /"Semblanza del Speaker"/);

@@ -31,6 +31,7 @@
 
   const openButton = document.getElementById("billingOpen");
   const modal = document.getElementById("billingModal");
+  const planPreview = modal?.dataset.planPreview === "true";
   const closeButton = document.getElementById("billingClose");
   const plansRoot = document.getElementById("billingPlans");
   const founderPolicy = document.getElementById("billingFounderPolicy");
@@ -59,6 +60,7 @@
   const intervalButtons = [...document.querySelectorAll("[data-billing-interval]")];
   const currencyButtons = [...document.querySelectorAll("[data-billing-currency]")];
   let state = null;
+  let planOptions = null;
   let interval = "annual";
   let currency = "mxn";
   const isEventPass = () => interval === "week";
@@ -159,10 +161,21 @@
     showNotice("");
   }
 
+  function planLimitFeatures(limits, business = false) {
+    if (!limits) return [];
+    const storageMiB = Number(limits.storageBytes) / (1024 * 1024);
+    const storage = storageMiB >= 1024
+      ? (storageMiB / 1024).toLocaleString("es-MX", { maximumFractionDigits: 2 }) + " GB"
+      : storageMiB.toLocaleString("es-MX") + " MB";
+    return [
+      Number(limits.decks) + " Decks · " + storage + (business ? " por cuenta" : ""),
+      "Hasta " + Number(limits.audience) + " participantes simultáneos" + (business ? " por licencia" : "")
+    ];
+  }
+
   function freePlanFeatures() {
     return [
-      "2 Decks · 50 MB",
-      "Hasta 25 personas",
+      ...planLimitFeatures(planOptions?.individual.FREE),
       "Compartir pantalla",
       "Trazo y reacciones en vivo",
       "Semblanza del Speaker"
@@ -170,9 +183,39 @@
   }
 
   function planFeatures(plan) {
-    return plan === "SPEAKER"
-      ? ["5 Decks · 200 MB", "Hasta 100 personas simultáneas", "Hasta 6,000 entradas al año", "Encuestas, Q&A y métricas básicas"]
-      : ["15 Decks · 500 MB", "Hasta 500 personas simultáneas", "Hasta 18,000 entradas al año", "Todo Speaker más: evaluaciones, sorteos, trivias, historial y métricas detalladas"];
+    return [
+      ...planLimitFeatures(planOptions?.individual[plan]),
+      plan === "SPEAKER" ? "Encuestas, Q&A y métricas básicas"
+        : "Evaluaciones, sorteos, trivias, historial y métricas detalladas"
+    ];
+  }
+
+  function featureList(items) {
+    return items.map((item) => `<li><svg viewBox="0 0 24 24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>${item}</li>`).join("");
+  }
+
+  function renderBusinessPlan() {
+    const business = planOptions?.business;
+    if (!business || isEventPass()) return;
+    const card = document.createElement("article");
+    card.className = "billing-plan billing-business-plan";
+    const description = business.active ? "Licencia activa en tu cuenta" : "Licencia anual por empresa";
+    card.innerHTML = `<div><h3 class="billing-plan-name"><span class="billing-tier-dot business"></span>BUSINESS</h3><p class="billing-plan-description">${description}</p></div><ul class="billing-features">${featureList(planLimitFeatures(business.limits, true))}</ul>`;
+    plansRoot.appendChild(card);
+  }
+
+  function renderPlanPreview() {
+    plansRoot.replaceChildren();
+    for (const plan of ["FREE", "SPEAKER", "SPEAKER_PRO"]) {
+      const card = document.createElement("article");
+      card.className = plan === "SPEAKER_PRO" ? "billing-plan is-pro" : "billing-plan";
+      const tier = plan === "SPEAKER_PRO" ? "pro" : plan.toLowerCase();
+      const features = plan === "FREE" ? freePlanFeatures() : planFeatures(plan);
+      const status = planOptions.currentPlan === plan ? '<p class="billing-preview-current">Plan actual</p>' : "";
+      card.innerHTML = `<h3 class="billing-plan-name"><span class="billing-tier-dot ${tier}"></span>${label(plan)}</h3><ul class="billing-features">${featureList(features)}</ul>${status}`;
+      plansRoot.appendChild(card);
+    }
+    renderBusinessPlan();
   }
 
   function updatePassCountdown() {
@@ -229,10 +272,10 @@
     }
     plansRoot.replaceChildren();
     const currentPlan = subscription?.plan || state.effectivePlan || "FREE";
-    const freeActive = currentPlan === "FREE";
+    const freeActive = currentPlan === "FREE" && !planOptions?.business?.active;
     const freeCard = document.createElement("article");
     freeCard.className = "billing-plan is-free";
-    const freeFeatureMarkup = freePlanFeatures().map((item) => `<li><svg viewBox="0 0 24 24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"><polyline points="20 6 9 17 4 12"/></svg>${item}</li>`).join("");
+    const freeFeatureMarkup = featureList(freePlanFeatures());
     freeCard.innerHTML = `<div class="billing-plan-description">Para conocer Immersa</div><h3 class="billing-plan-name"><span class="billing-tier-dot free"></span>FREE</h3><div class="billing-price-block"><div class="billing-hero-price"><span class="billing-price-amount">Gratis</span></div><div class="billing-price-secondary">Sin tarjeta requerida</div></div><ul class="billing-features">${freeFeatureMarkup}</ul><button type="button" disabled>${freeActive ? "Plan actual" : "Plan gratuito"}</button>`;
     const freeButton = freeCard.querySelector("button");
     freeButton.classList.toggle("is-current", freeActive);
@@ -249,9 +292,6 @@
       const activeGrant = isEventPass() ? state.grants?.find((grant) => grant.origin === "event_pass" && grant.plan === plan) : null;
       const passActive = Boolean(activeGrant);
       const active = !isEventPass() && subscription && subscription.plan === plan && subscription.interval === interval;
-      const badgeMarkup = plan === "SPEAKER_PRO"
-        ? `<span class="billing-plan-badge billing-plan-badge-pro"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.4 7.2H22l-6 4.6 2.3 7.2L12 16.4 5.7 21l2.3-7.2-6-4.6h7.6z"/></svg>Todo incluido</span>`
-        : "";
       const description = plan === "SPEAKER_PRO"
         ? "Funciones avanzadas y audiencia máxima"
         : "Mayor audiencia con participaciones interactivas";
@@ -275,9 +315,9 @@
         ? `<small class="billing-plan-status">${subscriptionStatus}${subscription.currentPeriodEnd ? " · " + date(subscription.currentPeriodEnd) : ""}</small>${state.pendingChange ? `<small class="billing-plan-status billing-plan-scheduled">Cambio programado al finalizar tu periodo actual.</small>` : ""}`
         : "";
       const actionLabel = passActive ? "Pase activo" : (isEventPass() ? "Comprar 7 Day Pass" : (active ? "Plan actual" : (subscription ? "Administrar cambio" : "Continuar al pago")));
-      const featureMarkup = planFeatures(plan).map((item) => `<li><svg viewBox="0 0 24 24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"><polyline points="20 6 9 17 4 12"/></svg>${item}</li>`).join("");
+      const featureMarkup = featureList(planFeatures(plan));
       const passTimingMarkup = passActive ? `<small class="billing-pass-remaining" data-pass-ends-at="${activeGrant.ends_at || activeGrant.endsAt || ""}">Acceso por 7 días · calculando tiempo restante…</small>` : "";
-      card.innerHTML = `${badgeMarkup}<div class="billing-plan-description">${description}</div><h3 class="billing-plan-name"><span class="billing-tier-dot ${plan === "SPEAKER_PRO" ? "pro" : "speaker"}"></span>${label(plan)}</h3><div class="billing-price-block">${priceMarkup}${savingsMarkup}</div><ul class="billing-features">${featureMarkup}</ul><button type="button">${actionLabel}</button>${passTimingMarkup}${statusMarkup}`;
+      card.innerHTML = `<div class="billing-plan-description">${description}</div><h3 class="billing-plan-name"><span class="billing-tier-dot ${plan === "SPEAKER_PRO" ? "pro" : "speaker"}"></span>${label(plan)}</h3><div class="billing-price-block">${priceMarkup}${savingsMarkup}</div><ul class="billing-features">${featureMarkup}</ul><button type="button">${actionLabel}</button>${passTimingMarkup}${statusMarkup}`;
       const button = card.querySelector("button");
       button.disabled = passActive || active || (!active && (!state.checkoutEnabled || !currencyAvailable()));
       button.classList.toggle("is-current", Boolean(active));
@@ -289,6 +329,7 @@
       });
       plansRoot.appendChild(card);
     }
+    renderBusinessPlan();
     updatePassCountdown();
     if (!state.enabled) {
       showNotice("Los cobros aún no están habilitados en este ambiente.", "pending");
@@ -315,10 +356,20 @@
     });
   }
 
-  async function load() {
+  async function fetchPlanOptions() {
+    const response = await fetch("/api/account/plan-options", { cache: "no-store" });
+    if (!response.ok) throw new Error("No se pudieron consultar las capacidades de los planes.");
+    return response.json();
+  }
+
+  async function load({ refreshPlanOptions = false } = {}) {
+    const options = refreshPlanOptions
+      ? fetchPlanOptions().catch(() => null)
+      : Promise.resolve(planOptions);
     const response = await fetch("/api/billing/status", { cache: "no-store" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "No se pudo consultar Cobros");
+    planOptions = await options;
     state = data;
     syncIntervalFromSubscription(data);
     render();
@@ -559,7 +610,15 @@
     modal.setAttribute("aria-hidden", "false");
     document.body.classList.add("modal-open");
     showNotice("Consultando tu estado…", "pending");
-    try { await load(); } catch (error) { showNotice(error.message, "error"); }
+    try {
+      if (planPreview) {
+        planOptions = await fetchPlanOptions();
+        renderPlanPreview();
+        showNotice("");
+      } else {
+        await load({ refreshPlanOptions: true });
+      }
+    } catch (error) { showNotice(error.message, "error"); }
   }
   function clearBillingReturnQuery() {
     const url = new URL(window.location.href);
@@ -616,7 +675,7 @@
   invoiceForm?.addEventListener("submit", submitInvoiceRequest);
 
   const query = new URLSearchParams(location.search);
-  if (query.has("upgrade") || ["success", "change-return", "portal-return"].includes(query.get("billing"))) {
+  if (!planPreview && (query.has("upgrade") || ["success", "change-return", "portal-return"].includes(query.get("billing")))) {
     paymentMethodUpdated = query.get("billing") === "portal-return";
     void open().then(async () => {
       if (query.get("billing") !== "success") {

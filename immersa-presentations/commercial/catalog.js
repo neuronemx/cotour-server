@@ -1,4 +1,5 @@
 const { CAPABILITIES, featureAccessForPlan } = require("../auth/plan-features");
+const { PLAN_LIMITS, summarizePlanUsage } = require("../auth/plan-limits");
 const { BETA_ENVIRONMENT_ID, SPONSORS } = require("../auth/commercial-capabilities");
 
 const FLOATING_VIDEO = "floating-video";
@@ -194,7 +195,30 @@ function demoFeatureAccess(snapshot) {
   };
 }
 
+function planOverview(catalog, assignedBusiness, accountPlan = "FREE") {
+  const individualProduct = catalog?.products.find(({ id, active }) => id === "individual" && active);
+  const individual = Object.fromEntries(Object.entries(PLAN_LIMITS).map(([id, limits]) => {
+    const planId = id.toLowerCase().replaceAll("_", "-");
+    const plan = individualProduct?.plans.find((item) => item.id === planId && item.active);
+    return [id, { ...limits, audience: plan?.conditions.connections || limits.audience }];
+  }));
+  const businessProduct = catalog?.products.find(({ id, active }) => id === "business" && active);
+  const businessPlan = businessProduct?.plans.find(({ id, active }) => id === "business" && active);
+  const conditions = businessPlan?.conditions;
+  const business = assignedBusiness || (conditions?.connections && {
+    decks: conditions.decks, storageMiB: conditions.storageMiB, connections: conditions.connections
+  });
+  return {
+    currentPlan: assignedBusiness ? "BUSINESS" : accountPlan,
+    individual,
+    business: business ? {
+      active: Boolean(assignedBusiness),
+      limits: summarizePlanUsage(assignedBusiness ? accountPlan : "FREE", {}, business).limits
+    } : null
+  };
+}
+
 module.exports = {
   baseCatalog: validateCatalog(baseCatalog), applyBusinessQuotaDefaults, availableDemos, availableFullPlans, catalogError, commercialEnabled,
-  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, productFeatureAccess, validateCatalog
+  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, planOverview, productFeatureAccess, validateCatalog
 };
