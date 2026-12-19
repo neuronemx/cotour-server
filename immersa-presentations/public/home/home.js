@@ -170,6 +170,7 @@ function storageLabel(bytes) {
   const megabytes = Math.max(0, Number(bytes) || 0) / (1024 * 1024);
   if (megabytes === 0) return "0 MB";
   if (megabytes < 0.1) return "< 0.1 MB";
+  if (megabytes >= 1024) return (megabytes / 1024).toLocaleString("es-MX", { maximumFractionDigits: 2 }) + " GB";
   return (megabytes >= 10 ? Math.round(megabytes) : Math.round(megabytes * 10) / 10) + " MB";
 }
 

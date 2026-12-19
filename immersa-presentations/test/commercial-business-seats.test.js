@@ -6,6 +6,8 @@ const express = require("express");
 const { BusinessBenefits } = require("../commercial/business-benefits");
 const { baseCatalog, commercialEnabled, PING } = require("../commercial/catalog");
 const { createMysqlPool } = require("../db/mysql");
+const { WorkspaceRepository } = require("../auth/workspace-repository");
+const { BYTES_PER_MEGABYTE } = require("../auth/plan-limits");
 const { createCommercialRouter } = require("../commercial/http");
 const { businessAudienceInOtherRooms, canRegisterAudience, unregisterAudience } = require("../audience-registry");
 
@@ -67,6 +69,8 @@ test("Beta assigns one Business seat to a whole account, including newly uploade
   const catalog = structuredClone(baseCatalog);
   const business = catalog.products.find((product) => product.id === "business");
   const plan = business.plans[0];
+  delete plan.conditions.decks;
+  delete plan.conditions.storageMiB;
   const benefits = new BusinessBenefits(pool, { readCatalog: async () => ({ revision: 0, catalog }) });
   const [company, otherCompany, first, second] = Array.from({ length: 4 }, () => randomUUID());
   const workspaces = [company, otherCompany, first, second];
@@ -132,6 +136,82 @@ test("Beta assigns one Business seat to a whole account, including newly uploade
       await pool.execute("DELETE FROM commercial_business_seats WHERE contract_workspace_id IN (?, ?)", [company, otherCompany]);
       await pool.execute("DELETE FROM commercial_business_terms WHERE workspace_id IN (?, ?)", [company, otherCompany]);
       await pool.execute("DELETE FROM workspaces WHERE id IN (?, ?, ?, ?) AND personal_owner_user_id LIKE ?", [...workspaces, actor + "-%"]);
+    } finally {
+      await pool.end();
+    }
+  }
+});
+
+test("Business uses the same account quotas for Home, creation and replacement", {
+  skip: !(process.env.IMMERSA_TEST_BUSINESS_SEATS === "1" && commercialEnabled()),
+  timeout: 25_000
+}, async () => {
+  const pool = createMysqlPool();
+  const repository = new WorkspaceRepository(pool);
+  const catalog = structuredClone(baseCatalog);
+  const plan = catalog.products.find(({ id }) => id === "business").plans[0];
+  delete plan.conditions.decks;
+  delete plan.conditions.storageMiB;
+  repository.commercialCatalog.readCatalog = async () => ({ revision: 0, catalog });
+  const benefits = repository.businessBenefits;
+  const userId = "quota-qa-" + randomUUID();
+  const startsOn = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const workspaceIds = [];
+  try {
+    const company = await repository.ensurePersonalWorkspace({ id: userId + "-company" });
+    workspaceIds.push(company.id);
+    const account = await repository.ensurePersonalWorkspace({ id: userId });
+    workspaceIds.push(account.id);
+    const payload = { userId, workspaceId: account.id };
+    const create = (number, mib) => repository.reserveDeck({
+      ...payload, sessionId: userId + "-" + number, deckId: userId + "-" + number,
+      sourceSizeBytes: mib * BYTES_PER_MEGABYTE
+    });
+    const businessContract = { workspaceId: company.id, startsOn, actor: userId };
+    await benefits.register({ ...businessContract, licenseCount: 1 });
+    assert.equal((await repository.getPlanUsage(payload)).limits.decks, 2);
+    await assert.rejects(create(1, 80), { code: "STORAGE_LIMIT_REACHED" });
+
+    const { seat } = await benefits.assignSeat({ ...businessContract, assigneeWorkspaceId: account.id });
+    Object.assign(plan.conditions, { decks: 3, storageMiB: 200 });
+    const expected = { decks: 3, audience: 50, storageBytes: 200 * BYTES_PER_MEGABYTE };
+    const assigned = await repository.getPlanUsage(payload);
+    assert.equal(assigned.plan, "FREE");
+    assert.equal(assigned.commercialBusiness.plan, "Business");
+    assert.deepEqual(assigned.limits, expected);
+    assert.deepEqual(assigned.remaining, { decks: 3, storageBytes: expected.storageBytes });
+
+    assert.deepEqual((await create(1, 80)).limits, expected);
+    await create(2, 70);
+    await create(3, 40);
+    await assert.rejects(create(4, 1), { code: "DECK_LIMIT_REACHED", message: /Business/ });
+    const replace = (mib) => repository.replaceDeckSource({
+      ...payload, deckId: userId + "-3", sourceSizeBytes: mib * BYTES_PER_MEGABYTE
+    });
+    await assert.rejects(replace(60), { code: "STORAGE_LIMIT_REACHED", message: /Business/ });
+    assert.deepEqual((await replace(50)).plan.remaining, { decks: 0, storageBytes: 0 });
+    await benefits.releaseSeat({ ...businessContract, id: seat.id });
+    const released = await repository.getPlanUsage(payload);
+    assert.equal(released.commercialBusiness, undefined);
+    assert.equal(released.limits.decks, 2);
+    assert.equal(released.usage.decks, 3);
+    assert.equal(released.usage.storageBytes, expected.storageBytes);
+
+    const nextStartsOn = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+    await pool.execute("DELETE FROM commercial_business_seats WHERE contract_workspace_id = ?", [company.id]);
+    await pool.execute("DELETE FROM commercial_business_terms WHERE workspace_id = ?", [company.id]);
+    const newContract = { ...businessContract, startsOn: nextStartsOn };
+    await benefits.register({ ...newContract, licenseCount: 1 });
+    await benefits.assignSeat({ ...newContract, assigneeWorkspaceId: account.id });
+    Object.assign(plan.conditions, { decks: 4, storageMiB: 250 });
+    assert.deepEqual((await repository.getPlanUsage(payload)).limits, expected);
+  } finally {
+    try {
+      for (const id of workspaceIds) {
+        await pool.execute("DELETE FROM commercial_business_seats WHERE contract_workspace_id = ?", [id]);
+        await pool.execute("DELETE FROM commercial_business_terms WHERE workspace_id = ?", [id]);
+        await pool.execute("DELETE FROM workspaces WHERE id = ?", [id]);
+      }
     } finally {
       await pool.end();
     }

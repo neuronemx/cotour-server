@@ -3,6 +3,7 @@ const { PLAN_LIMITS, getPlanLimits, summarizePlanUsage, assertCanReserveDeck, as
 const { CAPABILITIES, normalizePlan } = require("./plan-features");
 const { commercialEnabled, FLOATING_VIDEO, FX } = require("../commercial/catalog");
 const { CommercialRepository } = require("../commercial/repository");
+const { BusinessBenefits } = require("../commercial/business-benefits");
 
 const PERSONAL_WORKSPACE_KIND = "personal";
 const FREE_PLAN = "FREE";
@@ -37,9 +38,11 @@ function individualAudienceLimit(terms, plan) {
   return Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
 }
 
-function workspacePlanUsage(workspace, usage, plan = workspace.plan) {
-  const summary = summarizePlanUsage(plan, usage);
-  summary.limits.audience = individualAudienceLimit(readIndividualTerms(workspace), plan) ?? summary.limits.audience;
+function workspacePlanUsage(workspace, usage, plan = workspace.plan, business = null) {
+  const summary = summarizePlanUsage(plan, usage, business);
+  if (!business) {
+    summary.limits.audience = individualAudienceLimit(readIndividualTerms(workspace), plan) ?? summary.limits.audience;
+  }
   return summary;
 }
 
@@ -80,6 +83,7 @@ class WorkspaceRepository {
     this.pool = pool;
     this.preserveImpact = preserveImpact;
     this.commercialCatalog = commercialEnabled(env) ? new CommercialRepository(pool) : null;
+    this.businessBenefits = this.commercialCatalog ? new BusinessBenefits(pool, this.commercialCatalog) : null;
   }
 
   async ensurePersonalWorkspace(user) {
@@ -374,7 +378,8 @@ class WorkspaceRepository {
       decks: row.deck_count,
       storageBytes: row.storage_bytes
     };
-    return { ...workspacePlanUsage(row, usage), pendingDowngrade: pendingDowngrade(row, usage) };
+    const business = await this.businessBenefits?.activeSeatForWorkspace(String(workspaceId));
+    return { ...workspacePlanUsage(row, usage, row.plan, business), pendingDowngrade: pendingDowngrade(row, usage) };
   }
 
   async listDeckIdsForStorageSync({ userId, workspaceId }) {
@@ -430,10 +435,11 @@ class WorkspaceRepository {
          WHERE workspace_id = ?`,
         [String(workspaceId)]
       );
+      const business = await this.businessBenefits?.activeSeatForWorkspace(workspace.id, connection);
       const usage = workspacePlanUsage(workspace, {
         decks: usageRows?.[0]?.deck_count,
         storageBytes: usageRows?.[0]?.storage_bytes
-      });
+      }, workspace.plan, business);
       const bytes = assertCanReserveDeck(usage, sourceSizeBytes);
 
       await connection.execute(
@@ -445,7 +451,7 @@ class WorkspaceRepository {
       return workspacePlanUsage(workspace, {
         decks: usage.usage.decks + 1,
         storageBytes: usage.usage.storageBytes + bytes
-      });
+      }, workspace.plan, business);
     } catch (error) {
       await connection.rollback().catch(() => {});
       throw error;
@@ -499,10 +505,11 @@ class WorkspaceRepository {
          WHERE workspace_id = ?`,
         [String(workspaceId)]
       );
+      const business = await this.businessBenefits?.activeSeatForWorkspace(workspace.id, connection);
       const usage = workspacePlanUsage(workspace, {
         decks: usageRows?.[0]?.deck_count,
         storageBytes: usageRows?.[0]?.storage_bytes
-      });
+      }, workspace.plan, business);
       const previousSourceSizeBytes = Math.max(0, Math.floor(Number(deck.source_size_bytes) || 0));
       const nextSourceSizeBytes = assertCanReplaceDeck(usage, previousSourceSizeBytes, sourceSizeBytes);
 
@@ -549,7 +556,7 @@ class WorkspaceRepository {
       await connection.commit();
       return {
         previousSourceSizeBytes,
-        plan: workspacePlanUsage(workspace, nextUsage, resultingPlan)
+        plan: workspacePlanUsage(workspace, nextUsage, resultingPlan, business)
       };
     } catch (error) {
       await connection.rollback().catch(() => {});

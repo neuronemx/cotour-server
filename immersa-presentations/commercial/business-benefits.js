@@ -335,8 +335,8 @@ class BusinessBenefits {
     });
   }
 
-  async activeSeatForWorkspace(workspaceId) {
-    const [rows] = await this.pool.execute(
+  async activeSeatForWorkspace(workspaceId, executor = this.pool) {
+    const [rows] = await executor.execute(
       `SELECT b.contract_snapshot
        FROM commercial_business_seats s
        JOIN commercial_business_terms b ON b.workspace_id = s.contract_workspace_id AND b.starts_at = s.contract_starts_at
@@ -346,7 +346,17 @@ class BusinessBenefits {
     );
     if (rows.length !== 1) return null;
     const { business } = fromJson(rows[0].contract_snapshot);
-    return { plan: business.name, connections: business.conditions.connections };
+    const businessAccess = { plan: business.name, connections: business.conditions.connections };
+    const { decks, storageMiB } = business.conditions;
+    let configured;
+    if (!decks || !storageMiB) {
+      const { catalog } = await this.catalog.readCatalog(null, executor);
+      const product = catalog.products.find((item) => item.id === business.product);
+      configured = product?.plans.find((item) => item.id === business.id)?.conditions;
+    }
+    if (decks || configured?.decks) businessAccess.decks = decks || configured.decks;
+    if (storageMiB || configured?.storageMiB) businessAccess.storageMiB = storageMiB || configured.storageMiB;
+    return businessAccess;
   }
 
   async activeSeat(deckId) {

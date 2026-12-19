@@ -2607,13 +2607,8 @@ app.get("/api/decks", requireAccount, async (req, res) => {
 app.get("/api/account/plan", requireAccount, async (req, res) => {
   try {
     await synchronizeWorkspaceStorageSizes(req);
-    const [usage, commercialBusiness] = await Promise.all([
-      betterAuthCompatibilityBridge.getPlanUsage(req),
-      businessBenefits?.activeSeatForWorkspace(req.accountContext.workspace.id)
-    ]);
     res.json({
-      ...usage,
-      ...(commercialBusiness ? { commercialBusiness } : {}),
+      ...await betterAuthCompatibilityBridge.getPlanUsage(req),
       admin: isImmersaAdmin(req.accountContext)
     });
   } catch (error) {

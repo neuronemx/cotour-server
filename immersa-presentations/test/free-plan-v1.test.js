@@ -113,7 +113,7 @@ test("Plan usage reads Deck count and final storage from the authenticated works
       calls.push({ sql: String(sql), params });
       return [[{ plan: "FREE", deck_count: 1, storage_bytes: 7340032 }]];
     }
-  });
+  }, { env: {} });
   const result = await repository.getPlanUsage({ userId: "user-a", workspaceId: "workspace-a" });
   assert.equal(result.plan, "FREE");
   assert.equal(result.usage.decks, 1);
@@ -213,31 +213,37 @@ test("Home exposes plan, Deck, and storage usage while the server validates conv
 test("Home shows the assigned Business license and keeps the real account usage", () => {
   const source = fs.readFileSync(path.join(appDir, "public", "home", "home.js"), "utf8");
   const render = source.slice(source.indexOf("function renderPlanUsage("), source.indexOf("async function loadPlanUsage("));
+  const storageLabel = source.slice(source.indexOf("function storageLabel("), source.indexOf("function planLabel("));
   const audienceMetric = {};
   const badge = { classList: { toggle() {} }, setAttribute() {} };
   const planUsage = {
-    plan: "FREE", usage: { decks: 0, storageBytes: 0 }, limits: { audience: 25, decks: 2, storageBytes: 50 },
+    plan: "FREE", usage: { decks: 3, storageBytes: 5 * BYTES_PER_MEGABYTE },
+    limits: { audience: 50, decks: 10, storageBytes: 1024 * BYTES_PER_MEGABYTE },
     commercialBusiness: { plan: "Business", connections: 50 }
   };
   const globals = {
     planUsage, accountPlanBadge: badge, planName: {}, planUsageTitle: {}, planUsagePanel: null,
-    planDeckUsage: {}, planStorageUsage: null, planAudienceLimit: { closest: () => audienceMetric },
+    planDeckUsage: {}, planStorageUsage: {}, planAudienceLimit: { closest: () => audienceMetric },
     planPassStatus: null, planDeckBar: null, planStorageBar: null, planLimitMessage: null,
     currentPlanBlockMessage: () => "", planLabel: (value) => value, billingOpenButton: null, planBadge: null,
     fileDrop: { classList: { toggle() {} }, setAttribute() {} }, fileInput: {}, createDeckFromImages: null,
     syncPlanTabs() {}, adminAccountsLink: null, detailDeck: null
   };
 
-  vm.runInNewContext(render + "\nrenderPlanUsage();", globals);
+  const renderUsage = () => vm.runInNewContext(storageLabel + render + "\nrenderPlanUsage();", globals);
+  renderUsage();
   assert.equal(badge.textContent, "BUSINESS");
   assert.equal(globals.planName.textContent, "BUSINESS");
   assert.equal(globals.planAudienceLimit.textContent, "Hasta 50 participantes simultáneos");
-  assert.equal(globals.planDeckUsage.textContent, "0 de 2");
+  assert.equal(globals.planDeckUsage.textContent, "3 de 10");
+  assert.equal(globals.planStorageUsage.textContent, "5 MB de 1 GB");
 
   delete planUsage.commercialBusiness;
-  vm.runInNewContext(render + "\nrenderPlanUsage();", globals);
+  planUsage.limits = PLAN_LIMITS.FREE;
+  renderUsage();
   assert.equal(badge.textContent, "FREE");
   assert.equal(globals.planAudienceLimit.textContent, "Hasta 25 participantes simultáneos");
+  assert.equal(globals.planStorageUsage.textContent, "5 MB de 50 MB");
 });
 
 
