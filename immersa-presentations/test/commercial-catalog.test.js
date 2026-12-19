@@ -6,7 +6,7 @@ const { once } = require("node:events");
 const test = require("node:test");
 const express = require("express");
 const { createAccessLinkHandlers } = require("../access-links");
-const { baseCatalog, availableDemos, demoFeatureAccess, demoSnapshot, validateCatalog } = require("../commercial/catalog");
+const { baseCatalog, availableDemos, commercialAccountsEnabled, commercialEnabled, demoFeatureAccess, demoSnapshot, planOverview, validateCatalog } = require("../commercial/catalog");
 const { CommercialRepository } = require("../commercial/repository");
 const { createCommercialRouter } = require("../commercial/http");
 
@@ -41,6 +41,21 @@ function createRepository() {
   });
   return { repository, demos, revisions };
 }
+
+test("the account rollout leaves Full and Beta tools in Beta and requires opt-in in production", () => {
+  const beta = { RAILWAY_ENVIRONMENT_ID: "9ae7d5ba-2954-4c96-818a-ee918310e20d" };
+  const rehearsal = { RAILWAY_ENVIRONMENT_ID: "7c782d5a-b07f-4340-849a-063dd22d016f" };
+  const production = { RAILWAY_ENVIRONMENT_ID: "04b64c27-8737-4aae-82d2-1ad5be5d7641" };
+  const enabled = { IMMERSA_COMMERCIAL_ACCOUNTS_ENABLED: "true" };
+  assert.equal(commercialEnabled(beta), true);
+  assert.equal(commercialAccountsEnabled(beta), true);
+  assert.equal(commercialAccountsEnabled(rehearsal), true);
+  assert.equal(commercialEnabled(rehearsal), false);
+  assert.equal(commercialAccountsEnabled(production), false);
+  assert.equal(commercialAccountsEnabled({ ...production, ...enabled }), true);
+  assert.equal(commercialEnabled({ ...production, ...enabled }), false);
+  assert.equal(commercialAccountsEnabled(enabled), false);
+});
 
 test("the commercial catalog has one mode per available product and protects Individual's approved capabilities", () => {
   assert.deepEqual(availableDemos(baseCatalog).map((item) => item.name), ["Beta", "Individual", "Business", "Full"]);
@@ -79,6 +94,45 @@ test("product demos use the first active plan's exceptions and inherit any remai
   full500.active = false;
   custom.active = false;
   assert.equal(demoSnapshot(validateCatalog(draft), "full").capabilities.fx, true);
+});
+
+test("Business gets 25 Decks and 1 GB by default, while Commercial can set each quota", async () => {
+  const { repository, revisions } = createRepository();
+  const plan = (catalog) => catalog.products.find(({ id }) => id === "business").plans[0];
+  assert.deepEqual(plan(baseCatalog).conditions, { connections: 50, decks: 25, storageMiB: 1024 });
+
+  const previous = structuredClone(baseCatalog);
+  plan(previous).conditions = { connections: 50, decks: 40 };
+  revisions.set(1, { revision: 1, catalog: JSON.stringify(previous) });
+  const { catalog } = await repository.readCatalog();
+  assert.deepEqual(plan(catalog).conditions, { connections: 50, decks: 40, storageMiB: 1024 });
+  assert.deepEqual(plan((await repository.readCatalog(1)).catalog).conditions, { connections: 50, decks: 40 });
+
+  plan(catalog).conditions.storageMiB = 2048;
+  await repository.save({ expectedRevision: 1, input: catalog, actor: "admin" });
+  assert.deepEqual(plan((await repository.readCatalog()).catalog).conditions, { connections: 50, decks: 40, storageMiB: 2048 });
+});
+
+test("the account plans overview uses current offers and each assigned Business license's own limits", () => {
+  const standard = planOverview(baseCatalog);
+  assert.deepEqual(Object.values(standard.individual), [
+    { decks: 2, audience: 25, storageBytes: 50 * 1024 ** 2 },
+    { decks: 5, audience: 75, storageBytes: 200 * 1024 ** 2 },
+    { decks: 15, audience: 150, storageBytes: 500 * 1024 ** 2 }
+  ]);
+  assert.deepEqual(standard.business, { active: false, limits: { decks: 25, audience: 50, storageBytes: 1024 ** 3 } });
+  const catalog = structuredClone(baseCatalog);
+  const products = Object.fromEntries(catalog.products.map((product) => [product.id, product]));
+  products.individual.plans.find(({ id }) => id === "speaker").conditions.connections = 90;
+  products.business.plans[0].active = false;
+  assert.equal(planOverview(catalog).individual.SPEAKER.audience, 90);
+  assert.equal(planOverview(catalog).business, null);
+  assert.equal(planOverview(null).business, null);
+  const assigned = { connections: 60, decks: 30, storageMiB: 2048 };
+  assert.equal(planOverview(catalog, assigned, "SPEAKER_PRO").currentPlan, "BUSINESS");
+  assert.deepEqual(planOverview(catalog, assigned, "SPEAKER_PRO").business, {
+    active: true, limits: { decks: 30, audience: 60, storageBytes: 2 * 1024 ** 3 }
+  });
 });
 
 test("catalog edits and rollbacks are versioned, and a demo keeps its snapshot and role-scoped links", async () => {

@@ -1,4 +1,5 @@
 const { CAPABILITIES, featureAccessForPlan } = require("../auth/plan-features");
+const { PLAN_LIMITS, summarizePlanUsage } = require("../auth/plan-limits");
 const { BETA_ENVIRONMENT_ID, SPONSORS } = require("../auth/commercial-capabilities");
 
 const FLOATING_VIDEO = "floating-video";
@@ -47,12 +48,23 @@ const baseCatalog = {
 const CONDITION_FIELDS = [
   "connections", "decks", "storageMiB", "impacts", "validityDays", "monthlyMXN", "annualMXN", "eventMXN"
 ];
+const BUSINESS_QUOTA_DEFAULTS = { decks: 25, storageMiB: 1024 };
 const DEMO_BETA_CAPABILITIES = Object.fromEntries(Object.keys(DEMO_FEATURES).map((key) => [key, true]));
 const PRO_CAPABILITIES = featureAccessForPlan("SPEAKER_PRO").capabilities;
 const DEFAULT_PRODUCT_CAPABILITIES = Object.fromEntries(Object.keys(DEMO_FEATURES).map((key) => [key, PRO_CAPABILITIES[key] === true]));
 
 function commercialEnabled(env = process.env) {
   return env.RAILWAY_ENVIRONMENT_ID === BETA_ENVIRONMENT_ID;
+}
+
+function commercialRehearsalEnabled(env = process.env) {
+  return env.RAILWAY_ENVIRONMENT_ID === "7c782d5a-b07f-4340-849a-063dd22d016f";
+}
+
+function commercialAccountsEnabled(env = process.env) {
+  return commercialEnabled(env) || commercialRehearsalEnabled(env)
+    || (env.RAILWAY_ENVIRONMENT_ID === "04b64c27-8737-4aae-82d2-1ad5be5d7641"
+      && env.IMMERSA_COMMERCIAL_ACCOUNTS_ENABLED === "true");
 }
 
 function catalogError(message, statusCode = 400) {
@@ -94,6 +106,13 @@ function validatedConditions(value) {
   }));
 }
 
+function applyBusinessQuotaDefaults(catalog) {
+  const business = catalog.products.find(({ id }) => id === "business");
+  const standardPlan = business?.plans.find(({ id }) => id === "business");
+  if (standardPlan) standardPlan.conditions = { ...BUSINESS_QUOTA_DEFAULTS, ...standardPlan.conditions };
+  return catalog;
+}
+
 function validateCatalog(input) {
   if (!Array.isArray(input?.products) || !input.products.length || input.products.length > 50) {
     throw catalogError("El catálogo debe contener entre 1 y 50 productos.");
@@ -132,7 +151,7 @@ function validateCatalog(input) {
       throw catalogError("El plan anual del beneficio debe existir en el catálogo.");
     }
   }
-  return { products };
+  return applyBusinessQuotaDefaults({ products });
 }
 
 function availableFullPlans({ products }) {
@@ -171,7 +190,7 @@ function productFeatureAccess(snapshot) {
     capabilities,
     features: {
       ...capabilities,
-      interactions: [CAPABILITIES.POLLS_RUN, CAPABILITIES.QNA_RUN, CAPABILITIES.TRIVIA_RUN, CAPABILITIES.RAFFLES_RUN]
+      interactions: [CAPABILITIES.POLLS_RUN, CAPABILITIES.QNA_RUN, CAPABILITIES.TRIVIA_RUN, CAPABILITIES.RAFFLES_RUN, PING]
         .some((key) => capabilities[key]),
       metrics: capabilities[CAPABILITIES.METRICS_BASIC]
     }
@@ -186,7 +205,31 @@ function demoFeatureAccess(snapshot) {
   };
 }
 
+function planOverview(catalog, assignedBusiness, accountPlan = "FREE") {
+  const individualProduct = catalog?.products.find(({ id, active }) => id === "individual" && active);
+  const individual = Object.fromEntries(Object.entries(PLAN_LIMITS).map(([id, limits]) => {
+    const planId = id.toLowerCase().replaceAll("_", "-");
+    const plan = individualProduct?.plans.find((item) => item.id === planId && item.active);
+    return [id, { ...limits, audience: plan?.conditions.connections || limits.audience }];
+  }));
+  const businessProduct = catalog?.products.find(({ id, active }) => id === "business" && active);
+  const businessPlan = businessProduct?.plans.find(({ id, active }) => id === "business" && active);
+  const conditions = businessPlan?.conditions;
+  const business = assignedBusiness || (conditions?.connections && {
+    decks: conditions.decks, storageMiB: conditions.storageMiB, connections: conditions.connections
+  });
+  return {
+    currentPlan: assignedBusiness ? "BUSINESS" : accountPlan,
+    individual,
+    business: business ? {
+      active: Boolean(assignedBusiness),
+      limits: summarizePlanUsage(assignedBusiness ? accountPlan : "FREE", {}, business).limits
+    } : null
+  };
+}
+
 module.exports = {
-  baseCatalog: validateCatalog(baseCatalog), availableDemos, availableFullPlans, catalogError, commercialEnabled,
-  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, productFeatureAccess, validateCatalog
+  baseCatalog: validateCatalog(baseCatalog), applyBusinessQuotaDefaults, availableDemos, availableFullPlans, catalogError,
+  commercialEnabled, commercialAccountsEnabled, commercialRehearsalEnabled,
+  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, planOverview, productFeatureAccess, validateCatalog
 };

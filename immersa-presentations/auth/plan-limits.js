@@ -45,8 +45,13 @@ function nonNegativeInteger(value) {
   return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0;
 }
 
-function summarizePlanUsage(plan, usage = {}) {
+function summarizePlanUsage(plan, usage = {}, business = null) {
   const limits = getPlanLimits(plan);
+  if (business) {
+    limits.decks = Math.max(limits.decks, business.decks || 0);
+    limits.storageBytes = Math.max(limits.storageBytes, (business.storageMiB || 0) * BYTES_PER_MEGABYTE);
+    limits.audience = business.connections;
+  }
   const decks = nonNegativeInteger(usage.decks);
   const storageBytes = nonNegativeInteger(usage.storageBytes);
   const remainingDecks = Math.max(0, limits.decks - decks);
@@ -56,7 +61,8 @@ function summarizePlanUsage(plan, usage = {}) {
     usage: { decks, storageBytes },
     limits: { decks: limits.decks, audience: limits.audience, storageBytes: limits.storageBytes },
     remaining: { decks: remainingDecks, storageBytes: remainingStorageBytes },
-    canCreateDeck: remainingDecks > 0 && remainingStorageBytes > 0
+    canCreateDeck: remainingDecks > 0 && remainingStorageBytes > 0,
+    ...(business ? { commercialBusiness: business } : {})
   };
 }
 
@@ -65,14 +71,14 @@ function assertCanReserveDeck(summary, sourceSizeBytes) {
   if (summary.remaining.decks < 1) {
     throw new PlanLimitError(
       "DECK_LIMIT_REACHED",
-      `Tu plan ${summary.plan} incluye hasta ${summary.limits.decks} presentaciones. Elimina una para subir otra.`,
+      `Tu plan ${summary.commercialBusiness?.plan || summary.plan} incluye hasta ${summary.limits.decks} presentaciones. Elimina una para subir otra.`,
       summary
     );
   }
   if (bytes > summary.remaining.storageBytes) {
     throw new PlanLimitError(
       "STORAGE_LIMIT_REACHED",
-      `El archivo supera el almacenamiento disponible de tu plan ${summary.plan}.`,
+      `El archivo supera el almacenamiento disponible de tu plan ${summary.commercialBusiness?.plan || summary.plan}.`,
       summary
     );
   }
@@ -86,7 +92,7 @@ function assertCanReplaceDeck(summary, currentSourceSizeBytes, nextSourceSizeByt
   if (nextBytes > availableBytes) {
     throw new PlanLimitError(
       "STORAGE_LIMIT_REACHED",
-      `El archivo supera el almacenamiento disponible de tu plan ${summary.plan}.`,
+      `El archivo supera el almacenamiento disponible de tu plan ${summary.commercialBusiness?.plan || summary.plan}.`,
       summary
     );
   }

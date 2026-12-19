@@ -4,6 +4,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
 const express = require("express");
 const {
   BYTES_PER_MEGABYTE,
@@ -112,7 +113,7 @@ test("Plan usage reads Deck count and final storage from the authenticated works
       calls.push({ sql: String(sql), params });
       return [[{ plan: "FREE", deck_count: 1, storage_bytes: 7340032 }]];
     }
-  });
+  }, { env: {} });
   const result = await repository.getPlanUsage({ userId: "user-a", workspaceId: "workspace-a" });
   assert.equal(result.plan, "FREE");
   assert.equal(result.usage.decks, 1);
@@ -196,7 +197,7 @@ test("Home exposes plan, Deck, and storage usage while the server validates conv
   assert.doesNotMatch(source, /file\.size[^\n]+planUsage\.remaining\?\.storageBytes/);
   assert.match(source, /fileInput\.disabled = Boolean\(blockedMessage\)/);
   assert.match(source, /planAudienceLimit\.textContent = "Hasta " \+ audienceLimit/);
-  assert.match(source, /plan-usage-metric-limit"\)\.hidden = audienceLimit === 500/);
+  assert.match(source, /plan-usage-metric-limit"\)\.hidden = !business && audienceLimit === 500/);
   assert.match(source, /classList\.toggle\("is-limit", atLimit\)/);
   assert.match(source, /setPlanUsageOpen\(planUsagePopover\.hidden\)/);
   assert.match(css, /\.drop-zone\.is-disabled/);
@@ -209,14 +210,50 @@ test("Home exposes plan, Deck, and storage usage while the server validates conv
   assert.match(server, /AUDIENCE_LIMIT_REACHED/);
 });
 
+test("Home shows the assigned Business license and keeps the real account usage", () => {
+  const source = fs.readFileSync(path.join(appDir, "public", "home", "home.js"), "utf8");
+  const render = source.slice(source.indexOf("function renderPlanUsage("), source.indexOf("async function loadPlanUsage("));
+  const storageLabel = source.slice(source.indexOf("function storageLabel("), source.indexOf("function planLabel("));
+  const audienceMetric = {};
+  const badge = { classList: { toggle() {} }, setAttribute() {} };
+  const planUsage = {
+    plan: "FREE", usage: { decks: 3, storageBytes: 5 * BYTES_PER_MEGABYTE },
+    limits: { audience: 50, decks: 10, storageBytes: 1024 * BYTES_PER_MEGABYTE },
+    commercialBusiness: { plan: "Business", connections: 50 }
+  };
+  const globals = {
+    planUsage, accountPlanBadge: badge, planName: {}, planUsageTitle: {}, planUsagePanel: null,
+    planDeckUsage: {}, planStorageUsage: {}, planAudienceLimit: { closest: () => audienceMetric },
+    planPassStatus: null, planDeckBar: null, planStorageBar: null, planLimitMessage: null,
+    currentPlanBlockMessage: () => "", planLabel: (value) => value, billingActionsAvailable: false, planBadge: null,
+    fileDrop: { classList: { toggle() {} }, setAttribute() {} }, fileInput: {}, createDeckFromImages: null,
+    syncPlanTabs() {}, adminAccountsLink: null, detailDeck: null
+  };
+
+  const renderUsage = () => vm.runInNewContext(storageLabel + render + "\nrenderPlanUsage();", globals);
+  renderUsage();
+  assert.equal(badge.textContent, "BUSINESS");
+  assert.equal(globals.planName.textContent, "BUSINESS");
+  assert.equal(globals.planAudienceLimit.textContent, "Hasta 50 participantes simultáneos");
+  assert.equal(globals.planDeckUsage.textContent, "3 de 10");
+  assert.equal(globals.planStorageUsage.textContent, "5 MB de 1 GB");
+
+  delete planUsage.commercialBusiness;
+  planUsage.limits = PLAN_LIMITS.FREE;
+  renderUsage();
+  assert.equal(badge.textContent, "FREE");
+  assert.equal(globals.planAudienceLimit.textContent, "Hasta 25 participantes simultáneos");
+  assert.equal(globals.planStorageUsage.textContent, "5 MB de 50 MB");
+});
+
 
 test("Cobros renders FREE as a non-purchasable in-app plan reference", () => {
   const billing = fs.readFileSync(path.join(appDir, "public", "home", "billing.js"), "utf8");
   const css = fs.readFileSync(path.join(appDir, "public", "home", "billing.css"), "utf8");
 
   assert.match(billing, /function freePlanFeatures\(\)/);
-  assert.match(billing, /"2 Decks · 50 MB"/);
-  assert.match(billing, /"Hasta 25 personas"/);
+  assert.match(billing, /planLimitFeatures\(planOptions\?\.individual\.FREE\)/);
+  assert.match(billing, /fetch\("\/api\/account\/plan-options"/);
   assert.match(billing, /"Compartir pantalla"/);
   assert.match(billing, /"Trazo y reacciones en vivo"/);
   assert.match(billing, /"Semblanza del Speaker"/);

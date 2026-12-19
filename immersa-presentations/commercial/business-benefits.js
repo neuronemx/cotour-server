@@ -1,5 +1,5 @@
 const { randomBytes, randomUUID } = require("node:crypto");
-const { availableFullPlans, catalogError } = require("./catalog");
+const { availableFullPlans, catalogError, PING } = require("./catalog");
 const { prepareBrand, publicBrand } = require("./white-label");
 const { isSystemDemoDeckId } = require("../system-demo-deck");
 const { ROOM_ID, FULL_ACCESS_TOKEN, FULL_PUBLIC_ID, fullRoomPaths, resolveFullRole, validRoomProof } = require("./full-room");
@@ -147,12 +147,14 @@ class BusinessBenefits {
     return rows.map(seatView);
   }
 
-  async workspaceTransaction(workspaceId, operation) {
+  async workspaceTransaction(workspaceId, operation, assigneeWorkspaceId = workspaceId) {
     const connection = await this.pool.getConnection();
     try {
       await connection.beginTransaction();
-      const [workspaces] = await connection.execute("SELECT id FROM workspaces WHERE id = ? FOR UPDATE", [workspaceId]);
-      if (!workspaces.length) throw catalogError("La cuenta no existe.", 404);
+      for (const id of [...new Set([workspaceId, assigneeWorkspaceId])].sort()) {
+        const [workspaces] = await connection.execute("SELECT id FROM workspaces WHERE id = ? FOR UPDATE", [id]);
+        if (!workspaces.length) throw catalogError("La cuenta no existe.", 404);
+      }
       const result = await operation(connection);
       await connection.commit();
       return result;
@@ -262,12 +264,16 @@ class BusinessBenefits {
     });
   }
 
-  async assignSeat({ workspaceId, startsOn, assigneeWorkspaceId, deckIds, actor }) {
+  async seatDecks(connection, workspaceId) {
+    const [rows] = await connection.execute("SELECT deck_id FROM decks WHERE workspace_id = ? ORDER BY deck_id", [workspaceId]);
+    return rows.map((row) => row.deck_id);
+  }
+
+  async assignSeat({ workspaceId, startsOn, assigneeWorkspaceId, actor }) {
     const { starts } = annualPeriod(startsOn);
     if (typeof assigneeWorkspaceId !== "string" || !WORKSPACE_ID.test(assigneeWorkspaceId)) {
       throw catalogError("Selecciona una cuenta IMMERSA existente.");
     }
-    const selected = [...validateDeckIds(deckIds)].sort();
     return this.workspaceTransaction(workspaceId, async (connection) => {
       const [terms] = await connection.execute(
         "SELECT ends_at, license_count FROM commercial_business_terms WHERE workspace_id = ? AND starts_at = ? FOR UPDATE",
@@ -281,38 +287,27 @@ class BusinessBenefits {
         [workspaceId, starts]
       );
       const existing = seats.find((seat) => seat.assignee_workspace_id === assigneeWorkspaceId);
-      if (existing && JSON.stringify(fromJson(existing.deck_ids)) === JSON.stringify(selected)) {
-        return { seat: seatView(existing), changedDecks: [] };
-      }
-      if (!existing && seats.length >= term.license_count) throw catalogError("El contrato ya tiene todas sus licencias asignadas.", 409);
-      // Lock the selected Decks before checking other contracts that may overlap.
-      const placeholders = selected.map(() => "?").join(", ");
-      const [decks] = await connection.execute(
-        `SELECT deck_id FROM decks WHERE workspace_id = ? AND deck_id IN (${placeholders}) ORDER BY deck_id FOR UPDATE`,
-        [assigneeWorkspaceId, ...selected]
-      );
-      if (JSON.stringify(decks.map((deck) => deck.deck_id).sort()) !== JSON.stringify(selected)) {
-        throw catalogError("Todos los Decks deben pertenecer a la cuenta seleccionada.", 404);
-      }
+      if (existing) return { seat: seatView(existing), changedDecks: [] };
+      if (seats.length >= term.license_count) throw catalogError("El contrato ya tiene todas sus licencias asignadas.", 409);
+      // The assignee workspace lock serializes assignments across different companies.
       const [overlaps] = await connection.execute(
-        `SELECT s.id, s.deck_ids FROM commercial_business_seats s
+        `SELECT 1 FROM commercial_business_seats s
          JOIN commercial_business_terms b ON b.workspace_id = s.contract_workspace_id AND b.starts_at = s.contract_starts_at
          WHERE s.assignee_workspace_id = ? AND s.released_at IS NULL AND b.starts_at < ? AND b.ends_at > ?
-         FOR UPDATE`, [assigneeWorkspaceId, term.ends_at, starts]
+         LIMIT 1`, [assigneeWorkspaceId, term.ends_at, starts]
       );
-      if (overlaps.some((seat) => seat.id !== existing?.id && fromJson(seat.deck_ids).some((id) => selected.includes(id)))) {
-        throw catalogError("Algún Deck ya tiene una licencia Business en esa vigencia.", 409);
+      if (overlaps.length) {
+        throw catalogError("Esta cuenta ya tiene una licencia Business en esa vigencia.", 409);
       }
-      if (existing) await this.releaseSeatRow(connection, existing.id, actor);
       const id = randomUUID();
       await connection.execute(
         `INSERT INTO commercial_business_seats
            (id, contract_workspace_id, contract_starts_at, assignee_workspace_id, deck_ids, assigned_by_user_id)
-         VALUES (?, ?, ?, ?, ?, ?)`, [id, workspaceId, starts, assigneeWorkspaceId, JSON.stringify(selected), actor]
+         VALUES (?, ?, ?, ?, JSON_ARRAY(), ?)`, [id, workspaceId, starts, assigneeWorkspaceId, actor]
       );
-      const changedDecks = starts <= new Date() ? [...new Set([...(existing ? fromJson(existing.deck_ids) : []), ...selected])] : [];
-      return { seat: { id, startsOn, assigneeWorkspaceId, deckIds: selected }, changedDecks };
-    });
+      const changedDecks = starts <= new Date() ? await this.seatDecks(connection, assigneeWorkspaceId) : [];
+      return { seat: { id, startsOn, assigneeWorkspaceId, deckIds: [] }, changedDecks };
+    }, assigneeWorkspaceId);
   }
 
   async releaseSeatRow(connection, id, actor) {
@@ -334,30 +329,65 @@ class BusinessBenefits {
       if (seat.released_at) return { changedDecks: [] };
       await this.releaseSeatRow(connection, id, actor);
       const now = new Date();
-      return { changedDecks: seat.contract_starts_at <= now && seat.ends_at > now ? fromJson(seat.deck_ids) : [] };
+      const changedDecks = seat.contract_starts_at <= now && seat.ends_at > now
+        ? await this.seatDecks(connection, seat.assignee_workspace_id) : [];
+      return { changedDecks };
     });
+  }
+
+  async activeSeatForWorkspace(workspaceId, executor = this.pool) {
+    const [rows] = await executor.execute(
+      `SELECT b.contract_snapshot
+       FROM commercial_business_seats s
+       JOIN commercial_business_terms b ON b.workspace_id = s.contract_workspace_id AND b.starts_at = s.contract_starts_at
+       WHERE s.assignee_workspace_id = ? AND s.released_at IS NULL
+         AND b.starts_at <= UTC_TIMESTAMP(3) AND b.ends_at > UTC_TIMESTAMP(3)
+       LIMIT 2`, [workspaceId]
+    );
+    if (rows.length !== 1) return null;
+    const { business } = fromJson(rows[0].contract_snapshot);
+    const businessAccess = { plan: business.name, connections: business.conditions.connections };
+    const { decks, storageMiB } = business.conditions;
+    let configured;
+    if (!decks || !storageMiB) {
+      const { catalog } = await this.catalog.readCatalog(null, executor);
+      const product = catalog.products.find((item) => item.id === business.product);
+      configured = product?.plans.find((item) => item.id === business.id)?.conditions;
+    }
+    if (decks || configured?.decks) businessAccess.decks = decks || configured.decks;
+    if (storageMiB || configured?.storageMiB) businessAccess.storageMiB = storageMiB || configured.storageMiB;
+    return businessAccess;
   }
 
   async activeSeat(deckId) {
     if (!deckId || isSystemDemoDeckId(deckId)) return null;
     const [rows] = await this.pool.execute(
-      `SELECT s.id AS seat_id, b.workspace_id, b.contract_snapshot, b.ends_at
+      `SELECT s.id AS seat_id, s.deck_ids, b.workspace_id, b.contract_snapshot, b.ends_at
        FROM decks d
        JOIN commercial_business_seats s ON s.assignee_workspace_id = d.workspace_id
        JOIN commercial_business_terms b ON b.workspace_id = s.contract_workspace_id AND b.starts_at = s.contract_starts_at
-       WHERE d.deck_id = ? AND s.released_at IS NULL AND JSON_CONTAINS(s.deck_ids, JSON_QUOTE(d.deck_id))
+       WHERE d.deck_id = ? AND s.released_at IS NULL
          AND b.starts_at <= UTC_TIMESTAMP(3) AND b.ends_at > UTC_TIMESTAMP(3)
          AND NOT EXISTS (
            SELECT 1 FROM event_activities a WHERE COALESCE(a.deck_id, a.pending_deck_id) = d.deck_id
              AND a.status IN ('SCHEDULED', 'LIVE')
-         )
-       LIMIT 1`, [deckId]
+         )`, [deckId]
     );
-    const row = rows[0];
+    // If old contracts overlap, retain their previous Deck selections until only one remains.
+    const row = rows.length === 1 ? rows[0] : rows.find((seat) => fromJson(seat.deck_ids).includes(deckId));
     if (!row) return null;
     const snapshot = fromJson(row.contract_snapshot);
+    const { business } = snapshot;
+    const capabilities = { ...business.capabilities };
+    if (capabilities[PING] !== true) {
+      // A catalog grant also reaches current licenses while honoring any contracted access.
+      const { catalog } = await this.catalog.readCatalog();
+      const product = catalog.products.find((item) => item.id === business.product && item.active);
+      const plan = product?.plans.find((item) => item.id === business.id && item.active);
+      if (plan && (plan.capabilities[PING] ?? product.capabilities[PING]) === true) capabilities[PING] = true;
+    }
     return {
-      ...snapshot.business, seatId: row.seat_id, endsAt: row.ends_at.getTime(),
+      ...business, capabilities, seatId: row.seat_id, endsAt: row.ends_at.getTime(),
       whiteLabelWorkspaceId: snapshot.whiteLabel === true ? row.workspace_id : null
     };
   }
