@@ -448,7 +448,7 @@ function audiovisualCards(resources, emptyMessage, options = {}) {
 function audiovisualTabIcon(type) {
   if (type === "fx") return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-13h-7z"/></svg>';
   if (type === "react") return '<img src="/presenter/audio-react.svg" alt="">';
-  if (type === "video" || type === "floating-video") return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5v15L19 12z"/></svg>';
+  if (type === "video") return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5v15L19 12z"/></svg>';
   return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11.1a4.2 4.2 0 1 1-2-3.55V5.2l10-2.1v9.5a4.2 4.2 0 1 1-2-3.55V5.4z"/></svg>';
 }
 const audioReactNames = ["Líneas", "Barras", "Onda circular", "Nube", "Malla", "Arena", "Partículas", "Caleidoscopio", "Blobs", "Logo", "Caja 3D", "Esfera 3D"];
@@ -485,26 +485,28 @@ function renderAudiovisualPanel(force = false) {
   if (audiovisualTab === "react") audiovisualTab = "audio";
   const floatingVideoAllowed = allowsAudiovisual("floating-video");
   const fxAllowed = allowsAudiovisual("fx");
-  if ((audiovisualTab === "floating-video" && !floatingVideoAllowed) || (audiovisualTab === "fx" && !fxAllowed)) audiovisualTab = "audio";
+  if (audiovisualTab === "fx" && !fxAllowed) audiovisualTab = "video";
   const isFxTab = audiovisualTab === "fx";
   const type = audiovisualTab === "audio" ? "audio" : "video";
   const state = audiovisualChannel(type);
-  const resourceTab = (item) => item?.category || item?.type;
+  const resourceTab = (item) => {
+    const category = item?.category || item?.type;
+    return category === "floating-video" && floatingVideoAllowed ? "video" : category;
+  };
   const matchesTab = (item) => resourceTab(item) === audiovisualTab;
   const running = state.resource && matchesTab(state.resource) && ["playing", "fading"].includes(state.status) ? [state.resource] : [];
   const localItems = localAudiovisualResources.filter(matchesTab);
   const playlists = isFxTab ? [] : buildLocalPlaylistCards(localItems);
   const localSingles = localItems.filter((item) => !item.playlist?.id);
   const remote = audiovisualResources.filter(matchesTab);
-  const tabTypes = ["video", ...(floatingVideoAllowed ? ["floating-video"] : []), ...(fxAllowed ? ["fx"] : []), "audio", ...(audioReactState.available ? ["react"] : [])];
-  const labels = { video: "Video", "floating-video": "Flotantes", fx: "FX", audio: "Audio", react: "React" };
+  const tabTypes = ["video", ...(fxAllowed ? ["fx"] : []), "audio", ...(audioReactState.available ? ["react"] : [])];
+  const labels = { video: "Video", fx: "FX", audio: "Audio", react: "React" };
   const tabs = tabTypes.map((tab) => {
     const isReact = tab === "react";
     const channel = audiovisualChannel(tab === "audio" ? "audio" : "video");
     const live = !isReact && ["playing", "fading"].includes(channel.status) && resourceTab(channel.resource) === tab;
     const selected = audiovisualTab === tab && (!isReact || audioReactState.enabled);
-    const title = tab === "floating-video" ? "Videos Flotantes" : labels[tab];
-    return '<button class="audiovisual-tab ' + (selected ? 'is-selected' : '') + (live ? ' is-playing' : '') + (isReact && audioReactState.enabled ? ' is-reacting' : '') + '" data-av-tab="' + tab + '" title="' + title + '">' + audiovisualTabIcon(tab) + '<span>' + labels[tab] + '</span>' + (isReact ? '<b class="audio-react-tab-status">' + (audioReactState.enabled ? "On" : "Off") + '</b>' : "") + '</button>';
+    return '<button class="audiovisual-tab ' + (selected ? 'is-selected' : '') + (live ? ' is-playing' : '') + (isReact && audioReactState.enabled ? ' is-reacting' : '') + '" data-av-tab="' + tab + '" title="' + labels[tab] + '">' + audiovisualTabIcon(tab) + '<span>' + labels[tab] + '</span>' + (isReact ? '<b class="audio-react-tab-status">' + (audioReactState.enabled ? "On" : "Off") + '</b>' : "") + '</button>';
   }).join("");
   let body = "";
   if (audiovisualTab === "react") {
@@ -518,8 +520,6 @@ function renderAudiovisualPanel(force = false) {
     let availability = remoteBlock;
     if (isFxTab) {
       availability = localSingles.length ? "" : '<p class="audiovisual-empty">Vincula en Pantalla tu Librería local con la carpeta FX. Cada WebM necesita un TXT del mismo nombre con segundos:cuadros y FPS.</p>';
-    } else if (audiovisualTab === "floating-video" && !remote.length) {
-      availability = localItems.length ? "" : '<p class="audiovisual-empty">Vincula en Pantalla tu Librería local con los WebM de Videos Flotantes.</p>';
     }
     body = runningBlock + playlistsBlock + localBlock + availability;
   }
@@ -888,7 +888,7 @@ function ensureInteractionsShell() {
   interactionShell = window.ImmersaInteractionsShell.create({
     root: interactionShellMount,
     categoryEnabled: {
-      selfie: planAllows("polls.run") && (!usesCommercialCapabilities || planCapabilities["cards.ping"] === true),
+      selfie: usesCommercialCapabilities ? planAllows("cards.ping") : planAllows("polls.run"),
       polls: planAllows("polls.run"),
       qna: planAllows("qna.run"),
       assessments: planAllows("assessments.run"),

@@ -1,5 +1,5 @@
 const { randomBytes, randomUUID } = require("node:crypto");
-const { availableFullPlans, catalogError } = require("./catalog");
+const { availableFullPlans, catalogError, PING } = require("./catalog");
 const { prepareBrand, publicBrand } = require("./white-label");
 const { isSystemDemoDeckId } = require("../system-demo-deck");
 const { ROOM_ID, FULL_ACCESS_TOKEN, FULL_PUBLIC_ID, fullRoomPaths, resolveFullRole, validRoomProof } = require("./full-room");
@@ -335,6 +335,20 @@ class BusinessBenefits {
     });
   }
 
+  async activeSeatForWorkspace(workspaceId) {
+    const [rows] = await this.pool.execute(
+      `SELECT b.contract_snapshot
+       FROM commercial_business_seats s
+       JOIN commercial_business_terms b ON b.workspace_id = s.contract_workspace_id AND b.starts_at = s.contract_starts_at
+       WHERE s.assignee_workspace_id = ? AND s.released_at IS NULL
+         AND b.starts_at <= UTC_TIMESTAMP(3) AND b.ends_at > UTC_TIMESTAMP(3)
+       LIMIT 2`, [workspaceId]
+    );
+    if (rows.length !== 1) return null;
+    const { business } = fromJson(rows[0].contract_snapshot);
+    return { plan: business.name, connections: business.conditions.connections };
+  }
+
   async activeSeat(deckId) {
     if (!deckId || isSystemDemoDeckId(deckId)) return null;
     const [rows] = await this.pool.execute(
@@ -353,8 +367,17 @@ class BusinessBenefits {
     const row = rows.length === 1 ? rows[0] : rows.find((seat) => fromJson(seat.deck_ids).includes(deckId));
     if (!row) return null;
     const snapshot = fromJson(row.contract_snapshot);
+    const { business } = snapshot;
+    const capabilities = { ...business.capabilities };
+    if (capabilities[PING] !== true) {
+      // A catalog grant also reaches current licenses while honoring any contracted access.
+      const { catalog } = await this.catalog.readCatalog();
+      const product = catalog.products.find((item) => item.id === business.product && item.active);
+      const plan = product?.plans.find((item) => item.id === business.id && item.active);
+      if (plan && (plan.capabilities[PING] ?? product.capabilities[PING]) === true) capabilities[PING] = true;
+    }
     return {
-      ...snapshot.business, seatId: row.seat_id, endsAt: row.ends_at.getTime(),
+      ...business, capabilities, seatId: row.seat_id, endsAt: row.ends_at.getTime(),
       whiteLabelWorkspaceId: snapshot.whiteLabel === true ? row.workspace_id : null
     };
   }

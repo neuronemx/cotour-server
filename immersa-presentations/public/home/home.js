@@ -264,8 +264,9 @@ function currentPlanBlockMessage() {
   const storageLimit = Math.max(0, Number(planUsage.limits?.storageBytes) || 0);
   const excessDecks = Math.max(0, usedDecks - deckLimit);
   const excessStorage = Math.max(0, usedStorage - storageLimit);
+  const usageOwner = planUsage.commercialBusiness ? "tu cuenta" : "tu plan " + planUsage.plan;
   if (excessDecks > 0 || excessStorage > 0) {
-    const current = "Tu plan " + planUsage.plan + " permite " + deckLimit + " Decks y " + storageLabel(storageLimit)
+    const current = (planUsage.commercialBusiness ? "Tu cuenta" : "Tu plan " + planUsage.plan) + " permite " + deckLimit + " Decks y " + storageLabel(storageLimit)
       + ". Actualmente tienes " + usedDecks + " Decks y usas " + storageLabel(usedStorage) + ". ";
     const actions = [];
     if (excessDecks > 0) actions.push("elimina " + excessDecks + " Deck" + (excessDecks === 1 ? "" : "s"));
@@ -273,10 +274,10 @@ function currentPlanBlockMessage() {
     return current + actions.join(" y ").replace(/^./, (letter) => letter.toUpperCase()) + " para ajustar tu cuenta.";
   }
   if (planUsage.remaining?.decks < 1) {
-    return "Alcanzaste las " + planUsage.limits.decks + " presentaciones de tu plan " + planUsage.plan + ".";
+    return "Alcanzaste las " + planUsage.limits.decks + " presentaciones de " + usageOwner + ".";
   }
   if (planUsage.remaining?.storageBytes < 1) {
-    return "Alcanzaste los " + storageLabel(planUsage.limits.storageBytes) + " de tu plan " + planUsage.plan + ". Elimina una presentación para liberar espacio.";
+    return "Alcanzaste los " + storageLabel(planUsage.limits.storageBytes) + " de " + usageOwner + ". Elimina una presentación para liberar espacio.";
   }
   return "";
 }
@@ -295,22 +296,23 @@ function replacementIssue(file, deck) {
 
 function renderPlanUsage() {
   if (!planUsage) return;
-  const plan = String(planUsage.plan || "FREE");
+  const business = planUsage.commercialBusiness;
+  const plan = business ? String(business.plan).toUpperCase() : String(planUsage.plan || "FREE");
   if (accountPlanBadge) {
-    const passActive = Boolean(planUsage.eventPass?.endsAt && new Date(planUsage.eventPass.endsAt).getTime() > Date.now());
+    const passActive = !business && Boolean(planUsage.eventPass?.endsAt && new Date(planUsage.eventPass.endsAt).getTime() > Date.now());
     accountPlanBadge.textContent = planLabel(plan) + (passActive ? " · 7 DÍAS" : "");
     accountPlanBadge.classList.toggle("is-free", plan === "FREE");
     accountPlanBadge.classList.toggle("is-speaker", plan === "SPEAKER");
     accountPlanBadge.classList.toggle("is-pro", plan === "SPEAKER_PRO");
   }
   if (planName) planName.textContent = planLabel(plan);
-  if (planUsageTitle) planUsageTitle.textContent = "Uso de tu plan " + planLabel(plan);
+  if (planUsageTitle) planUsageTitle.textContent = business ? "Uso de tu cuenta" : "Uso de tu plan " + planLabel(plan);
   if (planUsagePanel) planUsagePanel.setAttribute("aria-label", "Uso del plan " + plan);
   if (planDeckUsage) planDeckUsage.textContent = planUsage.usage.decks + " de " + planUsage.limits.decks;
   if (planStorageUsage) planStorageUsage.textContent = storageLabel(planUsage.usage.storageBytes) + " de " + storageLabel(planUsage.limits.storageBytes);
   if (planAudienceLimit) {
-    const audienceLimit = Math.max(0, Number(planUsage.limits.audience) || 0);
-    planAudienceLimit.closest(".plan-usage-metric-limit").hidden = audienceLimit === 500;
+    const audienceLimit = Math.max(0, Number(business?.connections ?? planUsage.limits.audience) || 0);
+    planAudienceLimit.closest(".plan-usage-metric-limit").hidden = !business && audienceLimit === 500;
     planAudienceLimit.textContent = "Hasta " + audienceLimit + " participantes simultáneos";
   }
   if (planPassStatus) {

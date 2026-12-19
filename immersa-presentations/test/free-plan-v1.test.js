@@ -4,6 +4,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
 const express = require("express");
 const {
   BYTES_PER_MEGABYTE,
@@ -196,7 +197,7 @@ test("Home exposes plan, Deck, and storage usage while the server validates conv
   assert.doesNotMatch(source, /file\.size[^\n]+planUsage\.remaining\?\.storageBytes/);
   assert.match(source, /fileInput\.disabled = Boolean\(blockedMessage\)/);
   assert.match(source, /planAudienceLimit\.textContent = "Hasta " \+ audienceLimit/);
-  assert.match(source, /plan-usage-metric-limit"\)\.hidden = audienceLimit === 500/);
+  assert.match(source, /plan-usage-metric-limit"\)\.hidden = !business && audienceLimit === 500/);
   assert.match(source, /classList\.toggle\("is-limit", atLimit\)/);
   assert.match(source, /setPlanUsageOpen\(planUsagePopover\.hidden\)/);
   assert.match(css, /\.drop-zone\.is-disabled/);
@@ -207,6 +208,36 @@ test("Home exposes plan, Deck, and storage usage while the server validates conv
   assert.match(server, /onDeckCreateFinalized:[^\n]+replaceDeckSource/);
   assert.match(server, /canRegisterAudience\(session, requestedAudienceId, audienceLimit - inOtherRooms\)/);
   assert.match(server, /AUDIENCE_LIMIT_REACHED/);
+});
+
+test("Home shows the assigned Business license and keeps the real account usage", () => {
+  const source = fs.readFileSync(path.join(appDir, "public", "home", "home.js"), "utf8");
+  const render = source.slice(source.indexOf("function renderPlanUsage("), source.indexOf("async function loadPlanUsage("));
+  const audienceMetric = {};
+  const badge = { classList: { toggle() {} }, setAttribute() {} };
+  const planUsage = {
+    plan: "FREE", usage: { decks: 0, storageBytes: 0 }, limits: { audience: 25, decks: 2, storageBytes: 50 },
+    commercialBusiness: { plan: "Business", connections: 50 }
+  };
+  const globals = {
+    planUsage, accountPlanBadge: badge, planName: {}, planUsageTitle: {}, planUsagePanel: null,
+    planDeckUsage: {}, planStorageUsage: null, planAudienceLimit: { closest: () => audienceMetric },
+    planPassStatus: null, planDeckBar: null, planStorageBar: null, planLimitMessage: null,
+    currentPlanBlockMessage: () => "", planLabel: (value) => value, billingOpenButton: null, planBadge: null,
+    fileDrop: { classList: { toggle() {} }, setAttribute() {} }, fileInput: {}, createDeckFromImages: null,
+    syncPlanTabs() {}, adminAccountsLink: null, detailDeck: null
+  };
+
+  vm.runInNewContext(render + "\nrenderPlanUsage();", globals);
+  assert.equal(badge.textContent, "BUSINESS");
+  assert.equal(globals.planName.textContent, "BUSINESS");
+  assert.equal(globals.planAudienceLimit.textContent, "Hasta 50 participantes simultáneos");
+  assert.equal(globals.planDeckUsage.textContent, "0 de 2");
+
+  delete planUsage.commercialBusiness;
+  vm.runInNewContext(render + "\nrenderPlanUsage();", globals);
+  assert.equal(badge.textContent, "FREE");
+  assert.equal(globals.planAudienceLimit.textContent, "Hasta 25 participantes simultáneos");
 });
 
 

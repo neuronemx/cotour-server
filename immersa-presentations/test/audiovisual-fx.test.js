@@ -178,6 +178,41 @@ test("Beta serves the FX runtime before Screen and preserves the FX category alo
   const fxScript = html.indexOf('/shared/audiovisual-fx.js?v=1');
   const screenScript = html.indexOf('/screen/screen.js?v=');
   assert.ok(fxScript >= 0 && screenScript > fxScript);
-  assert.match(presenter, /\["video", \.\.\.\(floatingVideoAllowed \? \["floating-video"\] : \[\]\), \.\.\.\(fxAllowed \? \["fx"\] : \[\]\), "audio"/);
+  assert.match(presenter, /\["video", \.\.\.\(fxAllowed \? \["fx"\] : \[\]\), "audio"/);
   assert.match(read("public/presenter/presenter.css"), /grid-template-columns:repeat\(auto-fit,minmax\(0,1fr\)\)/);
+});
+
+test("Speaker opens Video with regular and permitted floating media in one tab", () => {
+  const presenter = read("public/presenter/presenter.js");
+  const render = presenter.slice(presenter.indexOf("function renderAudiovisualPanel("), presenter.indexOf("let audiovisualFadeCloseTimer"));
+  const regular = { type: "video", id: "regular" };
+  const floating = { type: "video", category: "floating-video", id: "floating" };
+  for (const business of [false, true]) {
+    const nodes = { ".audiovisual-tabs": {}, ".audiovisual-panel-content": {} };
+    vm.runInNewContext(render + "\nrenderAudiovisualPanel();", {
+      audiovisualRevealResourceId: null,
+      audiovisualTab: "video",
+      ensureAudiovisualUi() {},
+      allowsAudiovisual: () => business,
+      audiovisualChannel: () => ({ status: "playing", resource: floating }),
+      localAudiovisualResources: [floating],
+      audiovisualResources: [regular],
+      buildLocalPlaylistCards: () => [],
+      audioReactState: { available: false },
+      audiovisualTabIcon: () => "",
+      audiovisualCards: (items) => items.map(({ id }) => "<span>" + id + "</span>").join(""),
+      audiovisualPanel: { querySelector: (selector) => nodes[selector], querySelectorAll: () => [] },
+      syncAudiovisualGlobalControls() {},
+      warmAudiovisualDurations() {},
+      syncAudiovisualDurationTick() {}
+    });
+
+    const tabs = nodes[".audiovisual-tabs"].innerHTML;
+    const body = nodes[".audiovisual-panel-content"].innerHTML;
+    assert.deepEqual([...tabs.matchAll(/data-av-tab="([^"]+)"/g)].map((match) => match[1]), business ? ["video", "fx", "audio"] : ["video", "audio"]);
+    assert.match(tabs, /is-selected[^"]*" data-av-tab="video"/);
+    assert.match(body, /<span>regular<\/span>/);
+    assert.equal(body.includes("<span>floating</span>"), business);
+    assert.equal(body.includes("Medio corriendo"), business);
+  }
 });

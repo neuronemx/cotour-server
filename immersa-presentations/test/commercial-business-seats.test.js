@@ -4,7 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { once } = require("node:events");
 const express = require("express");
 const { BusinessBenefits } = require("../commercial/business-benefits");
-const { baseCatalog, commercialEnabled } = require("../commercial/catalog");
+const { baseCatalog, commercialEnabled, PING } = require("../commercial/catalog");
 const { createMysqlPool } = require("../db/mysql");
 const { createCommercialRouter } = require("../commercial/http");
 const { businessAudienceInOtherRooms, canRegisterAudience, unregisterAudience } = require("../audience-registry");
@@ -64,7 +64,10 @@ test("Beta assigns one Business seat to a whole account, including newly uploade
   timeout: 25_000
 }, async () => {
   const pool = createMysqlPool();
-  const benefits = new BusinessBenefits(pool, { readCatalog: async () => ({ revision: 0, catalog: baseCatalog }) });
+  const catalog = structuredClone(baseCatalog);
+  const business = catalog.products.find((product) => product.id === "business");
+  const plan = business.plans[0];
+  const benefits = new BusinessBenefits(pool, { readCatalog: async () => ({ revision: 0, catalog }) });
   const [company, otherCompany, first, second] = Array.from({ length: 4 }, () => randomUUID());
   const workspaces = [company, otherCompany, first, second];
   const actor = "seat-qa-" + company;
@@ -89,6 +92,9 @@ test("Beta assigns one Business seat to a whole account, including newly uploade
     assert.deepEqual(changedDecks, []);
     const owner = seat.assigneeWorkspaceId;
     const unlicensed = owner === first ? second : first;
+    assert.deepEqual(await benefits.activeSeatForWorkspace(owner), { plan: "Business", connections: 50 });
+    assert.equal(await benefits.activeSeatForWorkspace(company), null);
+    assert.equal(await benefits.activeSeatForWorkspace(unlicensed), null);
     await addDeck(decks[0], owner);
     await addDeck(decks[1], owner);
     await addDeck(decks[2], unlicensed);
@@ -97,6 +103,15 @@ test("Beta assigns one Business seat to a whole account, including newly uploade
     assert.equal(active.conditions.connections, 50);
     assert.equal(active.capabilities.fx, true);
     assert.equal(active.capabilities.sponsors, false);
+    assert.equal(active.capabilities[PING], false);
+    business.capabilities[PING] = true;
+    plan.conditions.connections = 75;
+    const updated = await benefits.activeSeat(decks[0]);
+    assert.equal(updated.capabilities[PING], true);
+    assert.equal(updated.conditions.connections, 50);
+    assert.equal((await benefits.activeSeatForWorkspace(owner)).connections, 50);
+    plan.capabilities[PING] = false;
+    assert.equal((await benefits.activeSeat(decks[0])).capabilities[PING], false);
     assert.equal((await benefits.activeSeat(decks[1])).seatId, seat.id);
     assert.equal(await benefits.activeSeat(decks[2]), null);
     assert.equal((await assign(owner)).seat.id, seat.id);
@@ -105,6 +120,7 @@ test("Beta assigns one Business seat to a whole account, including newly uploade
     assert.deepEqual((await benefits.releaseSeat({ workspaceId: company, id: seat.id, actor })).changedDecks, decks.slice(0, 2));
     assert.equal(await benefits.activeSeat(decks[0]), null);
     assert.equal(await benefits.activeSeat(decks[1]), null);
+    assert.equal(await benefits.activeSeatForWorkspace(owner), null);
 
     const overlapping = await Promise.allSettled([assign(unlicensed), assign(unlicensed, otherCompany)]);
     assert.equal(overlapping.filter((result) => result.status === "fulfilled").length, 1);

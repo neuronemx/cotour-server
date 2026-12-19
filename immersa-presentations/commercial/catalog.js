@@ -171,7 +171,7 @@ function productFeatureAccess(snapshot) {
     capabilities,
     features: {
       ...capabilities,
-      interactions: [CAPABILITIES.POLLS_RUN, CAPABILITIES.QNA_RUN, CAPABILITIES.TRIVIA_RUN, CAPABILITIES.RAFFLES_RUN]
+      interactions: [CAPABILITIES.POLLS_RUN, CAPABILITIES.QNA_RUN, CAPABILITIES.TRIVIA_RUN, CAPABILITIES.RAFFLES_RUN, PING]
         .some((key) => capabilities[key]),
       metrics: capabilities[CAPABILITIES.METRICS_BASIC]
     }

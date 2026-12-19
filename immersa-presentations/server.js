@@ -2607,8 +2607,13 @@ app.get("/api/decks", requireAccount, async (req, res) => {
 app.get("/api/account/plan", requireAccount, async (req, res) => {
   try {
     await synchronizeWorkspaceStorageSizes(req);
+    const [usage, commercialBusiness] = await Promise.all([
+      betterAuthCompatibilityBridge.getPlanUsage(req),
+      businessBenefits?.activeSeatForWorkspace(req.accountContext.workspace.id)
+    ]);
     res.json({
-      ...await betterAuthCompatibilityBridge.getPlanUsage(req),
+      ...usage,
+      ...(commercialBusiness ? { commercialBusiness } : {}),
       admin: isImmersaAdmin(req.accountContext)
     });
   } catch (error) {
@@ -3079,7 +3084,8 @@ io.on("connection", (socket) => {
       return socket.disconnect(true);
     }
     if (getSessionByRoomKey(currentRoomKey)?.retiredFull) return socket.disconnect(true);
-    if ((currentCommercialDemo || scoped) && eventName === "selfie:start" && !currentFeatureAccess.capabilities[PING]) {
+    if ((currentCommercialDemo || scoped) && eventName === "selfie:start") {
+      if (currentFeatureAccess.capabilities[PING] === true) return next();
       socket.emit("plan:feature_locked", { feature: PING, message: "Tarjetas PING no está disponible para este producto." });
       return;
     }
