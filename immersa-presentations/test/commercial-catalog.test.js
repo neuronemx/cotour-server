@@ -6,7 +6,7 @@ const { once } = require("node:events");
 const test = require("node:test");
 const express = require("express");
 const { createAccessLinkHandlers } = require("../access-links");
-const { baseCatalog, availableDemos, commercialAccountsEnabled, commercialEnabled, demoFeatureAccess, demoSnapshot, planOverview, validateCatalog } = require("../commercial/catalog");
+const { baseCatalog, availableDemos, commercialAccountsEnabled, commercialEnabled, commercialFullEnabled, demoFeatureAccess, demoSnapshot, planOverview, validateCatalog } = require("../commercial/catalog");
 const { CommercialRepository } = require("../commercial/repository");
 const { createCommercialRouter } = require("../commercial/http");
 
@@ -42,19 +42,24 @@ function createRepository() {
   return { repository, demos, revisions };
 }
 
-test("the account rollout leaves Full and Beta tools in Beta and requires opt-in in production", () => {
+test("the account rollout enables Full in Main while keeping Beta tools in Beta", () => {
   const beta = { RAILWAY_ENVIRONMENT_ID: "9ae7d5ba-2954-4c96-818a-ee918310e20d" };
   const rehearsal = { RAILWAY_ENVIRONMENT_ID: "7c782d5a-b07f-4340-849a-063dd22d016f" };
   const production = { RAILWAY_ENVIRONMENT_ID: "04b64c27-8737-4aae-82d2-1ad5be5d7641" };
   const enabled = { IMMERSA_COMMERCIAL_ACCOUNTS_ENABLED: "true" };
   assert.equal(commercialEnabled(beta), true);
   assert.equal(commercialAccountsEnabled(beta), true);
+  assert.equal(commercialFullEnabled(beta), true);
   assert.equal(commercialAccountsEnabled(rehearsal), true);
   assert.equal(commercialEnabled(rehearsal), false);
+  assert.equal(commercialFullEnabled(rehearsal), false);
   assert.equal(commercialAccountsEnabled(production), false);
+  assert.equal(commercialFullEnabled(production), false);
   assert.equal(commercialAccountsEnabled({ ...production, ...enabled }), true);
+  assert.equal(commercialFullEnabled({ ...production, ...enabled }), true);
   assert.equal(commercialEnabled({ ...production, ...enabled }), false);
   assert.equal(commercialAccountsEnabled(enabled), false);
+  assert.equal(commercialFullEnabled(enabled), false);
 });
 
 test("the commercial catalog has one mode per available product and protects Individual's approved capabilities", () => {

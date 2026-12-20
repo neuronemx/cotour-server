@@ -68,7 +68,7 @@ const { ReactionRuntime } = require("./reaction-runtime");
 const { createBrandMentionHandlers } = require("./brand-mentions-api");
 const { BrandMentionRuntime } = require("./brand-mention-runtime");
 const { SPONSORS, createCommercialCapabilityResolver, individualCatalogRolloutEnabled } = require("./auth/commercial-capabilities");
-const { commercialEnabled, commercialAccountsEnabled, commercialRehearsalEnabled, catalogError, demoFeatureAccess, planOverview, productFeatureAccess, FLOATING_VIDEO, FX, PING } = require("./commercial/catalog");
+const { commercialEnabled, commercialAccountsEnabled, commercialFullEnabled, commercialRehearsalEnabled, catalogError, demoFeatureAccess, planOverview, productFeatureAccess, FLOATING_VIDEO, FX, PING } = require("./commercial/catalog");
 const { BusinessBenefits } = require("./commercial/business-benefits");
 const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
 const { createCommercialRouter } = require("./commercial/http");
@@ -251,6 +251,7 @@ const lifecyclePool = qnaRuntime.pool || knowledgeActivityRuntime.pool || null;
 const pulseRepository = pulseBetaEnabled && lifecyclePool ? new PulseRepository(lifecyclePool) : null;
 const commercialRepository = lifecyclePool && commercialAccountsEnabled() ? new CommercialRepository(lifecyclePool) : null;
 const betaCommercial = Boolean(commercialRepository && commercialEnabled());
+const fullCommercial = Boolean(commercialRepository && commercialFullEnabled());
 const globalImpact = betaCommercial ? new GlobalImpactRepository(lifecyclePool, process.env.RAILWAY_ENVIRONMENT_ID) : null;
 const businessBenefits = commercialRepository ? new BusinessBenefits(lifecyclePool, commercialRepository) : null;
 const temporaryPermissions = commercialRepository ? new TemporaryPermissions(lifecyclePool) : null;
@@ -296,7 +297,8 @@ const billingHandlers = billingRuntime.handlers;
 presentationMetricsRepository = lifecyclePool ? new PresentationMetricsRepository(lifecyclePool) : null;
 const audienceRegistrationEnabled = liveShopEnabled() || ["7c782d5a-b07f-4340-849a-063dd22d016f", "9ae7d5ba-2954-4c96-818a-ee918310e20d"]
   .includes(process.env.RAILWAY_ENVIRONMENT_ID);
-const audienceRegistrationRepository = lifecyclePool && audienceRegistrationEnabled ? new AudienceRegistrationRepository(lifecyclePool) : null;
+const audienceRegistrationRepository = lifecyclePool && (audienceRegistrationEnabled || fullCommercial)
+  ? new AudienceRegistrationRepository(lifecyclePool) : null;
 const audienceRegistrationHandlers = audienceRegistrationRepository ? registrationHandlers(audienceRegistrationRepository) : null;
 const audienceEngagementRepository = lifecyclePool ? new AudienceEngagementRepository(lifecyclePool) : null;
 sessionDataRepository = lifecyclePool ? new SessionDataRepository(lifecyclePool, presentationMetricsRepository, audienceEngagementRepository, {
@@ -431,9 +433,9 @@ async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) 
   if (isSystemDemoDeckId(deckId)) return featureAccessForPlan("SPEAKER_PRO");
   const access = await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
   if (!businessBenefits || !deckId || access.adjustmentRequired) return access;
-  const event = betaCommercial && (link?.commercialFull || await businessBenefits.activeEvent(deckId, { legacyOnly: live }));
+  const event = fullCommercial && (link?.commercialFull || await businessBenefits.activeEvent(deckId, { legacyOnly: live }));
   if (event) return {
-    ...productFeatureAccess(event),
+    ...productFeatureAccess(pulseBetaEnabled ? event : { capabilities: { ...event.capabilities, [PULSE]: false } }),
     commercialEvent: { plan: event.name, connections: event.conditions.connections, endsAt: event.endsAt }
   };
   const seat = await businessBenefits.activeSeat(deckId);
@@ -513,7 +515,7 @@ const accessLinkHandlers = createAccessLinkHandlers({
     : getStageFeatureAccess(deckId, link),
   resolveBusinessBrand: businessBenefits && ((access) => businessBenefits.whiteLabelForDeckAccess(access?.whiteLabelWorkspaceId)),
   resolveCommercialDemo: betaCommercial && ((token) => commercialRepository.resolveDemo(token)),
-  resolveCommercialFull: betaCommercial && ((token) => businessBenefits.resolveFull(token)),
+  resolveCommercialFull: fullCommercial && ((token) => businessBenefits.resolveFull(token)),
   rolePageAssets: context => context.featureAccess?.commercialBusiness ? "" : [
     liveCameraPageAssets(liveCameraPilot, context) || liveCameraPageAssets(liveCameraDemo, context, isEventLiveCameraLink),
     liveGuests?.pageAssets(context)
@@ -645,7 +647,7 @@ function sponsorAccessDenied(res) {
   });
 }
 async function deckSponsorsAvailable(deckId) {
-  const event = betaCommercial && await businessBenefits.activeEvent(deckId);
+  const event = fullCommercial && await businessBenefits.activeEvent(deckId);
   const product = event || await businessBenefits?.activeSeat(deckId);
   return product ? product.capabilities[SPONSORS] === true : sponsorsAvailable(deckId);
 }
@@ -1747,7 +1749,7 @@ async function sendHome(_req, res, next) {
   try {
     let html = await fs.promises.readFile(homeFile, "utf8");
     if (homePlansPreview) html = html.replace('id="billingModal"', 'id="billingModal" data-plan-preview="true"');
-    if (betaCommercial) {
+    if (fullCommercial) {
       html = html.replace("</head>", '<link rel="stylesheet" href="/home/full-events.css?v=1"></head>');
       html = html.replace("<!-- full-events -->", `<details id="homeFullEvents" class="event-invitations-panel" hidden>
         <summary>Mis eventos Full</summary>
@@ -1864,6 +1866,7 @@ if (commercialRepository) {
   app.use(createCommercialRouter({
     repository: commercialRepository,
     betaFeatures: betaCommercial,
+    fullFeatures: fullCommercial,
     businessBenefits,
     temporaryPermissions,
     requireAccount,
@@ -2723,8 +2726,16 @@ app.put("/api/decks/:deckId/interactions", requireAccountOrControllerDeck, requi
 app.get("/api/audiovisual-library", (_req, res) => res.json({ resources: listAudiovisualResources() }));
 app.post("/api/decks/:deckId/knowledge-questions/:questionId/image", ...requireDeckAccount, requireAccountAdjustmentCleared, requireDeckFeature(CAPABILITIES.TRIVIA_RUN), deckInteractionHandlers.uploadQuestionImage);
 if (audienceRegistrationHandlers) {
-  app.get("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireDeckFeature(CAPABILITIES.METRICS_BASIC), audienceRegistrationHandlers.read);
-  app.put("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireAccountAdjustmentCleared, requireDeckFeature(CAPABILITIES.METRICS_BASIC), audienceRegistrationHandlers.save);
+  const requireRegistrationAvailable = async (req, res, next) => {
+    try {
+      if (audienceRegistrationEnabled || await businessBenefits?.activeEvent(req.params.deckId)) return next();
+      return res.sendStatus(404);
+    } catch (error) {
+      return next(error);
+    }
+  };
+  app.get("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireRegistrationAvailable, requireDeckFeature(CAPABILITIES.METRICS_BASIC), audienceRegistrationHandlers.read);
+  app.put("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireRegistrationAvailable, requireAccountAdjustmentCleared, requireDeckFeature(CAPABILITIES.METRICS_BASIC), audienceRegistrationHandlers.save);
 }
 app.post("/api/audience/:public_id/registration", accessLinkHandlers.registerPublicAudience);
 app.get("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, requireDeckSponsors, brandMentionHandlers.getConfig);
@@ -3052,7 +3063,7 @@ io.use(betterAuthCompatibilityBridge.socketMiddleware);
 io.on("connection", (socket) => {
   eventHubAdminInteractions?.attach(socket);
   let fullWatchRoom = null;
-  if (betaCommercial) socket.on("full:watch", async (input = {}) => {
+  if (fullCommercial) socket.on("full:watch", async (input = {}) => {
     const { id, role, proof } = input || {};
     try {
       const row = await businessBenefits.fullRoom(id);
@@ -3200,7 +3211,7 @@ io.on("connection", (socket) => {
     const linkRole = role === "presenter" ? "speaker" : role;
     let fullLink;
     if (FULL_SESSION_ID.test(joinedSessionId)) {
-      fullLink = betaCommercial && (await businessBenefits.resolveFull(String(liveShopToken || "")))?.accessLink;
+      fullLink = fullCommercial && (await businessBenefits.resolveFull(String(liveShopToken || "")))?.accessLink;
       if (fullLink?.role !== linkRole || fullLink?.session_id !== joinedSessionId || fullLink?.deck_id !== joinedDeckId
         || (currentRoomKey && currentRoomKey !== joinedRoomKey)) return socket.disconnect(true);
     }
@@ -3338,7 +3349,7 @@ io.on("connection", (socket) => {
     const slideCount = await refreshSessionDeck(session, joinedDeckId);
     if (role === "presenter") console.log("[session]", joinedSessionId, "deck", session.deckId, "room", currentRoomKey, "slideCount", slideCount);
     let registration = null;
-    if (role === "audience" && audienceRegistrationRepository && !currentCommercialDemo) {
+    if (role === "audience" && audienceRegistrationRepository && !currentCommercialDemo && (audienceRegistrationEnabled || fullLink)) {
       try {
         const registrationDeck = fullLink?.commercialFull.registrationDeckId || joinedDeckId;
         const config = await audienceRegistrationRepository.config(registrationDeck);

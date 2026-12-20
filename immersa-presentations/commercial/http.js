@@ -6,7 +6,7 @@ const { availableDemos, availableFullPlans, catalogError, CONDITION_FIELDS, DEMO
 const { validRoomProof } = require("./full-room");
 const { TEMPORARY_PERMISSION_FEATURES } = require("./temporary-permissions");
 
-function createCommercialRouter({ repository, businessBenefits, betaFeatures = true, temporaryPermissions, requireAccount, requirePage, requireAdmin, demoDeckAvailable,
+function createCommercialRouter({ repository, businessBenefits, betaFeatures = true, fullFeatures = betaFeatures, temporaryPermissions, requireAccount, requirePage, requireAdmin, demoDeckAvailable,
   listWorkspaceDeckIds, prepareDeck, beforeFullSwitch, publishFullSwitch, fullRoomState, describeFullDeck, onBusinessSeatChange,
   onTemporaryPermissionChange }) {
   const router = express.Router();
@@ -30,7 +30,7 @@ function createCommercialRouter({ repository, businessBenefits, betaFeatures = t
   router.get("/api/admin/commercial", ...admin, run(async (_req, res) => {
     const current = await repository.readCatalog();
     return res.json({
-      ...current, betaFeatures, demoProducts: betaFeatures ? availableDemos(current.catalog) : [], features: DEMO_FEATURES,
+      ...current, betaFeatures, fullFeatures, demoProducts: betaFeatures ? availableDemos(current.catalog) : [], features: DEMO_FEATURES,
       conditions: CONDITION_FIELDS, revisions: await repository.revisions()
     });
   }));
@@ -59,9 +59,9 @@ function createCommercialRouter({ repository, businessBenefits, betaFeatures = t
       const { workspaceId } = req.params;
       const [terms, seats, deckIds, fullEvents, { catalog }, permissions] = await Promise.all([
         businessBenefits.list(workspaceId), businessBenefits.listSeats(workspaceId), listWorkspaceDeckIds(workspaceId),
-        betaFeatures ? businessBenefits.listFullEvents(workspaceId) : [], repository.readCatalog(), temporaryPermissions?.list(workspaceId)
+        fullFeatures ? businessBenefits.listFullEvents(workspaceId) : [], repository.readCatalog(), temporaryPermissions?.list(workspaceId)
       ]);
-      const fullPlans = (betaFeatures ? availableFullPlans(catalog) : []).map(({ id, name, conditions }) => ({
+      const fullPlans = (fullFeatures ? availableFullPlans(catalog) : []).map(({ id, name, conditions }) => ({
         id, name, connections: conditions.connections, validityDays: conditions.validityDays
       }));
       return res.json({
@@ -132,7 +132,7 @@ function createCommercialRouter({ repository, businessBenefits, betaFeatures = t
       workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, licenseCount: req.body?.licenseCount,
       actor: req.accountContext.user.id
     }))));
-    if (!betaFeatures) return router;
+    if (!fullFeatures) return router;
     router.post(route + "/event", ...admin, run(async (req, res) => res.json(await businessBenefits.assign({
       workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, deckId: req.body?.deckId, deckIds: req.body?.deckIds,
       startsAt: req.body?.startsAt, endsAt: req.body?.endsAt, actor: req.accountContext.user.id, prepareDeck

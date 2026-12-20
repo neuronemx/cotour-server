@@ -654,9 +654,9 @@
         const plan = term.annualPlan ? term.annualPlan.name + " · " + term.annualPlan.connections + " conexiones" : "Evento Full anual";
         const actions = make("div", "", "commercial-record-actions");
         actions.append(make("span", plan, "commercial-record-detail"),
-          recordState(term.event ? "Asignado" : data.betaFeatures ? "Disponible para asignar" : "Incluido", term.event ? "active" : "pending"));
+          recordState(term.event ? "Asignado" : data.fullFeatures ? "Disponible para asignar" : "Incluido", term.event ? "active" : "pending"));
         eventInfo.append(actions);
-        if (term.event && data.betaFeatures) {
+        if (term.event && data.fullFeatures) {
           const dates = make("span", formatTime(term.event.startsAt) + " a " + formatTime(term.event.endsAt), "commercial-record-detail");
           const eventDecks = (term.event.deckIds || [term.event.deckId]).filter(Boolean).map(titleFor).join(", ");
           eventInfo.append(dates, make("span", eventDecks || "Decks por agregar", "commercial-record-detail"));
@@ -676,10 +676,10 @@
       else selectedDecks.splice(selectedDecks.indexOf(id), 1);
       firstFullDeck.textContent = selectedDecks.length ? "Deck inicial · " + titleFor(selectedDecks[0]) : "";
     })));
-    businessEvent.hidden = !data.betaFeatures || !eligible.length;
+    businessEvent.hidden = !data.fullFeatures || !eligible.length;
     businessContracts.hidden = false;
     renderSeats(terms, seats);
-    if (data.betaFeatures) renderStandalone({ decks, fullPlans, fullEvents });
+    if (data.fullFeatures) renderStandalone({ decks, fullPlans, fullEvents });
     whiteLabelPanel.hidden = !terms.some((term) => term.whiteLabel && new Date(term.endsOn) > new Date());
     void loadWhiteLabel();
   }

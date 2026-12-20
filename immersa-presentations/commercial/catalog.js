@@ -6,6 +6,7 @@ const FLOATING_VIDEO = "floating-video";
 const FX = "fx";
 const PING = "cards.ping";
 const BETA_MODE = "beta";
+const MAIN_ENVIRONMENT_ID = "04b64c27-8737-4aae-82d2-1ad5be5d7641";
 const DEMO_FEATURES = Object.freeze({
   [SPONSORS]: "Patrocinadores",
   [FLOATING_VIDEO]: "Videos Flotantes",
@@ -63,8 +64,13 @@ function commercialRehearsalEnabled(env = process.env) {
 
 function commercialAccountsEnabled(env = process.env) {
   return commercialEnabled(env) || commercialRehearsalEnabled(env)
-    || (env.RAILWAY_ENVIRONMENT_ID === "04b64c27-8737-4aae-82d2-1ad5be5d7641"
+    || (env.RAILWAY_ENVIRONMENT_ID === MAIN_ENVIRONMENT_ID
       && env.IMMERSA_COMMERCIAL_ACCOUNTS_ENABLED === "true");
+}
+
+function commercialFullEnabled(env = process.env) {
+  return commercialEnabled(env)
+    || (env.RAILWAY_ENVIRONMENT_ID === MAIN_ENVIRONMENT_ID && commercialAccountsEnabled(env));
 }
 
 function catalogError(message, statusCode = 400) {
@@ -230,6 +236,6 @@ function planOverview(catalog, assignedBusiness, accountPlan = "FREE") {
 
 module.exports = {
   baseCatalog: validateCatalog(baseCatalog), applyBusinessQuotaDefaults, availableDemos, availableFullPlans, catalogError,
-  commercialEnabled, commercialAccountsEnabled, commercialRehearsalEnabled,
+  commercialEnabled, commercialAccountsEnabled, commercialFullEnabled, commercialRehearsalEnabled,
   CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, planOverview, productFeatureAccess, validateCatalog
 };

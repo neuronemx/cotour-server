@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { randomUUID } = require("node:crypto");
 const { BusinessBenefits } = require("../commercial/business-benefits");
-const { availableFullPlans, baseCatalog, commercialEnabled } = require("../commercial/catalog");
+const { availableFullPlans, baseCatalog, commercialFullEnabled } = require("../commercial/catalog");
 const { fullRoomPaths, fullRoleLinks, resolveFullRole, validRoomProof, roomState } = require("../commercial/full-room");
 const { createMysqlPool } = require("../db/mysql");
 
@@ -90,12 +90,21 @@ test("Full keeps the previous frame visible during slow and superseded Deck load
     window: { addEventListener: (event, handler) => { windowEvents[event] = handler; } },
     setTimeout: () => 1, clearTimeout() {}
   });
-  const change = (revision, path) => socketEvents["full:state"]({
-    status: path ? "live" : "ended", revision, serverNow: revision, endsAt: 10_000, path
+  const change = (revision, path, status = path ? "live" : "ended") => socketEvents["full:state"]({
+    status, revision, serverNow: revision, endsAt: 10_000, path
   });
   const report = (frame, data, fromOrigin = origin) => windowEvents.message({ source: frame.contentWindow, data, origin: fromOrigin });
+  change(0, null, "waiting");
   change(0, "/p_open");
   const initial = frames[0];
+  assert.equal(initial.inert, true);
+  report(initial, "immersa:full-welcome-open", "https://other.example");
+  assert.equal(initial.inert, true);
+  report(initial, "immersa:full-welcome-open");
+  assert.equal(initial.inert, false);
+  assert.equal(initial.classList.contains("full-frame-preparing"), false);
+  assert.equal(initial.dataset.slideReady, undefined);
+  assert.equal(nodes.fullStatus.hidden, true);
   report(initial, "immersa:full-slide-ready");
   change(1, "/p_wait");
   const slow = frames[0];
@@ -118,8 +127,8 @@ test("Full keeps the previous frame visible during slow and superseded Deck load
   assert.equal(frames.length, 0);
 });
 
-for (const source of ["annual", "standalone"]) test("Beta switches the same audience watcher for " + source + " Full", {
-  skip: !(process.env.IMMERSA_TEST_FULL_ROOM === "1" && commercialEnabled()),
+for (const source of ["annual", "standalone"]) test("the same audience watcher switches decks for " + source + " Full", {
+  skip: !(process.env.IMMERSA_TEST_FULL_ROOM === "1" && commercialFullEnabled()),
   timeout: 25_000
 }, async () => {
   const pool = createMysqlPool();

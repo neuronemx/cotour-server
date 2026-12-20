@@ -69,9 +69,9 @@
     if (!pendingFrame || event.source !== pendingFrame.contentWindow) return;
     if (event.data === "immersa:full-slide-error") {
       retry.hidden = false;
-    } else if (event.data === "immersa:full-slide-ready") {
+    } else if (event.data === "immersa:full-slide-ready" || (role === "audience" && event.data === "immersa:full-welcome-open")) {
       clearTimeout(pendingTimeout);
-      pendingFrame.dataset.slideReady = "true";
+      if (event.data === "immersa:full-slide-ready") pendingFrame.dataset.slideReady = "true";
       showFrame(pendingFrame);
       pendingFrame = null;
       retry.hidden = true;

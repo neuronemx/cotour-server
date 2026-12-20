@@ -651,7 +651,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     try {
       const result = await findActivePublicAudienceLink(publicId);
       if (result.error) return res.status(result.status).json({ error: result.error });
-      if (result.accessLink.commercialDemo) return res.sendStatus(404);
+      if (result.accessLink.commercialDemo || (!audienceWelcome && !result.accessLink.commercialFull)) return res.sendStatus(404);
       const deck = await findDeckForAccessLink(result.accessLink, deckDirs);
       if (!deck) return res.status(404).json({ error: 'Presentación no encontrada.' });
       return res.json(await audienceRegistration.register(result.accessLink.commercialFull?.registrationDeckId || deck.deckId, req.body || {}));
@@ -682,11 +682,11 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
         res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName('audience'), createRoleAccessValue({ accessLink: result.accessLink, deck, route: 'audience' }), req));
         const full = result.accessLink.commercialFull;
         const registration = full && await audienceRegistration?.config(full.registrationDeckId);
-        return res.type('html').send(injectPublicAudienceContext(html, result.accessLink, deck, '', Boolean(full && audienceWelcome), registration));
+        return res.type('html').send(injectPublicAudienceContext(html, result.accessLink, deck, '', Boolean(full && (audienceWelcome || audienceRegistration)), registration));
       }
       const accessLinks = await loadAccessLinks(storePath);
       const presentationSessionId = latestPresentationSessionId(accessLinks, result.accessLink.session_id);
-      const registration = await audienceRegistration?.config(deck.deckId);
+      const registration = audienceWelcome ? await audienceRegistration?.config(deck.deckId) : null;
       const html = await fs.promises.readFile(audienceIndexPath, 'utf8');
       res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName('audience'), createRoleAccessValue({ accessLink: result.accessLink, deck, route: 'audience' }), req));
       res.setHeader('Cache-Control', 'no-store');

@@ -74,6 +74,9 @@
       document.getElementById("audienceWelcomeDeck").textContent = config.title || "";
       dialog.addEventListener("cancel", event => event.preventDefault());
       dialog.showModal();
+      if (context.commercialFull && window.parent !== window) {
+        window.parent.postMessage("immersa:full-welcome-open", location.origin);
+      }
       title.focus();
       return new Promise(resolve => {
         function finish(record) {
