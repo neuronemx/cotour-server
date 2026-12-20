@@ -654,7 +654,8 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
       if (result.accessLink.commercialDemo || (!audienceWelcome && !result.accessLink.commercialFull)) return res.sendStatus(404);
       const deck = await findDeckForAccessLink(result.accessLink, deckDirs);
       if (!deck) return res.status(404).json({ error: 'Presentación no encontrada.' });
-      return res.json(await audienceRegistration.register(result.accessLink.commercialFull?.registrationDeckId || deck.deckId, req.body || {}));
+      const full = result.accessLink.commercialFull;
+      return res.json(await audienceRegistration.register(full?.registrationDeckId || deck.deckId, req.body || {}, full?.rehearsal ? full.roomId : undefined));
     } catch (error) {
       if (!error.statusCode) console.error('Unable to register audience', error);
       return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'No se pudo guardar el registro.' });

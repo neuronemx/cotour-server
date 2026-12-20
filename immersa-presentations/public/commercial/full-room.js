@@ -10,6 +10,7 @@
   const status = document.getElementById("fullStatus");
   const presentation = document.getElementById("fullPresentation");
   const retry = document.getElementById("fullSwitchRetry");
+  const rehearsal = document.getElementById("fullRehearsal");
   let visibleFrame = null;
   let pendingFrame = null;
   let pendingTimeout;
@@ -116,10 +117,14 @@
       openFrame(next.path, waitForFirstSlide);
     }
     state = next;
+    if (rehearsal) rehearsal.hidden = !next.rehearsal || next.status !== "live";
     if (next.status === "scheduled") {
-      status.textContent = "El evento empieza el " + new Date(next.startsAt).toLocaleString("es-MX") + ".";
+      status.textContent = role === "audience" || role === "screen"
+        ? "La presentación está por comenzar."
+        : (next.rehearsal ? "El ensayo está disponible a partir del " : "El evento empieza el ")
+          + new Date(next.startsAt).toLocaleDateString("es-MX") + ".";
     } else if (next.status === "ended") {
-      status.textContent = "El evento terminó.";
+      status.textContent = next.rehearsal ? "El ensayo terminó." : "El evento terminó.";
     } else if ((next.status === "waiting" || pendingFrame) && !visibleFrame) {
       status.textContent = control
         ? (next.deckIds.length ? "Activa un Deck para comenzar." : "Agrega los Decks del evento desde Home.")

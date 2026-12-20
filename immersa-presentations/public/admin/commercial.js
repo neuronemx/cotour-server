@@ -335,6 +335,14 @@
   const formatTime = (value) => new Date(value).toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short" });
   const formatDay = (value) => new Date(value).toLocaleDateString("es-MX", { dateStyle: "medium", timeZone: "UTC" });
   const startOfEventDate = (value) => new Date(value + "T00:00:00").toISOString();
+  const eventTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  function formatEventPeriod({ startsAt, endsAt, eventDate, eventDays, timeZone }) {
+    if (!eventDate) return formatTime(startsAt) + " a " + formatTime(endsAt);
+    const dates = new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeZone });
+    const start = dates.format(new Date(startsAt));
+    return eventDays === 1 ? start : start + " al " + dates.format(new Date(new Date(endsAt).getTime() - 1));
+  }
 
   function accountLabel(account) {
     return account.email ? [account.name, account.email].filter(Boolean).join(" · ") : account.workspaceId;
@@ -531,7 +539,7 @@
     const form = make("form", "", "commercial-row");
     const feedback = make("p");
     feedback.setAttribute("role", "status");
-    let { startsAt, endsAt } = event;
+    let { startsAt, endsAt, eventDate } = event;
     const label = make("label", "Nueva fecha de inicio");
     const startInput = make("input");
     startInput.type = "date";
@@ -544,7 +552,7 @@
     item.append(editor, feedback);
     editor.addEventListener("toggle", () => {
       if (!editor.open || save.disabled) return;
-      startInput.value = localDate(startsAt);
+      startInput.value = eventDate || localDate(startsAt);
       feedback.textContent = "";
     });
     form.addEventListener("submit", async (submission) => {
@@ -553,11 +561,13 @@
       save.disabled = true;
       feedback.textContent = "";
       try {
-        ({ startsAt, endsAt } = await request(url, "PUT", {
-          startsAt: startInput.value === localDate(startsAt) ? startsAt : startOfEventDate(startInput.value),
+        ({ startsAt, endsAt, eventDate } = await request(url, "PUT", {
+          ...(eventDate ? { eventDate: startInput.value } : {
+            startsAt: startInput.value === localDate(startsAt) ? startsAt : startOfEventDate(startInput.value)
+          }),
           expectedStartsAt: startsAt, expectedEndsAt: endsAt
         }));
-        dateLabel.textContent = formatTime(startsAt) + " a " + formatTime(endsAt);
+        dateLabel.textContent = formatEventPeriod({ ...event, startsAt, endsAt, eventDate });
         editor.open = false;
         feedback.dataset.error = "false";
         feedback.textContent = "Fecha guardada. Los enlaces siguen vigentes.";
@@ -579,8 +589,8 @@
     const submit = standaloneForm.querySelector("button");
     submit.disabled = standaloneSubmitting;
     const titleById = new Map(decks.map(({ id, title }) => [id, title]));
-    standaloneForm.elements.planId.replaceChildren(...fullPlans.map(({ id, name, connections, validityDays }) =>
-      option(id, name + " · " + connections + " conexiones · " + validityDays + " días")));
+    standaloneForm.elements.planId.replaceChildren(...fullPlans.map(({ id, name, connections }) =>
+      option(id, name + " · " + connections + " conexiones")));
     byId("standaloneFullDecks").replaceChildren(...decks.map(({ id, title }) => checkbox(title, false, (checked) => {
       if (checked) standaloneDecks.push(id);
       else standaloneDecks.splice(standaloneDecks.indexOf(id), 1);
@@ -590,7 +600,7 @@
     standaloneList.hidden = !fullEvents.length;
     standaloneList.replaceChildren(...fullEvents.map((event) => {
       const item = record(event.name, event.plan + " · " + event.connections + " conexiones");
-      const dates = make("span", formatTime(event.startsAt) + " a " + formatTime(event.endsAt), "commercial-record-detail commercial-record-event");
+      const dates = make("span", formatEventPeriod(event), "commercial-record-detail commercial-record-event");
       item.append(dates, renderRoleLinks(event.links));
       appendScheduleEditor(item, event, dates);
       return item;
@@ -612,7 +622,7 @@
       const name = fields.name.value;
       await request("/full/" + encodeURIComponent(workspaceId), "POST", {
         name, planId: fields.planId.value, deckIds: [...standaloneDecks],
-        startsAt: startOfEventDate(fields.eventDate.value)
+        eventDate: fields.eventDate.value, eventDays: fields.eventDays.valueAsNumber, timeZone: eventTimeZone
       });
       standaloneForm.reset();
       renderStandalone(await request(businessPath()));
@@ -657,7 +667,7 @@
           recordState(term.event ? "Asignado" : data.fullFeatures ? "Disponible para asignar" : "Incluido", term.event ? "active" : "pending"));
         eventInfo.append(actions);
         if (term.event && data.fullFeatures) {
-          const dates = make("span", formatTime(term.event.startsAt) + " a " + formatTime(term.event.endsAt), "commercial-record-detail");
+          const dates = make("span", formatEventPeriod(term.event), "commercial-record-detail");
           const eventDecks = (term.event.deckIds || [term.event.deckId]).filter(Boolean).map(titleFor).join(", ");
           eventInfo.append(dates, make("span", eventDecks || "Decks por agregar", "commercial-record-detail"));
           if (term.event.links) eventInfo.append(renderRoleLinks(term.event.links));
@@ -738,7 +748,7 @@
   }), "Contrato registrado.");
   submitBusiness(businessEvent, "/event", (fields) => ({
     startsOn: fields.startsOn.value, deckIds: selectedDecks,
-    startsAt: startOfEventDate(fields.eventDate.value)
+    eventDate: fields.eventDate.value, timeZone: eventTimeZone
   }), "Evento anual reservado. La cuenta puede preparar sus Decks desde Home.");
 
   seatForm.elements.startsOn.addEventListener("change", syncSeatForm);

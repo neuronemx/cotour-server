@@ -1,4 +1,5 @@
 const { createHash } = require("node:crypto");
+const { officialSessionCondition } = require("./commercial/full-room");
 
 function text(value) {
   return String(value || "").trim();
@@ -190,7 +191,7 @@ class PresentationMetricsRepository {
     return this.recordPollSnapshot({ presentationSessionId, snapshot, closedAt });
   }
 
-  async listDeckSessions(deckId, { includePulse = false } = {}) {
+  async listDeckSessions(deckId, { includePulse = false, includeRehearsals = false } = {}) {
     const [sessionRows] = await this.pool.execute(
       `SELECT ps.id, ps.source_session_id, ps.recording_started_at, ps.ended_at,
               TIMESTAMPDIFF(SECOND, ps.recording_started_at, COALESCE(ps.ended_at, CURRENT_TIMESTAMP(3))) AS duration_seconds,
@@ -207,6 +208,7 @@ class PresentationMetricsRepository {
               ) AS has_pulse` : ""}
        FROM presentation_sessions ps
        WHERE ps.deck_id = ? AND ps.recording_started_at IS NOT NULL
+       ${includeRehearsals ? "" : "AND " + officialSessionCondition("ps")}
        ORDER BY ps.recording_started_at DESC, ps.id DESC
        LIMIT 100`,
       [text(deckId)]
