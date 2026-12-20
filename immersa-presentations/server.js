@@ -73,7 +73,7 @@ const { BusinessBenefits } = require("./commercial/business-benefits");
 const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
 const { createCommercialRouter } = require("./commercial/http");
 const { TemporaryPermissions, TEMPORARY_PERMISSION_FEATURES } = require("./commercial/temporary-permissions");
-const { FULL_SESSION_ID, ROLE_CODES, fullSessionId, validRoomProof, roomState } = require("./commercial/full-room");
+const { FULL_SESSION_ID, FULL_REHEARSAL_PREFIX, ROLE_CODES, fullSessionId, validRoomProof, roomState } = require("./commercial/full-room");
 const { createBetterAuthCompatibilityBridge } = require("./auth/better-auth-bridge");
 const { createProfileHandlers } = require("./profile-api");
 const { createResendEmailSender } = require("./auth/resend-email");
@@ -307,7 +307,9 @@ const presentationMetricsHandlers = presentationMetricsRepository
 async function presentationCompletionFor(context, state, reason = "FINISHED") {
   const completedId = String(state?.completedPresentationSessionId || "");
   const sessions = completedId && presentationMetricsRepository
-    ? await presentationMetricsRepository.listDeckSessions(context.deckId)
+    ? await presentationMetricsRepository.listDeckSessions(context.deckId, {
+      includeRehearsals: context.sessionId?.startsWith(FULL_REHEARSAL_PREFIX)
+    })
     : [];
   const session = sessions.find((item) => item.id === completedId) || null;
   const pollResponses = (session?.polls || []).reduce((total, poll) => total + Number(poll.totalResponses || 0), 0);
@@ -1746,13 +1748,13 @@ async function sendHome(_req, res, next) {
     let html = await fs.promises.readFile(homeFile, "utf8");
     if (homePlansPreview) html = html.replace('id="billingModal"', 'id="billingModal" data-plan-preview="true"');
     if (commercialRepository) {
-      html = html.replace("</head>", '<link rel="stylesheet" href="/home/full-events.css?v=1"></head>');
+      html = html.replace("</head>", '<link rel="stylesheet" href="/home/full-events.css?v=2"></head>');
       html = html.replace("<!-- full-events -->", `<details id="homeFullEvents" class="event-invitations-panel" hidden>
         <summary>Mis eventos Full</summary>
         <button id="homeFullRefresh" type="button">Actualizar Decks</button>
         <div id="homeFullEventsList"></div>
       </details>
-      <script defer src="/home/full-events.js?v=1"></script>`);
+      <script defer src="/home/full-events.js?v=2"></script>`);
     }
     if (referralRepository) html = decorateReferralPage(html, "home");
     return res.type("html").send(html);
@@ -3337,9 +3339,10 @@ io.on("connection", (socket) => {
     let registration = null;
     if (role === "audience" && audienceRegistrationRepository && !currentCommercialDemo) {
       try {
-        const registrationDeck = fullLink?.commercialFull.registrationDeckId || joinedDeckId;
+        const full = fullLink?.commercialFull;
+        const registrationDeck = full?.registrationDeckId || joinedDeckId;
         const config = await audienceRegistrationRepository.config(registrationDeck);
-        registration = await audienceRegistrationRepository.verify(registrationDeck, audienceId, registrationToken);
+        registration = await audienceRegistrationRepository.verify(registrationDeck, audienceId, registrationToken, full?.rehearsal ? full.roomId : undefined);
         if (config.mode === "required" && !registration) {
           socket.emit("audience:registration_required", { message: "Completa el registro para entrar a esta presentación." });
           return socket.disconnect(true);

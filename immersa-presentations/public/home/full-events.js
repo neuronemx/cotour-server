@@ -22,19 +22,41 @@
     return result;
   }
 
-  function showEvent(event, decks) {
-    const section = node("section");
-    section.className = "home-full-event";
-    const heading = node("h3", event.name);
-    const time = node("p", formatter.format(new Date(event.startsAt)) + " a " + formatter.format(new Date(event.endsAt)));
+  function roleLinks(paths) {
     const links = node("div");
     links.className = "home-full-links";
     for (const [role, title] of Object.entries(labels)) {
       const link = node("a", title);
-      link.href = event.links[role];
+      link.href = paths[role];
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       links.append(link);
+    }
+    return links;
+  }
+
+  function showEvent(event, decks) {
+    const section = node("section");
+    section.className = "home-full-event";
+    const heading = node("h3", event.name);
+    const starts = new Date(event.startsAt);
+    const ends = new Date(event.endsAt);
+    let period = formatter.format(starts) + " a " + formatter.format(ends);
+    if (event.eventDate) {
+      const dates = new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeZone: event.timeZone });
+      period = event.eventDays === 1 ? dates.format(starts)
+        : dates.format(starts) + " al " + dates.format(new Date(ends.getTime() - 1));
+    }
+    section.append(heading, node("p", period), node("h4", "Evento oficial"), roleLinks(event.links));
+    if (event.rehearsalLinks) {
+      const rehearsal = node("details");
+      rehearsal.className = "home-full-rehearsal";
+      rehearsal.append(node("summary", "Ensayo privado"), roleLinks(event.rehearsalLinks));
+      section.append(rehearsal);
+    } else if (event.preparesAt) {
+      const preparation = new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeZone: event.timeZone });
+      section.append(node("p", "Preparación y ensayo a partir del " + preparation.format(new Date(event.preparesAt)) + "."));
+      return section;
     }
     const form = node("form");
     const fieldset = node("fieldset");
@@ -60,13 +82,14 @@
       const checkbox = node("input");
       checkbox.type = "checkbox";
       checkbox.checked = selected.has(id);
-      checkbox.disabled = id === active;
+      checkbox.disabled = id === active || id === event.rehearsalDeckId;
       checkbox.addEventListener("change", () => {
         if (checkbox.checked) selected.add(id);
         else selected.delete(id);
         renderInitial(initial.value);
       });
-      label.append(checkbox, document.createTextNode(" " + title + (id === active ? " (activo)" : "")));
+      const state = id === active ? " (activo)" : id === event.rehearsalDeckId ? " (en ensayo)" : "";
+      label.append(checkbox, document.createTextNode(" " + title + state));
       fieldset.append(label);
     }
     renderInitial(event.deckId);
@@ -94,7 +117,7 @@
         save.disabled = fieldset.disabled = initial.disabled = false;
       }
     });
-    section.append(heading, time, links, form);
+    section.append(form);
     return section;
   }
 

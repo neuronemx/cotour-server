@@ -3,9 +3,14 @@ const { createHmac, timingSafeEqual } = require("node:crypto");
 const ROLE_CODES = Object.freeze({ speaker: "s", stage: "b", screen: "p", audience: "a" });
 const FULL_ACCESS_TOKEN = /^a_cf([a-f0-9]{32})([sbpa])([a-f0-9]{32})$/;
 const FULL_PUBLIC_ID = /^p_cf([a-f0-9]{32})([a-f0-9]{32})$/;
-const FULL_SESSION_ID = /^full_[a-f0-9]{32}_\d+$/;
+const FULL_SESSION_ID = /^full(?:test)?_[a-f0-9]{32}_\d+$/;
+const FULL_REHEARSAL_PREFIX = "fulltest_";
 const ROOM_ID = /^[a-f0-9]{32}$/;
 const SECRET = /^[a-f0-9]{32}$/;
+
+function officialSessionCondition(alias) {
+  return `LEFT(${alias}.source_session_id, ${FULL_REHEARSAL_PREFIX.length}) <> '${FULL_REHEARSAL_PREFIX}'`;
+}
 
 function sign(row, purpose) {
   return createHmac("sha256", Buffer.from(row.event_room_secret, "hex")).update(purpose).digest("hex").slice(0, 32);
@@ -27,7 +32,7 @@ function validRoomProof(row, role, proof) {
 }
 
 function fullSessionId(row) {
-  return "full_" + row.event_room_id + "_" + row.event_room_revision;
+  return (row.rehearsal ? FULL_REHEARSAL_PREFIX : "full_") + row.event_room_id + "_" + row.event_room_revision;
 }
 
 function fullRoleLinks(row) {
@@ -37,7 +42,8 @@ function fullRoleLinks(row) {
     endsAt: row.event_ends_at.getTime(),
     registrationDeckId: row.event_registration_deck_id || row.event_deck_ids[0],
     welcomeKey: row.event_room_id,
-    roomPaths: fullRoomPaths(row)
+    roomPaths: fullRoomPaths(row),
+    ...(row.rehearsal ? { rehearsal: true } : {})
   };
   return Object.fromEntries(Object.entries(ROLE_CODES).map(([role, code]) => [role, {
     role, active: true, deck_id: row.event_deck_id, session_id: fullSessionId(row), commercialFull: snapshot,
@@ -65,6 +71,7 @@ function roomState(row, role, now = Date.now()) {
   return {
     status: links ? "live" : live ? "waiting" : now < startsAt ? "scheduled" : "ended",
     startsAt, endsAt, serverNow: now, revision: row.event_room_revision, deckListRevision: row.event_deck_list_revision ?? 0,
+    ...(row.rehearsal ? { rehearsal: true } : {}),
     path: links ? (role === "audience" ? "/" + links.audience.public_id : "/" + role + "/" + links[role].access_token) : null,
     ...(control ? {
       deckIds: row.event_deck_ids, deckId: row.event_deck_id, audiencePath: fullRoomPaths(row).audience
@@ -72,5 +79,5 @@ function roomState(row, role, now = Date.now()) {
   };
 }
 
-module.exports = { ROLE_CODES, ROOM_ID, FULL_ACCESS_TOKEN, FULL_PUBLIC_ID, FULL_SESSION_ID, fullRoomPaths, validRoomProof,
-  fullSessionId, fullRoleLinks, resolveFullRole, roomState };
+module.exports = { ROLE_CODES, ROOM_ID, FULL_ACCESS_TOKEN, FULL_PUBLIC_ID, FULL_SESSION_ID, FULL_REHEARSAL_PREFIX, fullRoomPaths, validRoomProof,
+  fullSessionId, fullRoleLinks, resolveFullRole, roomState, officialSessionCondition };

@@ -103,7 +103,8 @@ test("database schema preserves Q&A and Speaker metrics storage contracts", asyn
     "054_slide_downloads.sql",
     "055_commercial_deck_permissions.sql",
     "056_commercial_account_permissions.sql",
-    "057_presentation_shop_simulations.sql"
+    "057_presentation_shop_simulations.sql",
+    "058_commercial_full_rehearsals.sql"
   ]);
   const schema = (await Promise.all(files.map((file) => fs.promises.readFile(path.join(migrationsDir, file), "utf8")))).join("\n");
   assert.match(schema, /ENGINE=InnoDB/g);
@@ -197,7 +198,8 @@ test("migration runner serializes and records pending SQL files", async () => {
     "054_slide_downloads.sql",
     "055_commercial_deck_permissions.sql",
     "056_commercial_account_permissions.sql",
-    "057_presentation_shop_simulations.sql"
+    "057_presentation_shop_simulations.sql",
+    "058_commercial_full_rehearsals.sql"
   ]);
   const recorded = calls.filter((call) => call.kind === "execute").map((call) => call.values[0]);
   assert.deepEqual(recorded, result.executed);
