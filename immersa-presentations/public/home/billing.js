@@ -75,6 +75,7 @@
   }
 
   const priceFormat = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
+  const monthlyEquivalentFormat = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const money = (centavos) => priceFormat.format(Math.max(0, Number(centavos) || 0) / 100);
   const foundersDateFormat = new Intl.DateTimeFormat("es-MX", { dateStyle: "long", timeZone: "America/Mexico_City" });
   const date = (value) => value ? new Intl.DateTimeFormat("es-MX", { dateStyle: "long" }).format(new Date(value)) : "";
@@ -284,10 +285,11 @@
         priceMarkup = `<div class="billing-hero-price"><span class="billing-price-amount">${money(amount)}</span><span class="billing-price-suffix">por 7 días</span></div><div class="billing-price-secondary">Acceso completo durante 7 días</div>`;
       } else if (interval === "annual") {
         const savings = offer === "founders" ? annualOfficialAmount - amount : 0;
-        const annualDetail = savings > 0
-          ? `Precio regular <s class="billing-price-official">${money(annualOfficialAmount)}</s>`
-          : "Un pago al año";
-        priceMarkup = `<div class="billing-hero-price"><span class="billing-price-amount">${money(amount)}</span><span class="billing-price-suffix">/año</span></div><div class="billing-price-secondary">${annualDetail}</div>`;
+        const monthlyEquivalent = monthlyEquivalentFormat.format(amount / 100 / 12);
+        const regularPrice = savings > 0
+          ? `<div class="billing-price-secondary">Precio regular <s class="billing-price-official">${money(annualOfficialAmount)}</s></div>`
+          : "";
+        priceMarkup = `<div class="billing-hero-price"><span class="billing-price-amount">${monthlyEquivalent}</span><span class="billing-price-suffix">/mes</span></div><div class="billing-price-secondary">Un pago anual de <strong>${money(amount)}</strong></div>${regularPrice}`;
         if (savings > 0) {
           const savingsIcon = plan === "SPEAKER_PRO"
             ? `<svg class="billing-founder-sparkle" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M12 3l1.8 5.4L19 10l-5.2 1.6L12 17l-1.8-5.4L5 10l5.2-1.6L12 3z"/></svg>`
