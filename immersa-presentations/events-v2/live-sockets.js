@@ -9,7 +9,7 @@ const KNOWLEDGE_COMMANDS = Object.freeze(Object.fromEntries(['open', 'start', 'f
 const RAFFLE_COMMANDS = Object.freeze(Object.fromEntries(['configure_key', 'open', 'enter', 'submit_poll_response', 'close_entries', 'draw', 'reveal', 'close', 'reset_winners'].map(command => [`events:raffle:${command}`, command])));
 const GAME_COMMANDS = Object.freeze(Object.fromEntries(['configure', 'start_queue', 'skip', 'end', 'start', 'pause', 'resume', 'team_names', 'join_team', 'input'].map(command => [`events:game:${command}`, command])));
 const NAMES = ['events:live:join', 'events:live:snapshot', ...Object.keys(COMMANDS)];
-function createLiveSocketAdapter({ namespace, grants, runtime, polls = null, qna = null, knowledge = null, raffles = null, games = null, time = null, av = null, slides = null, lifecycle = null, credentials, enabled, disconnect }) {
+function createLiveSocketAdapter({ namespace, grants, runtime, polls = null, qna = null, knowledge = null, raffles = null, games = null, time = null, av = null, slides = null, lifecycle = null, impacts = null, credentials, enabled, disconnect }) {
   const bindings = new WeakMap();
   function valid(payload, fields) {
     return payload && typeof payload === 'object' && !Array.isArray(payload)
@@ -22,7 +22,7 @@ function createLiveSocketAdapter({ namespace, grants, runtime, polls = null, qna
     if (knowledge) await knowledge.operate(grants, credentials.get(socket), liveId, 'tick');
     if (raffles) await raffles.operate(grants, credentials.get(socket), liveId, 'tick');
     if (av) await av.operate(grants, credentials.get(socket), liveId, 'tick');
-    await runtime.deliver(grants, credentials.get(socket), liveId, async (snapshot, context, db, prepared) => {
+    return runtime.deliver(grants, credentials.get(socket), liveId, async (snapshot, context, db, prepared) => {
       if (!socket.connected || !enabled()) throw new Error('LIVE_ACCESS_DENIED');
       const questionState = qna ? await qna.projection(context, db, liveId, prepared) : null;
       const poll = polls ? await polls.projection(context, db, liveId, prepared) : null;
@@ -41,6 +41,7 @@ function createLiveSocketAdapter({ namespace, grants, runtime, polls = null, qna
       if (timing) socket.emit('events:time:state', timing);
       if (media) socket.emit('events:av:state', media);
       if (typeof ack === 'function') ack({ ok: true, snapshot: projectionKind === 'av' ? media : projectionKind === 'game' ? game : projectionKind === 'time' ? timing : projectionKind === 'raffle' ? raffle : projectionKind === 'knowledge' ? activity : projectionKind === 'qna' ? questionState : projectionKind === 'poll' ? poll : snapshot });
+      return { context, activityId: prepared.activityId };
     });
   }
   async function review(socket) {
@@ -108,7 +109,10 @@ function createLiveSocketAdapter({ namespace, grants, runtime, polls = null, qna
         || (bindings.has(socket) && bindings.get(socket) !== payload.liveSessionId)) throw new Error('LIVE_ACCESS_DENIED');
       await runtime.operate(grants, credentials.get(socket), payload.liveSessionId);
       bindings.set(socket, payload.liveSessionId);
-      await deliver(socket, ack);
+      const admission = await deliver(socket, ack);
+      if (impacts && admission?.context.kind === 'PARTICIPANT') {
+        void impacts.observe(admission.context, { activityId: admission.activityId });
+      }
     });
     handler('events:live:snapshot', async (payload, ack) => {
       if (!valid(payload, []) || !bindings.has(socket)) throw new Error('LIVE_ACCESS_DENIED');

@@ -10,7 +10,7 @@ const { attachMediaRoutes } = require('./media-http');
 const { EventDeckCheckService } = require('./deck-check-service');
 const { EventDeckConfigurationService } = require('./deck-configuration');
 
-function createEventDomainRouter({ repository, requireAccount, requirePlatformAdmin, enabled = false, grants = null, grantSockets = null, reports = null, deckPreparations = null, deckTranslations = null, media = null, images = null }) {
+function createEventDomainRouter({ repository, requireAccount, requirePlatformAdmin, enabled = false, grants = null, grantSockets = null, reports = null, deckPreparations = null, deckTranslations = null, media = null, images = null, impacts = null }) {
   const router = express.Router();
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -49,6 +49,7 @@ function createEventDomainRouter({ repository, requireAccount, requirePlatformAd
   router.patch('/platform/organizations/:orgId', requirePlatformAdmin, handle((req, actor) => repository.setCreationEnabled(actor, req.params.orgId, req.body.createEventsEnabled), ['createEventsEnabled']));
   router.get('/organizations', handle((_req, actor) => repository.listOrganizations(actor)));
   router.get('/organizations/:orgId', handle((req, actor) => repository.getOrganization(actor, req.params.orgId)));
+  if (impacts) router.get('/organizations/:orgId/impact-balance', handle((req, actor) => impacts.balance(actor, req.params.orgId)));
   router.put('/organizations/:orgId/members/:userId', handle(revalidate((req, actor) => repository.setOrganizationMember(actor, req.params.orgId, req.params.userId, req.body.role)), ['role']));
   router.delete('/organizations/:orgId/members/:userId', handle(revalidate((req, actor) => repository.setOrganizationMember(actor, req.params.orgId, req.params.userId, null))));
   router.post('/organizations/:orgId/events', handle((req, actor) => repository.createEvent(actor, req.params.orgId, req.body), ['title', 'slug', 'timezone'], 201));

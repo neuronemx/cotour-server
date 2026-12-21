@@ -28,7 +28,7 @@ function setGrantCookie(res, grantId, token) {
   // revives expired/revoked links. No browser renewal can extend that window.
   res.cookie(cookieName(grantId), token, { secure: true, httpOnly: true, sameSite: 'strict', path: '/', maxAge: 400 * 24 * 60 * 60 * 1000 });
 }
-function createGrantAccessRouter({ grants, lifecycle = null, grantSockets = null, enabled = () => false }) {
+function createGrantAccessRouter({ grants, lifecycle = null, grantSockets = null, impacts = null, enabled = () => false }) {
   const router = express.Router();
   router.use(['/access', '/public'], (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -69,6 +69,10 @@ function createGrantAccessRouter({ grants, lifecycle = null, grantSockets = null
     // Long registration secret exists only in the HttpOnly cookie, never in JS.
     return registration.session;
   }, ['name'], 201));
+  if (impacts) router.post('/access/:eventId/:grantId/program', requireOrigin, handle(req => {
+    if (Object.keys(req.query).length) throw new EventAccessError('INVALID_INPUT', 400);
+    return impacts.program(grants, { ...req.params, token: browserToken(req.headers, req.params.grantId) });
+  }, []));
   if (lifecycle) {
     const credential = req => {
       if (Object.keys(req.query).length) throw new EventAccessError('INVALID_INPUT', 400);

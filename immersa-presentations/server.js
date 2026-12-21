@@ -60,6 +60,7 @@ const { EventGrantRepository } = require("./events-v2/grant-repository");
 const { createGrantAccessRouter } = require("./events-v2/grant-http");
 const { createEventConsolePages } = require("./events-v2/console-http");
 const { createEventGrantSockets } = require("./events-v2/grant-sockets");
+const { EventImpactPilot } = require("./events-v2/impact-pilot");
 const { EventLiveRuntime } = require("./events-v2/live-runtime");
 const { EventLifecycle } = require("./events-v2/lifecycle");
 const { EventPollRuntime } = require("./events-v2/poll-runtime");
@@ -190,6 +191,8 @@ eventHubRepository = lifecyclePool ? new EventHubRepository(lifecyclePool) : nul
 const eventDomainRepository = lifecyclePool ? new EventDomainRepository(lifecyclePool) : null;
 const legacyEventBoundary = lifecyclePool ? new LegacyEventBoundary(lifecyclePool) : null;
 const eventGrantRepository = eventDomainRepository ? new EventGrantRepository(eventDomainRepository) : null;
+const eventImpacts = eventDomainRepository && process.env.IMMERSA_EVENTS_IMPACT_PILOT === "true"
+  ? new EventImpactPilot({ domain: eventDomainRepository }) : null;
 const eventGrantsEnabled = () => process.env.IMMERSA_EVENTS_V2_ENABLED === "true" && betterAuthCompatibilityBridge.enabled;
 const eventDeckPreparations = eventDomainRepository ? new EventDeckPreparationService({
   domain: eventDomainRepository, enabled: eventGrantsEnabled,
@@ -231,7 +234,7 @@ const eventAVRuntime = new EventAVRuntime({ liveRuntime: eventLiveRuntime, readA
 const eventReportsRepository = eventDomainRepository ? new EventReportsRepository({ domain: eventDomainRepository, enabled: eventGrantsEnabled }) : null;
 const eventLifecycle = eventGrantRepository ? new EventLifecycle({ grants: eventGrantRepository, runtime: eventLiveRuntime, content: eventApprovedContent,
   engines: [eventPollRuntime, eventKnowledgeRuntime, eventRaffleRuntime, eventGameRuntime, eventTimeRuntime, eventAVRuntime] }) : null;
-const eventGrantSockets = createEventGrantSockets({ io, grants: eventGrantRepository, enabled: eventGrantsEnabled, runtime: eventLiveRuntime, polls: eventPollRuntime, qna: eventQnaRuntime, knowledge: eventKnowledgeRuntime, raffles: eventRaffleRuntime, games: eventGameRuntime, time: eventTimeRuntime, av: eventAVRuntime, slides: eventSlidesRuntime, lifecycle: eventLifecycle });
+const eventGrantSockets = createEventGrantSockets({ io, grants: eventGrantRepository, enabled: eventGrantsEnabled, runtime: eventLiveRuntime, polls: eventPollRuntime, qna: eventQnaRuntime, knowledge: eventKnowledgeRuntime, raffles: eventRaffleRuntime, games: eventGameRuntime, time: eventTimeRuntime, av: eventAVRuntime, slides: eventSlidesRuntime, lifecycle: eventLifecycle, impacts: eventImpacts });
 const eventHubLoadTestFootprint = lifecyclePool ? new EventHubLoadTestFootprint(lifecyclePool) : null;
 const eventHubAdminInteractions = eventHubRepository ? new EventHubAdminInteractions({ io, repository: eventHubRepository }) : null;
 const billingHandlers = billingRuntime.handlers;
@@ -1109,12 +1112,12 @@ app.use('/api/events-v2',createEventInteractionImageRouter({grants:eventGrantRep
 app.use("/api/events-v2", createEventRehearsalRouter({ rehearsal: eventRehearsal, enabled: eventGrantsEnabled }));
 app.use("/api/events-v2", createEventSlidesRouter({ grants: eventGrantRepository, slides: eventSlidesRuntime, enabled: eventGrantsEnabled }));
 app.use("/api/events-v2", createEventAssetRouter({ grants: eventGrantRepository, av: eventAVRuntime, enabled: eventGrantsEnabled }));
-app.use("/api/events-v2", createGrantAccessRouter({ grants: eventGrantRepository, lifecycle: eventLifecycle, grantSockets: eventGrantSockets, enabled: eventGrantsEnabled }));
+app.use("/api/events-v2", createGrantAccessRouter({ grants: eventGrantRepository, lifecycle: eventLifecycle, grantSockets: eventGrantSockets, impacts: eventImpacts, enabled: eventGrantsEnabled }));
 app.use("/api/events-v2", createEventDomainRouter({
   repository: eventDomainRepository, requireAccount: betterAuthCompatibilityBridge.requireApiAuth(),
   requirePlatformAdmin: requireImmersaAdmin,
   grants: eventGrantRepository, grantSockets: eventGrantSockets, reports: eventReportsRepository, deckPreparations: eventDeckPreparations, deckTranslations: eventDeckTranslations, media: eventMedia, images: eventImages,
-  enabled: eventGrantsEnabled
+  impacts: eventImpacts, enabled: eventGrantsEnabled
 }));
 app.use("/decks/:deckId/locales/en", async (req, res, next) => {
   const deckId = String(req.params.deckId || "");

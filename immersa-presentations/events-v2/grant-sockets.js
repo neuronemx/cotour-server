@@ -15,13 +15,13 @@ function sameOriginHandshake(socket) {
     && headers['sec-fetch-dest'] === 'empty';
 }
 
-function createEventGrantSockets({ io, grants, enabled = () => false, reviewIntervalMs = 5000, runtime = null, polls = null, qna = null, knowledge = null, raffles = null, games = null, time = null, av = null, slides = null, lifecycle = null }) {
+function createEventGrantSockets({ io, grants, enabled = () => false, reviewIntervalMs = 5000, runtime = null, polls = null, qna = null, knowledge = null, raffles = null, games = null, time = null, av = null, slides = null, lifecycle = null, impacts = null }) {
   const namespace = io.of('/events-v2');
   const credentials = new WeakMap();
   let reviewPromise = null;
   const accessError = () => Object.assign(new Error('EVENT_ACCESS_DENIED'), { data: { code: 'EVENT_ACCESS_DENIED' } });
   const disconnect = socket => { socket.emit('events:access_denied', { code: 'EVENT_ACCESS_DENIED' }); socket.disconnect(true); };
-  const live = runtime && createLiveSocketAdapter({ namespace, grants, runtime, polls, qna, knowledge, raffles, games, time, av, slides, lifecycle, credentials, enabled, disconnect });
+  const live = runtime && createLiveSocketAdapter({ namespace, grants, runtime, polls, qna, knowledge, raffles, games, time, av, slides, lifecycle, impacts, credentials, enabled, disconnect });
   async function reviewSocket(socket) {
     try {
       if (!enabled() || !grants) throw accessError();
