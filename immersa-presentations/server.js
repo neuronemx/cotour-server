@@ -431,6 +431,7 @@ async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) 
   if (isSystemDemoDeckId(deckId)) return featureAccessForPlan("SPEAKER_PRO");
   const access = await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
   if (!businessBenefits || !deckId || access.adjustmentRequired) return access;
+  if (access.betaDemo && !link?.commercialFull) return access;
   const event = link?.commercialFull || await businessBenefits.activeEvent(deckId, { legacyOnly: live });
   if (event) return {
     ...productFeatureAccess(event),
@@ -447,7 +448,7 @@ async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) 
 
 async function getStageFeatureAccess(deckId, link = null) {
   const { individualMedia, individualPulse, ...access } = await getDeckFeatureAccess(deckId, { live: true, link });
-  if (link?.commercialFull) return access;
+  if (link?.commercialFull || access.betaDemo) return access;
   const stageControl = await eventHubRepository?.getStageControlForDeck(deckId);
   if (!stageControl) {
     const legacyMedia = access.commercialEvent || access.commercialBusiness ? null : individualMediaDefaults;
@@ -645,6 +646,7 @@ function sponsorAccessDenied(res) {
   });
 }
 async function deckSponsorsAvailable(deckId) {
+  if ((await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId)).betaDemo) return true;
   const event = await businessBenefits?.activeEvent(deckId);
   const product = event || await businessBenefits?.activeSeat(deckId);
   return product ? product.capabilities[SPONSORS] === true : sponsorsAvailable(deckId);
@@ -660,6 +662,7 @@ const brandMentionRuntime = new BrandMentionRuntime({
   recordEvent: (...args) => presentationMetricsRepository?.recordBannerEvent(...args),
   sponsorsAvailable: (sourceId, context) => {
     const session = sessions.get(context?.roomKey);
+    if (session?.betaDemo && sourceId === session.deckId) return true;
     const event = session?.commercialEventAccess;
     const business = session?.commercialBusinessAccess;
     if (event && event.commercialEvent.endsAt > Date.now() && sourceId === session.deckId) {
@@ -3233,16 +3236,16 @@ io.on("connection", (socket) => {
     }
     if (fullLink && !access.commercialEvent) return socket.disconnect(true);
     const scoped = access.commercialEvent || access.commercialBusiness;
-    if (scoped && !fullLink) {
+    if ((scoped || access.betaDemo) && !fullLink) {
       const token = String(liveShopToken || "");
       const resolved = role === "audience" && token.startsWith("p_")
         ? await accessLinkHandlers.resolvePublicAudienceLink(token)
         : await accessLinkHandlers.resolveRoleLink(token, linkRole);
       if (resolved?.deck.deckId !== joinedDeckId || resolved?.accessLink.session_id !== joinedSessionId
-        || (currentRoomKey && currentRoomKey !== joinedRoomKey) || scoped.endsAt <= Date.now()) {
+        || (currentRoomKey && currentRoomKey !== joinedRoomKey) || scoped?.endsAt <= Date.now()) {
         return socket.disconnect(true);
       }
-    } else if (!scoped && (currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness)) {
+    } else if (!scoped && (currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness || currentFeatureAccess.betaDemo)) {
       return socket.disconnect(true);
     }
     if (scoped) {
@@ -3274,6 +3277,7 @@ io.on("connection", (socket) => {
     }
     session = getSession(joinedSessionId, joinedDeckId);
     if (currentCommercialDemo) session.commercialDemo = currentCommercialDemo;
+    session.betaDemo = access.betaDemo === true;
     if (currentFeatureAccess.commercialEvent) session.commercialEventAccess = currentFeatureAccess;
     session.commercialBusinessAccess = currentFeatureAccess.commercialBusiness ? currentFeatureAccess : null;
     session.temporaryMedia = currentFeatureAccess.temporaryMediaUntil
@@ -3303,7 +3307,7 @@ io.on("connection", (socket) => {
     }
     let brandSourceId = joinedDeckId;
     let brandSourceResolved = true;
-    if (!currentCommercialDemo && (role === "audience" || commercialCapabilities.active)) {
+    if (!currentCommercialDemo && !access.betaDemo && (role === "audience" || commercialCapabilities.active)) {
       try {
         const liveEvent = await eventHubRepository?.getLiveEventForDeck(joinedDeckId);
         if (liveEvent?.event_workspace_id) brandSourceId = `event:${liveEvent.event_workspace_id}`;
@@ -3312,7 +3316,7 @@ io.on("connection", (socket) => {
         console.error("Unable to resolve Event Hub brands", error);
       }
     }
-    if (!currentCommercialDemo && !scoped && commercialCapabilities.active) {
+    if (!currentCommercialDemo && !scoped && !access.betaDemo && commercialCapabilities.active) {
       const allowed = brandSourceResolved && sponsorsAvailable(brandSourceId);
       currentFeatureAccess = {
         ...currentFeatureAccess,

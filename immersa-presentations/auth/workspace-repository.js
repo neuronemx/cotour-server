@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const { PLAN_LIMITS, getPlanLimits, summarizePlanUsage, assertCanReserveDeck, assertCanReplaceDeck } = require("./plan-limits");
 const { CAPABILITIES, normalizePlan } = require("./plan-features");
+const { betaDemoAccount } = require("./commercial-capabilities");
 const { commercialEnabled, FLOATING_VIDEO, FX } = require("../commercial/catalog");
 const { CommercialRepository } = require("../commercial/repository");
 const { BusinessBenefits } = require("../commercial/business-benefits");
@@ -81,6 +82,7 @@ class WorkspaceRepository {
   constructor(pool, { env = process.env, preserveImpact } = {}) {
     if (!pool) throw new Error("A MySQL pool is required for Immersa workspaces");
     this.pool = pool;
+    this.env = env;
     this.preserveImpact = preserveImpact;
     this.commercialCatalog = commercialEnabled(env) ? new CommercialRepository(pool) : null;
     this.businessBenefits = this.commercialCatalog ? new BusinessBenefits(pool, this.commercialCatalog) : null;
@@ -184,9 +186,11 @@ class WorkspaceRepository {
 
   async getDeckPlanState(deckId) {
     const [rows] = await this.pool.execute(
-      `SELECT w.plan, w.pending_plan, w.pending_plan_deadline_at, w.individual_connection_terms
+      `SELECT w.plan, w.pending_plan, w.pending_plan_deadline_at, w.individual_connection_terms,
+              u.id AS owner_id, u.email AS owner_email, u.emailVerified AS owner_email_verified
        FROM decks d
        INNER JOIN workspaces w ON w.id = d.workspace_id
+       LEFT JOIN \`user\` u ON u.id = w.personal_owner_user_id
        WHERE d.deck_id = ?
        LIMIT 1`,
       [String(deckId)]
@@ -202,6 +206,8 @@ class WorkspaceRepository {
     return {
       plan: String(row.plan).trim().toUpperCase(),
       adjustmentRequired: Boolean(row.pending_plan && deadline && deadline <= Date.now()),
+      ...(betaDemoAccount({ id: row.owner_id, email: row.owner_email, emailVerified: row.owner_email_verified }, this.env)
+        ? { betaDemo: true } : {}),
       ...(audience === undefined ? {} : { individualAudienceLimit: audience }),
       ...(individualMedia ? { individualMedia } : {}),
       ...(typeof individualPulse === "boolean" ? { individualPulse } : {})

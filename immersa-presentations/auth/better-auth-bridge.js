@@ -1,6 +1,8 @@
 const { createMysqlPool } = require("../db/mysql");
 const { createResendEmailSender } = require("./resend-email");
 const { featureAccessForPlan } = require("./plan-features");
+const { betaDemoAccount } = require("./commercial-capabilities");
+const { betaAccountFeatureAccess } = require("../commercial/catalog");
 
 const UNVERIFIED_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const DOWNGRADE_NOTIFICATION_INTERVAL_MS = 15 * 60 * 1000;
@@ -186,7 +188,9 @@ function createBetterAuthCompatibilityBridge(options = {}) {
       userId: req.accountContext.user.id,
       workspaceId: req.accountContext.workspace.id
     });
-    return { ...usage, ...featureAccessForPlan(usage.plan) };
+    const access = featureAccessForPlan(usage.plan);
+    const betaDemo = !usage.pendingDowngrade?.adjustmentRequired && betaDemoAccount(req.accountContext.user, env);
+    return { ...usage, ...(betaDemo ? betaAccountFeatureAccess(access, env) : access) };
   }
 
   async function listAdminAccounts() {
@@ -230,7 +234,10 @@ function createBetterAuthCompatibilityBridge(options = {}) {
     const runtime = await initialize();
     const state = await runtime.workspaces.getDeckPlanState(deckId);
     const access = featureAccessForPlan(state?.adjustmentRequired ? "FREE" : state?.plan);
-    return { ...access, adjustmentRequired: false, ...state };
+    const deckAccess = { ...access, adjustmentRequired: false, ...state };
+    if (!deckAccess.betaDemo) return deckAccess;
+    if (!deckAccess.adjustmentRequired) return betaAccountFeatureAccess(deckAccess, env);
+    return { ...deckAccess, betaDemo: false };
   }
 
   async function listDeckIdsForStorageSync(req) {

@@ -195,6 +195,21 @@ function demoFeatureAccess(snapshot) {
   };
 }
 
+function betaAccountFeatureAccess(access, env = process.env) {
+  const demo = featureAccessForPlan("DEMO");
+  const capabilities = {
+    ...demo.capabilities,
+    ...DEMO_BETA_CAPABILITIES,
+    [CAPABILITIES.PULSE]: env.IMMERSA_PULSE_ENABLED !== "false"
+  };
+  return {
+    ...access,
+    betaDemo: true,
+    capabilities: { ...access.capabilities, ...capabilities },
+    features: { ...access.features, ...demo.features, ...capabilities }
+  };
+}
+
 function canUsePing(access) {
   if (access?.adjustmentRequired) return false;
   if (access?.commercialBusiness || access?.commercialEvent || access?.commercialDemo) {
@@ -228,5 +243,5 @@ function planOverview(catalog, assignedBusiness, accountPlan = "FREE") {
 
 module.exports = {
   baseCatalog: validateCatalog(baseCatalog), applyBusinessQuotaDefaults, availableDemos, availableFullPlans, catalogError, commercialEnabled,
-  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, canUsePing, demoFeatureAccess, demoSnapshot, planOverview, productFeatureAccess, validateCatalog
+  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, betaAccountFeatureAccess, canUsePing, demoFeatureAccess, demoSnapshot, planOverview, productFeatureAccess, validateCatalog
 };
