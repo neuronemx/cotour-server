@@ -35,6 +35,7 @@
   const closeButton = document.getElementById("billingClose");
   const plansRoot = document.getElementById("billingPlans");
   const founderPolicy = document.getElementById("billingFounderPolicy");
+  const founderDeadline = document.getElementById("billingFounderDeadline");
   const notice = document.getElementById("billingNotice");
   let portalButton = document.getElementById("billingPortal");
   const invoiceOpenButton = document.getElementById("billingInvoiceOpen");
@@ -58,11 +59,10 @@
   const secondaryLinks = document.querySelector(".billing-secondary-links");
 
   const intervalButtons = [...document.querySelectorAll("[data-billing-interval]")];
-  const currencyButtons = [...document.querySelectorAll("[data-billing-currency]")];
   let state = null;
   let planOptions = null;
   let interval = "annual";
-  let currency = "mxn";
+  const currency = "mxn";
   const isEventPass = () => interval === "week";
   let invoices = [];
   let pendingPlanChange = null;
@@ -74,12 +74,9 @@
     modal.style.setProperty("--billing-header-offset", Math.max(0, Math.ceil(headerBottom)) + "px");
   }
 
-  const money = (centavos) => new Intl.NumberFormat(currency === "usd" ? "en-US" : "es-MX", {
-    style: "currency", currency: currency.toUpperCase(), maximumFractionDigits: 0
-  }).format(Math.max(0, Number(centavos) || 0) / 100);
-  const moneyMonthly = (centavos) => new Intl.NumberFormat(currency === "usd" ? "en-US" : "es-MX", {
-    style: "currency", currency: currency.toUpperCase(), maximumFractionDigits: 0
-  }).format(Math.max(0, Number(centavos) || 0) / 100 / 12);
+  const priceFormat = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
+  const money = (centavos) => priceFormat.format(Math.max(0, Number(centavos) || 0) / 100);
+  const foundersDateFormat = new Intl.DateTimeFormat("es-MX", { dateStyle: "long", timeZone: "America/Mexico_City" });
   const date = (value) => value ? new Intl.DateTimeFormat("es-MX", { dateStyle: "long" }).format(new Date(value)) : "";
   const label = (plan) => String(plan || "FREE").replace(/_/g, " ");
 
@@ -111,12 +108,18 @@
     return portalButton;
   }
 
-  function selectedOffer() {
-    return state?.foundersAvailable && interval === "annual" ? "founders" : "official";
+  function activeSubscription() {
+    return ["active", "past_due"].includes(state?.subscription?.status) ? state.subscription : null;
   }
 
-  function currencyAvailable(code = currency) {
-    return Boolean(state?.currencies?.find((entry) => String(entry.code).toLowerCase() === code)?.available);
+  function selectedOffer() {
+    const endsAt = Date.parse(state?.foundersOfferEndsAt);
+    return state?.foundersAvailable && Date.now() < endsAt && interval === "annual" && !activeSubscription()
+      ? "founders" : "official";
+  }
+
+  function currencyAvailable() {
+    return Boolean(state?.currencies?.find((entry) => String(entry.code).toLowerCase() === currency)?.available);
   }
 
   function closePlanChangeConfirmation() {
@@ -142,12 +145,14 @@
 
   function openPlanChangeConfirmation(plan, button) {
     if (!state?.subscription || !changeConfirm) return;
-    const amount = state.plans?.[currency]?.[plan]?.[interval]?.[selectedOffer()];
+    const amount = state.plans?.[currency]?.[plan]?.[interval]?.official;
     const period = interval === "annual" ? "Anual" : "Mensual";
     const timing = planChangeTiming(plan);
     pendingPlanChange = { plan, button };
     changeConfirmTitle.textContent = "Cambiar a " + label(plan);
-    changeConfirmSummary.textContent = label(plan) + " · " + period + " · " + money(amount);
+    const subscriptionCurrency = String(state.subscription.currency || currency).toLowerCase();
+    changeConfirmSummary.textContent = label(plan) + " · " + period
+      + (subscriptionCurrency === currency ? " · " + money(amount) : "");
     if (timing === "period_end") {
       changeConfirmCharge.textContent = "El cambio quedará programado para el final de tu periodo actual. No habrá un cobro inmediato.";
       changeConfirmCard.textContent = "Conservarás tu plan actual hasta esa fecha. Stripe mostrará la fecha exacta y IMMERSA no eliminará tus Decks.";
@@ -204,20 +209,6 @@
     plansRoot.appendChild(card);
   }
 
-  function renderPlanPreview() {
-    plansRoot.replaceChildren();
-    for (const plan of ["FREE", "SPEAKER", "SPEAKER_PRO"]) {
-      const card = document.createElement("article");
-      card.className = plan === "SPEAKER_PRO" ? "billing-plan is-pro" : "billing-plan";
-      const tier = plan === "SPEAKER_PRO" ? "pro" : plan.toLowerCase();
-      const features = plan === "FREE" ? freePlanFeatures() : planFeatures(plan);
-      const status = planOptions.currentPlan === plan ? '<p class="billing-preview-current">Plan actual</p>' : "";
-      card.innerHTML = `<h3 class="billing-plan-name"><span class="billing-tier-dot ${tier}"></span>${label(plan)}</h3><ul class="billing-features">${featureList(features)}</ul>${status}`;
-      plansRoot.appendChild(card);
-    }
-    renderBusinessPlan();
-  }
-
   function updatePassCountdown() {
     document.querySelectorAll(".billing-pass-remaining").forEach((element) => {
       const end = new Date(element.dataset.passEndsAt || "").getTime();
@@ -233,9 +224,8 @@
   function render() {
     if (!state) return;
     ensurePortalButton();
-    const subscription = ["active", "past_due"].includes(String(state.subscription?.status || ""))
-      ? state.subscription
-      : null;
+    const subscription = activeSubscription();
+    const offer = selectedOffer();
     const subscriptionStatus = subscription
       ? (subscription.status === "past_due" ? "Pago pendiente" : (subscription.cancelAtPeriodEnd ? "Cancelación programada" : "Suscripción activa"))
       : "";
@@ -258,17 +248,12 @@
       invoiceForm.hidden = true;
       cancelOpenButton.hidden = true;
     }
-    intervalButtons.forEach((button) => { button.disabled = button.dataset.billingInterval === "week" && !currencyAvailable(); });
-    currencyButtons.forEach((button) => {
-      const available = currencyAvailable(button.dataset.billingCurrency);
-      button.disabled = !available;
-      button.hidden = !available && button.dataset.billingCurrency !== "mxn";
-      button.classList.toggle("is-active", button.dataset.billingCurrency === currency);
+    intervalButtons.forEach((button) => {
+      button.disabled = button.dataset.billingInterval === "week" && !planPreview && !currencyAvailable();
     });
-    if (founderPolicy) {
-      const founderVisible = Boolean(state.foundersAvailable && interval === "annual");
-      founderPolicy.hidden = !founderVisible;
-      founderPolicy.classList.toggle("is-visible", founderVisible);
+    if (founderPolicy && founderDeadline) {
+      founderPolicy.hidden = offer !== "founders";
+      if (!founderPolicy.hidden) founderDeadline.textContent = foundersDateFormat.format(new Date(state.foundersOfferEndsAt));
     }
     plansRoot.replaceChildren();
     const currentPlan = subscription?.plan || state.effectivePlan || "FREE";
@@ -285,10 +270,8 @@
       const card = document.createElement("article");
       card.className = "billing-plan" + (plan === "SPEAKER_PRO" ? " is-pro" : "");
       const prices = state.plans?.[currency]?.[plan];
-      const amount = isEventPass() ? state.eventPass?.plans?.[currency]?.[plan] : prices?.[interval]?.[selectedOffer()];
-      const annualAmount = prices?.annual?.[selectedOffer()];
+      const amount = isEventPass() ? state.eventPass?.plans?.[currency]?.[plan] : prices?.[interval]?.[offer];
       const annualOfficialAmount = prices?.annual?.official;
-      const monthlyAmount = prices?.monthly?.official;
       const activeGrant = isEventPass() ? state.grants?.find((grant) => grant.origin === "event_pass" && grant.plan === plan) : null;
       const passActive = Boolean(activeGrant);
       const active = !isEventPass() && subscription && subscription.plan === plan && subscription.interval === interval;
@@ -300,9 +283,12 @@
       if (isEventPass()) {
         priceMarkup = `<div class="billing-hero-price"><span class="billing-price-amount">${money(amount)}</span><span class="billing-price-suffix">por 7 días</span></div><div class="billing-price-secondary">Acceso completo durante 7 días</div>`;
       } else if (interval === "annual") {
-        const savings = Math.max(0, (Number(monthlyAmount) || 0) * 12 - (Number(annualAmount) || 0));
-        priceMarkup = `<div class="billing-hero-price"><span class="billing-price-amount">${moneyMonthly(annualAmount)}</span><span class="billing-price-suffix">/mes</span></div><div class="billing-price-secondary"><span class="billing-price-official">${money(annualOfficialAmount)}</span><span>${money(annualAmount)} al año</span></div>`;
-        if (savings) {
+        const savings = offer === "founders" ? annualOfficialAmount - amount : 0;
+        const annualDetail = savings > 0
+          ? `Precio regular <s class="billing-price-official">${money(annualOfficialAmount)}</s>`
+          : "Un pago al año";
+        priceMarkup = `<div class="billing-hero-price"><span class="billing-price-amount">${money(amount)}</span><span class="billing-price-suffix">/año</span></div><div class="billing-price-secondary">${annualDetail}</div>`;
+        if (savings > 0) {
           const savingsIcon = plan === "SPEAKER_PRO"
             ? `<svg class="billing-founder-sparkle" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M12 3l1.8 5.4L19 10l-5.2 1.6L12 17l-1.8-5.4L5 10l5.2-1.6L12 3z"/></svg>`
             : `<svg viewBox="0 0 24 24" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"><polyline points="20 6 9 17 4 12"/></svg>`;
@@ -317,20 +303,26 @@
       const actionLabel = passActive ? "Pase activo" : (isEventPass() ? "Comprar 7 Day Pass" : (active ? "Plan actual" : (subscription ? "Administrar cambio" : "Continuar al pago")));
       const featureMarkup = featureList(planFeatures(plan));
       const passTimingMarkup = passActive ? `<small class="billing-pass-remaining" data-pass-ends-at="${activeGrant.ends_at || activeGrant.endsAt || ""}">Acceso por 7 días · calculando tiempo restante…</small>` : "";
-      card.innerHTML = `<div class="billing-plan-description">${description}</div><h3 class="billing-plan-name"><span class="billing-tier-dot ${plan === "SPEAKER_PRO" ? "pro" : "speaker"}"></span>${label(plan)}</h3><div class="billing-price-block">${priceMarkup}${savingsMarkup}</div><ul class="billing-features">${featureMarkup}</ul><button type="button">${actionLabel}</button>${passTimingMarkup}${statusMarkup}`;
+      const action = planPreview
+        ? (planOptions?.currentPlan === plan ? '<p class="billing-preview-current">Plan actual</p>' : "")
+        : `<button type="button">${actionLabel}</button>`;
+      card.innerHTML = `<div class="billing-plan-description">${description}</div><h3 class="billing-plan-name"><span class="billing-tier-dot ${plan === "SPEAKER_PRO" ? "pro" : "speaker"}"></span>${label(plan)}</h3><div class="billing-price-block">${priceMarkup}${savingsMarkup}</div><ul class="billing-features">${featureMarkup}</ul>${action}${passTimingMarkup}${statusMarkup}`;
       const button = card.querySelector("button");
-      button.disabled = passActive || active || (!active && (!state.checkoutEnabled || !currencyAvailable()));
-      button.classList.toggle("is-current", Boolean(active));
-      button.classList.toggle("is-pass-active", passActive);
-      button.addEventListener("click", () => {
-        if (active) return;
-        if (isEventPass()) eventPassCheckout(plan, button);
-        else subscription ? openPlanChangeConfirmation(plan, button) : checkout(plan, button);
-      });
+      if (button) {
+        button.disabled = passActive || active || (!active && (!state.checkoutEnabled || !currencyAvailable()));
+        button.classList.toggle("is-current", Boolean(active));
+        button.classList.toggle("is-pass-active", passActive);
+        button.addEventListener("click", () => {
+          if (active) return;
+          if (isEventPass()) eventPassCheckout(plan, button);
+          else subscription ? openPlanChangeConfirmation(plan, button) : checkout(plan, button, offer);
+        });
+      }
       plansRoot.appendChild(card);
     }
     renderBusinessPlan();
     updatePassCountdown();
+    if (planPreview) return showNotice("");
     if (!state.enabled) {
       showNotice("Los cobros aún no están habilitados en este ambiente.", "pending");
     } else if (subscription?.status === "past_due") {
@@ -366,23 +358,23 @@
     const options = refreshPlanOptions
       ? fetchPlanOptions().catch(() => null)
       : Promise.resolve(planOptions);
-    const response = await fetch("/api/billing/status", { cache: "no-store" });
+    const response = await fetch(planPreview ? "/api/billing/catalog" : "/api/billing/status", { cache: "no-store" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "No se pudo consultar Cobros");
     planOptions = await options;
-    state = data;
+    state = planPreview ? { ...data, effectivePlan: planOptions?.currentPlan } : data;
     syncIntervalFromSubscription(data);
     render();
     return data;
   }
 
-  async function checkout(plan, button) {
+  async function checkout(plan, button, offer) {
     button.disabled = true;
     showNotice("Preparando Checkout seguro…", "pending");
     try {
       const response = await fetch("/api/billing/checkout", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan, interval, currency, offer: selectedOffer() })
+        body: JSON.stringify({ plan, interval, currency, offer })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "No se pudo iniciar el pago");
@@ -611,13 +603,7 @@
     document.body.classList.add("modal-open");
     showNotice("Consultando tu estado…", "pending");
     try {
-      if (planPreview) {
-        planOptions = await fetchPlanOptions();
-        renderPlanPreview();
-        showNotice("");
-      } else {
-        await load({ refreshPlanOptions: true });
-      }
+      await load({ refreshPlanOptions: true });
     } catch (error) { showNotice(error.message, "error"); }
   }
   function clearBillingReturnQuery() {
@@ -638,7 +624,10 @@
     clearBillingReturnQuery();
   }
 
-  window.setInterval(updatePassCountdown, 60 * 1000);
+  window.setInterval(() => {
+    updatePassCountdown();
+    if (!modal.hidden && founderPolicy && !founderPolicy.hidden && selectedOffer() !== "founders") render();
+  }, 60 * 1000);
   window.addEventListener("resize", () => { if (!modal?.hidden) syncBillingViewport(); });
 
   openButton?.addEventListener("click", open);
@@ -648,11 +637,6 @@
     closePlanChangeConfirmation();
     interval = button.dataset.billingInterval;
     intervalButtons.forEach((item) => item.classList.toggle("is-active", item === button));
-    render();
-  }));
-  currencyButtons.forEach((button) => button.addEventListener("click", () => {
-    if (button.disabled) return;
-    currency = button.dataset.billingCurrency;
     render();
   }));
   portalButton?.addEventListener("click", openPortal);
