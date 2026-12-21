@@ -1,4 +1,4 @@
-const { CAPABILITIES, featureAccessForPlan } = require("../auth/plan-features");
+const { CAPABILITIES, canUseFeature, featureAccessForPlan } = require("../auth/plan-features");
 const { PLAN_LIMITS, summarizePlanUsage } = require("../auth/plan-limits");
 const { BETA_ENVIRONMENT_ID, SPONSORS } = require("../auth/commercial-capabilities");
 
@@ -195,6 +195,14 @@ function demoFeatureAccess(snapshot) {
   };
 }
 
+function canUsePing(access) {
+  if (access?.adjustmentRequired) return false;
+  if (access?.commercialBusiness || access?.commercialEvent || access?.commercialDemo) {
+    return access.capabilities?.[PING] === true;
+  }
+  return canUseFeature(access, CAPABILITIES.POLLS_RUN);
+}
+
 function planOverview(catalog, assignedBusiness, accountPlan = "FREE") {
   const individualProduct = catalog?.products.find(({ id, active }) => id === "individual" && active);
   const individual = Object.fromEntries(Object.entries(PLAN_LIMITS).map(([id, limits]) => {
@@ -220,5 +228,5 @@ function planOverview(catalog, assignedBusiness, accountPlan = "FREE") {
 
 module.exports = {
   baseCatalog: validateCatalog(baseCatalog), applyBusinessQuotaDefaults, availableDemos, availableFullPlans, catalogError, commercialEnabled,
-  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, demoFeatureAccess, demoSnapshot, planOverview, productFeatureAccess, validateCatalog
+  CONDITION_FIELDS, DEMO_FEATURES, FLOATING_VIDEO, FX, PING, canUsePing, demoFeatureAccess, demoSnapshot, planOverview, productFeatureAccess, validateCatalog
 };

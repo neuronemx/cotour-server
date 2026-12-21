@@ -68,6 +68,7 @@ const planStorageBar = document.getElementById("planStorageBar");
 const planPassStatus = document.getElementById("planPassStatus");
 const planLimitMessage = document.getElementById("planLimitMessage");
 const deckTabParticipation = document.getElementById("deckTabParticipation");
+const deckTabSelfie = document.getElementById("deckTabSelfie");
 const deckTabMetrics = document.getElementById("deckTabMetrics");
 const nameModal = document.getElementById("nameModal");
 const nameForm = document.getElementById("nameForm");
@@ -217,6 +218,15 @@ function deckCapabilityEnabled(capability) {
     : detailParticipationAccess[capability] === true;
 }
 
+function deckPingEnabled() {
+  if (!detailDeck || detailDeck.missing) return false;
+  if (detailDeck.systemDemo) {
+    return detailDeck.demoRole === "master" && planUsage?.admin === true
+      && !planUsage.pendingDowngrade?.adjustmentRequired;
+  }
+  return detailParticipationAccess?.["cards.ping"] === true;
+}
+
 function syncPlanTabs() {
   const participationEnabled = detailParticipationAccess === null
     ? capabilityEnabled("polls.configure")
@@ -231,6 +241,10 @@ function syncPlanTabs() {
     deckTabParticipation.title = demoMasterEnabled ? "Crear o editar interacciones del Deck Demo Maestro"
       : enabled ? "Crear o editar interacciones" : "Disponible en otros planes";
   }
+  const pingEnabled = deckPingEnabled();
+  deckTabSelfie.disabled = !pingEnabled;
+  deckTabSelfie.setAttribute("aria-disabled", String(!pingEnabled));
+  deckTabSelfie.title = pingEnabled ? "" : "Tarjetas no disponibles en esta presentación";
   if (deckTabMetrics) {
     deckTabMetrics.disabled = false;
     const sessionsTab = document.getElementById("deckTabSessions");
@@ -1277,7 +1291,11 @@ function openDeckModal(deck) {
     }
     renderDetailActions(detailDeck);
     document.dispatchEvent(new CustomEvent("immersa:deck-detail-open", {
-      detail: { deck: detailDeck, capabilities: detailParticipationAccess || planUsage?.capabilities || planUsage?.features || {} }
+      detail: {
+        deck: detailDeck,
+        capabilities: detailParticipationAccess || planUsage?.capabilities || planUsage?.features || {},
+        pingEnabled: deckPingEnabled()
+      }
     }));
   });
   window.setTimeout(() => closeDeckDetail?.focus(), 20);

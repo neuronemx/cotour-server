@@ -6,7 +6,8 @@ const { once } = require("node:events");
 const test = require("node:test");
 const express = require("express");
 const { createAccessLinkHandlers } = require("../access-links");
-const { baseCatalog, availableDemos, demoFeatureAccess, demoSnapshot, planOverview, validateCatalog } = require("../commercial/catalog");
+const { baseCatalog, availableDemos, canUsePing, demoFeatureAccess, demoSnapshot, planOverview, validateCatalog } = require("../commercial/catalog");
+const { featureAccessForPlan } = require("../auth/plan-features");
 const { CommercialRepository } = require("../commercial/repository");
 const { createCommercialRouter } = require("../commercial/http");
 
@@ -41,6 +42,19 @@ function createRepository() {
   });
   return { repository, demos, revisions };
 }
+
+test("Tarjetas follows Individual access and the explicit capability of commercial plans", () => {
+  assert.equal(canUsePing(featureAccessForPlan("FREE")), false);
+  assert.equal(canUsePing(featureAccessForPlan("SPEAKER")), true);
+  assert.equal(canUsePing(featureAccessForPlan("SPEAKER_PRO")), true);
+  for (const scope of ["commercialBusiness", "commercialEvent", "commercialDemo"]) {
+    const access = { ...featureAccessForPlan("SPEAKER_PRO"), [scope]: {} };
+    assert.equal(canUsePing(access), false);
+    const withPing = { ...access, capabilities: { "cards.ping": true } };
+    assert.equal(canUsePing(withPing), true);
+    assert.equal(canUsePing({ ...withPing, adjustmentRequired: true }), false);
+  }
+});
 
 test("the commercial catalog has one mode per available product and protects Individual's approved capabilities", () => {
   assert.deepEqual(availableDemos(baseCatalog).map((item) => item.name), ["Beta", "Individual", "Business", "Full"]);

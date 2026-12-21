@@ -229,15 +229,18 @@ test("Home keeps the plan sections visible and filters Asistente on FREE", () =>
   assert.match(source, /Asistente/);
 });
 
-test("Participation opens only for the entitled Deck on a Free account", async () => {
+test("Participation and Tarjetas open only for entitled Decks on a Free account", async () => {
+  const html = read("public/home/index.html");
+  assert.match(html, /id="deckTabSelfie"[^>]*\bdisabled aria-disabled="true"/);
   const source = read("public/home/home.js");
   const scopedControls = source.slice(source.indexOf("function capabilityEnabled("), source.indexOf("function currentPlanBlockMessage("));
   const tab = { disabled: true, dataset: {}, setAttribute() {} };
+  const pingTab = { disabled: true, setAttribute() {} };
   const pending = new Map();
   const context = {
     planUsage: featureAccessForPlan("FREE"), detailDeck: null,
     detailParticipationRequest: 0, detailParticipationAccess: null,
-    deckTabParticipation: tab, deckTabMetrics: null,
+    deckTabParticipation: tab, deckTabSelfie: pingTab, deckTabMetrics: null,
     fetch: (url) => new Promise((resolve) => pending.set(url, resolve))
   };
   vm.runInNewContext(scopedControls, context);
@@ -249,16 +252,20 @@ test("Participation opens only for the entitled Deck on a Free account", async (
     ok: true, json: async () => ({ capabilities })
   });
   const full = open("full-deck");
-  resolveAccess("full-deck", { "polls.configure": true, "trivia.run": true, "assessments.run": true });
+  assert.equal(pingTab.disabled, true);
+  resolveAccess("full-deck", { "polls.configure": true, "trivia.run": true, "assessments.run": true, "cards.ping": true });
   await full;
   assert.equal(tab.disabled, false);
+  assert.equal(pingTab.disabled, false);
   const grant = open("full-deck");
   const free = open("free-deck");
+  assert.equal(pingTab.disabled, true);
   resolveAccess("free-deck", context.planUsage.capabilities);
   await free;
-  resolveAccess("full-deck", { "polls.configure": true });
+  resolveAccess("full-deck", { "polls.configure": true, "cards.ping": true });
   await grant;
   assert.equal(tab.disabled, true);
+  assert.equal(pingTab.disabled, true);
 
   const editor = read("public/home/interactions-editor.js");
   assert.match(editor, /window\.loadDeckParticipationAccess\(deck\)/);

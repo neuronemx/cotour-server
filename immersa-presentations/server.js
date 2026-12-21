@@ -68,7 +68,7 @@ const { ReactionRuntime } = require("./reaction-runtime");
 const { createBrandMentionHandlers } = require("./brand-mentions-api");
 const { BrandMentionRuntime } = require("./brand-mention-runtime");
 const { SPONSORS, createCommercialCapabilityResolver } = require("./auth/commercial-capabilities");
-const { commercialEnabled, catalogError, demoFeatureAccess, planOverview, productFeatureAccess, FLOATING_VIDEO, FX, PING } = require("./commercial/catalog");
+const { canUsePing, commercialEnabled, catalogError, demoFeatureAccess, planOverview, productFeatureAccess, FLOATING_VIDEO, FX, PING } = require("./commercial/catalog");
 const { BusinessBenefits } = require("./commercial/business-benefits");
 const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
 const { createCommercialRouter } = require("./commercial/http");
@@ -2481,7 +2481,8 @@ function requireDeckFeature(feature) {
       const deckId = req.immersaAccess?.deck?.deckId || req.params?.deckId;
       const demo = req.immersaAccess?.accessLink?.commercialDemo;
       const access = demo ? demoFeatureAccess(demo) : await getDeckFeatureAccess(deckId, { link: req.immersaAccess?.accessLink });
-      if (!canUseFeature(access, feature)) {
+      const allowed = feature === PING ? canUsePing(access) : canUseFeature(access, feature);
+      if (!allowed) {
         return res.status(403).json({ error: "Disponible en planes de pago", code: "PLAN_FEATURE_LOCKED", feature });
       }
       req.immersaFeatureAccess = access;
@@ -2693,7 +2694,7 @@ app.use(createDeckSpeakersHttp({store:deckSpeakersStore,enabled:deckSpeakersEnab
 app.use(createSelfieCollectionHttp({ store: pingCollectionStore,
   base: '/api/admin/selfie/ping', collectionId: () => 'ping', owner: [requireAccount, requireImmersaAdmin] }));
 app.use(createSelfieCollectionHttp({ store: selfieCollectionStore,
-  owner: [...requireDeckAccount, requireAccountAdjustmentCleared] }));
+  owner: [...requireDeckAccount, requireAccountAdjustmentCleared, requireDeckFeature(PING)] }));
 app.get("/api/demo-session/decks/:deckId/slide-visibility", requireControllerDeck, handleDemoSessionSlideVisibility);
 app.put("/api/demo-session/decks/:deckId/slide-visibility", requireControllerDeck, handleDemoSessionSlideVisibility);
 app.get("/api/decks/:deckId/interactions", deckInteractionHandlers.getInteractions);
@@ -2709,6 +2710,7 @@ app.get("/api/decks/:deckId/participation-access", ...requireDeckAccount, async 
     return res.set("Cache-Control", "no-store").json({
       capabilities: {
         ...Object.fromEntries(capabilities.map((key) => [key, canUseFeature(access, key)])),
+        [PING]: canUsePing(access),
         ...(pulseRepository ? { [PULSE]: canUseFeature(access, CAPABILITIES.METRICS_BASIC) } : {})
       },
       ...(business ? { business: { plan: business.plan, connections: business.connections } } : {})
