@@ -32,8 +32,8 @@
         try { root.sessionStorage.removeItem(STORAGE_KEY); } catch (_error) {}
         if (role === "screen") showScreenClosure();
         socket.disconnect?.();
-        const destination = role === "audience" ? "https://www.immersalive.com/" : role === "presenter" ? DESTINATIONS.screen : DESTINATIONS[role];
-        root.setTimeout(() => root.location.replace(destination), role === "screen" ? 1400 : 250);
+        const completionPage = role === "presenter" ? DESTINATIONS.screen : destination;
+        root.setTimeout(() => root.location.replace(completionPage), role === "screen" ? 1400 : 250);
         return;
       }
       const record = { ...payload, role, brand, deckId: payload.deckId || context.deck || context.deckId || null, savedAt: new Date().toISOString() };
