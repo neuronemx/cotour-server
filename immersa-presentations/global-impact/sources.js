@@ -1,3 +1,5 @@
+const { officialSessionCondition } = require("../commercial/full-room");
+
 const planAt = (workspace, time) => `COALESCE(
   (SELECT c.next_plan FROM workspace_plan_changes c WHERE c.workspace_id = ${workspace}.id
     AND c.created_at <= ${time} ORDER BY c.created_at DESC, c.id DESC LIMIT 1),
@@ -50,7 +52,7 @@ const sources = {
       FROM presentation_sessions p LEFT JOIN decks d ON d.deck_id = p.deck_id
       LEFT JOIN workspaces w ON w.id = d.workspace_id
       LEFT JOIN commercial_demo_sessions cd ON p.source_session_id = CONCAT('commercial_', cd.id)
-      WHERE p.recording_started_at IS NOT NULL`
+      WHERE p.recording_started_at IS NOT NULL AND ${officialSessionCondition("p")}`
   },
   events: {
     id: 'h.workspace_id',

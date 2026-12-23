@@ -75,20 +75,17 @@
       </section>
       <div id="businessSeats" class="commercial-group commercial-business" hidden>
         <h3>Asignaciones Business</h3>
+        <p>La licencia cubre los Decks actuales y futuros de la cuenta.</p>
         <form id="businessSeat" class="commercial-row">
           <label>Vigencia del contrato <select name="startsOn" required></select></label>
           <label class="commercial-wide-field">Cuenta que usará la licencia <select name="assigneeWorkspaceId" required></select></label>
-          <fieldset class="full-deck-choices">
-            <legend>Decks autorizados</legend>
-            <div id="businessSeatDecks" class="commercial-deck-choices"></div>
-          </fieldset>
-          <button type="submit" disabled>Guardar asignación</button>
+          <button type="submit" disabled>Asignar licencia</button>
         </form>
         <ul id="businessSeatList" class="commercial-records" hidden></ul>
       </div>
       <details id="businessWhiteLabel" class="commercial-group commercial-branding" hidden>
         <summary>White Label</summary>
-        <p>La marca se aplica a los Decks asignados a licencias Business con White Label vigente.</p>
+        <p>La marca se aplica a los Decks de las cuentas con White Label vigente.</p>
         <form id="whiteLabelForm" class="commercial-row" hidden>
           <label>Nombre de la marca <input name="name" maxlength="100" required></label>
           <label>Logo <input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label>
@@ -115,6 +112,7 @@
             <p id="standaloneFullFirst"></p>
           </fieldset>
           <label>Fecha de inicio <input name="eventDate" type="date" required></label>
+          <label>Días de evento <input name="eventDays" type="number" min="1" step="1" value="1" required></label>
           <button type="submit" class="primary">Registrar evento</button>
         </form>
         <ul id="standaloneFullList" class="commercial-records" hidden></ul>
@@ -143,6 +141,6 @@
       </details>
     </section>
   </main>
-  <script src="/admin/commercial.js?v=13"></script>
+  <script src="/admin/commercial.js?v=17"></script>
 </body>
 </html>

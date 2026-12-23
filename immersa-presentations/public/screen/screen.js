@@ -216,7 +216,14 @@ async function scanAndPublishLocalLibrary() {
         continue;
       }
       localLibrary.files.set(id, entry.file);
-      resources.push({ id, type: entry.type, source: "local", name: entry.file.name.replace(/\.[^.]+$/, ""), thumbnail_url: mediaDetails.thumbnail, duration: mediaDetails.duration, playlist, ...(entry.fx ? { category: "fx", fx: entry.fx } : {}) });
+      const category = entry.type === "video"
+        ? (entry.fx ? "fx" : isWebMAudiovisualResource({ id, source: "local" }) ? "floating-video" : "video")
+        : "";
+      resources.push({
+        id, type: entry.type, source: "local", name: entry.file.name.replace(/\.[^.]+$/, ""),
+        thumbnail_url: mediaDetails.thumbnail, duration: mediaDetails.duration, playlist,
+        ...(category ? { category } : {}), ...(entry.fx ? { fx: entry.fx } : {})
+      });
     }
     localLibrary.resources = resources;
     socket.emit("local-library:publish", { resources });
@@ -422,7 +429,7 @@ function applyVideoState(state) {
     void incoming.offsetWidth;
     incoming.classList.add(hasCurrentVideo ? "is-swap-base" : "is-swap-top");
     // Blob URLs have no extension; inspect the original local file for WebM alpha.
-    incoming.classList.toggle("is-webm", isWebMAudiovisualResource(resource));
+    incoming.classList.toggle("is-webm", resource.category !== "video" && isWebMAudiovisualResource(resource));
     incoming.dataset.resourceId = nextId;
     incoming.dataset.fxPlaybackId = nextPlaybackId;
     incoming.src = mediaUrl;

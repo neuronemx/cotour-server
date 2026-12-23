@@ -40,7 +40,7 @@ test("Audio React is a separate, CORS-safe Screen overlay", () => {
   assert.match(css, /\.screen\.has-focus-overlay::after \{ z-index: 1;/);
   assert.match(css, /\.audio-react-logo\{[\s\S]*top:50%/);
   assert.match(css, /\.audio-react-logo\{[\s\S]*left:50%/);
-  assert.match(presenterHtml, /presenter\.css\?v=2026121203/);
+  assert.match(presenterHtml, /presenter\.css\?v=2026121704/);
   assert.match(presenterHtml, /presenter\.js\?v=\d{10}/);
 });
 
@@ -128,7 +128,7 @@ test("Audio React state is independently synchronized and controlled", () => {
   assert.match(screen, /readLocalAudioDuration/);
   assert.match(screen, /duration: mediaDetails\.duration/);
   assert.match(server, /const duration = Math\.max\(0, Math\.min\(86400/);
-  assert.match(server, /duration,\n\s+playlist: fx \? null : playlist/);
+  assert.match(server, /const playlist = !fx && playlistId\.startsWith\(playlistPrefix\) && playlistName/);
   assert.match(server, /\(Number\(previous\.reaction \|\| 0\) \+ 1\) % 12/);
   assert.match(server, /Math\.min\(11, Number\.isFinite/);
   assert.match(presenter, /"Logo", "Caja 3D", "Esfera 3D"/);

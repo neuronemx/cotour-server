@@ -14,6 +14,11 @@ function hash(value) {
   return createHash("sha256").update(String(value)).digest("hex");
 }
 
+function profileKey(value, rehearsalRoomId) {
+  const id = audienceId(value);
+  return rehearsalRoomId ? "rehearsal-" + hash(rehearsalRoomId + "/" + id) : id;
+}
+
 class AudienceRegistrationRepository {
   constructor(pool) {
     this.pool = pool;
@@ -54,7 +59,7 @@ class AudienceRegistrationRepository {
     return this.config(deckId);
   }
 
-  async register(deckId, input) {
+  async register(deckId, input, rehearsalRoomId) {
     const config = await this.config(deckId);
     if (config.mode === "name") throw invalid("El registro de contacto no está habilitado.");
     if (input.revision !== config.revision || input.termsAccepted !== true) {
@@ -67,7 +72,7 @@ class AudienceRegistrationRepository {
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) throw invalid("Escribe un correo electrónico válido.");
     if (!/^[+\d().\s-]{5,40}$/.test(profile.phone)) throw invalid("Escribe un teléfono válido.");
-    const id = audienceId(input.audienceId);
+    const id = profileKey(input.audienceId, rehearsalRoomId);
     const token = randomBytes(32).toString("hex");
     const acceptedAt = new Date();
     const expiresAt = new Date(acceptedAt.getTime() + 24 * 60 * 60 * 1000);
@@ -84,14 +89,14 @@ class AudienceRegistrationRepository {
     return { name: profile.name, token, revision: config.revision, expiresAt: expiresAt.getTime() };
   }
 
-  async verify(deckId, id, token) {
+  async verify(deckId, id, token, rehearsalRoomId) {
     if (!/^[a-f0-9]{64}$/.test(String(token || ""))) return null;
     const [rows] = await this.pool.execute(
       `SELECT display_name AS name, email, phone, company, p.terms_url AS termsUrl, terms_accepted_at AS termsAcceptedAt
        FROM deck_audience_profiles p JOIN deck_audience_registration c ON c.deck_id = p.deck_id
        WHERE p.deck_id = ? AND p.audience_id = ? AND p.token_hash = ?
          AND p.token_expires_at > CURRENT_TIMESTAMP(3) AND p.config_revision = c.revision AND c.mode <> 'name'`,
-      [deckId, audienceId(id), hash(token)]
+      [deckId, profileKey(id, rehearsalRoomId), hash(token)]
     );
     return rows[0] || null;
   }

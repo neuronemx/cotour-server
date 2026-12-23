@@ -15,6 +15,9 @@ const {
   changedDeckCapabilities
 } = require("../auth/plan-features");
 const { WorkspaceRepository, pendingDowngrade } = require("../auth/workspace-repository");
+const { createBetterAuthCompatibilityBridge } = require("../auth/better-auth-bridge");
+const { BETA_ENVIRONMENT_ID } = require("../auth/commercial-capabilities");
+const { liveShopTester } = require("../live-shop-config");
 
 test("FREE, SPEAKER and SPEAKER PRO expose the approved capability matrix", () => {
   const free = featureAccessForPlan("free");
@@ -96,6 +99,57 @@ test("workspace plan is resolved from the Deck owner rather than the access link
   assert.equal(await repository.getDeckPlan("deck-a"), "SPEAKER");
   assert.match(calls[0].sql, /FROM decks d[\s\S]+INNER JOIN workspaces w/);
   assert.deepEqual(calls[0].params, ["deck-a"]);
+});
+
+test("Beta demo unlocks features only for the verified test account and its own decks, with the original plan and quotas", async () => {
+  const env = {
+    RAILWAY_ENVIRONMENT_ID: BETA_ENVIRONMENT_ID,
+    IMMERSA_BETA_DEMO_EMAIL: "tester@example.com",
+    IMMERSA_LIVE_SHOP_BETA_ENABLED: "true"
+  };
+  const ownUser = { id: "tester", email: "Tester@Example.com", emailVerified: true };
+  const otherUser = { id: "other", email: "other@example.com", emailVerified: true };
+  const planUsage = { plan: "FREE", limits: { decks: 2, audience: 25 } };
+  const pool = {
+    async execute(sql, [deckId]) {
+      assert.match(sql, /LEFT JOIN `user` u ON u.id = w.personal_owner_user_id/);
+      const user = deckId.startsWith("own-") ? ownUser : otherUser;
+      return [[{ plan: "FREE", owner_id: user.id, owner_email: user.email, owner_email_verified: Number(user.emailVerified) }]];
+    }
+  };
+  const bridgeFor = (environment) => {
+    const workspaces = new WorkspaceRepository(pool, { env: environment });
+    workspaces.getPlanUsage = async () => planUsage;
+    return createBetterAuthCompatibilityBridge({
+      enabled: true, env: environment, databaseFactory: () => pool,
+      loadRuntime: () => ({ createBetterAuthRuntime: () => ({ workspaces }) }),
+      emailSenderFactory: () => null
+    });
+  };
+  const beta = bridgeFor(env);
+  for (const deck of ["own-current", "own-future"]) {
+    const access = await beta.getDeckFeatureAccess(deck);
+    assert.equal(access.plan, "FREE");
+    assert.equal(access.betaDemo, true);
+    for (const feature of ["polls.configure", "cards.ping", "sponsors", "floating-video", "fx", "games.run", "metrics.basic", CAPABILITIES.PULSE]) {
+      assert.equal(access.capabilities[feature], true, feature);
+    }
+  }
+  assert.equal((await beta.getDeckFeatureAccess("other-deck")).capabilities["polls.configure"], false);
+  const account = { user: ownUser, workspace: { id: "test" } };
+  const usage = await beta.getPlanUsage({ accountContext: account });
+  assert.deepEqual(usage.limits, planUsage.limits);
+  assert.equal(usage.plan, "FREE");
+  assert.equal(usage.capabilities["cards.ping"], true);
+  const unverified = { ...ownUser, emailVerified: false };
+  assert.equal((await beta.getPlanUsage({ accountContext: { ...account, user: unverified } })).betaDemo, undefined);
+  const main = bridgeFor({ ...env, RAILWAY_ENVIRONMENT_ID: "production" });
+  assert.equal((await main.getDeckFeatureAccess("own-current")).betaDemo, undefined);
+  const pulseOff = bridgeFor({ ...env, IMMERSA_PULSE_ENABLED: "false" });
+  assert.equal((await pulseOff.getDeckFeatureAccess("own-current")).capabilities[CAPABILITIES.PULSE], false);
+  assert.equal(liveShopTester(ownUser, env), true);
+  assert.equal(liveShopTester(unverified, env), false);
+  assert.equal(liveShopTester(otherUser, env), false);
 });
 
 test("manual plan changes reject invalid plans before opening a transaction", async () => {
@@ -229,15 +283,18 @@ test("Home keeps the plan sections visible and filters Asistente on FREE", () =>
   assert.match(source, /Asistente/);
 });
 
-test("Participation opens only for the entitled Deck on a Free account", async () => {
+test("Participation and Tarjetas open only for entitled Decks on a Free account", async () => {
+  const html = read("public/home/index.html");
+  assert.match(html, /id="deckTabSelfie"[^>]*\bdisabled aria-disabled="true"/);
   const source = read("public/home/home.js");
   const scopedControls = source.slice(source.indexOf("function capabilityEnabled("), source.indexOf("function currentPlanBlockMessage("));
   const tab = { disabled: true, dataset: {}, setAttribute() {} };
+  const pingTab = { disabled: true, setAttribute() {} };
   const pending = new Map();
   const context = {
     planUsage: featureAccessForPlan("FREE"), detailDeck: null,
     detailParticipationRequest: 0, detailParticipationAccess: null,
-    deckTabParticipation: tab, deckTabMetrics: null,
+    deckTabParticipation: tab, deckTabSelfie: pingTab, deckTabMetrics: null,
     fetch: (url) => new Promise((resolve) => pending.set(url, resolve))
   };
   vm.runInNewContext(scopedControls, context);
@@ -249,16 +306,20 @@ test("Participation opens only for the entitled Deck on a Free account", async (
     ok: true, json: async () => ({ capabilities })
   });
   const full = open("full-deck");
-  resolveAccess("full-deck", { "polls.configure": true, "trivia.run": true, "assessments.run": true });
+  assert.equal(pingTab.disabled, true);
+  resolveAccess("full-deck", { "polls.configure": true, "trivia.run": true, "assessments.run": true, "cards.ping": true });
   await full;
   assert.equal(tab.disabled, false);
+  assert.equal(pingTab.disabled, false);
   const grant = open("full-deck");
   const free = open("free-deck");
+  assert.equal(pingTab.disabled, true);
   resolveAccess("free-deck", context.planUsage.capabilities);
   await free;
-  resolveAccess("full-deck", { "polls.configure": true });
+  resolveAccess("full-deck", { "polls.configure": true, "cards.ping": true });
   await grant;
   assert.equal(tab.disabled, true);
+  assert.equal(pingTab.disabled, true);
 
   const editor = read("public/home/interactions-editor.js");
   assert.match(editor, /window\.loadDeckParticipationAccess\(deck\)/);

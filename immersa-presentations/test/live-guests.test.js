@@ -97,6 +97,27 @@ test("guest links are scoped, persisted and invalidated on replacement or revoca
   assert.equal(runtime.pageAssets({ accessLink: { role: "audience" } }), null);
 });
 
+test("Full and Eventos include event audio while Individual enables it by preparing Stream", async t => {
+  const { open, stage, screen, runtime, grants } = await setup(t);
+  const screenLink = { role: "screen" };
+  assert.doesNotMatch(runtime.pageAssets({ accessLink: screenLink }), /data-event-audio/);
+  assert.match(runtime.pageAssets({ accessLink: { ...screenLink, commercialFull: {} } }), /data-event-audio="included"/);
+  assert.match(runtime.pageAssets({ accessLink: screenLink, featureAccess: { commercialEvent: {} } }), /data-event-audio="included"/);
+  assert.match(runtime.pageAssets({ accessLink: screenLink, featureAccess: { eventHubStage: {} } }), /data-event-audio="included"/);
+  assert.doesNotMatch(runtime.pageAssets({ accessLink: { role: "stage", commercialFull: {} } }), /data-event-audio/);
+
+  const fullToken = "a_cf" + "a".repeat(32) + "p" + "b".repeat(32);
+  assert.ok(await open("screen", fullToken) instanceof Error);
+  grants.set(fullToken, { accessLink: { ...screenLink, session_id: "full" }, deck: { deckId: "other" } });
+  assert.equal((await open("screen", fullToken)).data.guestRole, "screen");
+
+  assert.equal(screen.messages.at(-1)[1].streamActive, false);
+  assert.equal((await stage.request("guest:invite", { name: "Invitado" })).ok, true);
+  assert.equal(screen.messages.at(-1)[1].streamActive, true);
+  assert.equal((await stage.request("guest:end")).ok, true);
+  assert.equal(screen.messages.at(-1)[1].streamActive, false);
+});
+
 test("only Stage can put a prepared guest on air, with one shared LIVE program owner", async t => {
   const { open, stage, screen, projection, runtime, onAirChanges } = await setup(t);
   const created = await stage.request("guest:invite", { name: "Invitado" });

@@ -2,13 +2,14 @@ const { randomBytes, randomUUID, createHash, timingSafeEqual } = require("node:c
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { isSystemDemoDeckId } = require("./system-demo-deck");
+const { FULL_ACCESS_TOKEN } = require("./commercial/full-room");
 
 const { createGuestCamera } = require("./guest-camera");
 
 const INVITE = /^[a-f0-9]{64}\.[a-f0-9]{64}$/;
 const ROLE_TOKEN = /^a_[a-z0-9]{10}$/;
 const LEASE_MS = 8000;
-const ASSETS = '<link rel="stylesheet" href="/live-guests/client.css?v=22"><script src="/live-guests/event-audio.js?v=2" defer></script><script src="/live-guests/camera.js?v=11" defer></script><script src="/live-guests/client.js?v=21" defer></script>';
+const ASSETS = '<link rel="stylesheet" href="/live-guests/client.css?v=22"><script src="/live-guests/event-audio.js?v=2" defer></script><script src="/live-guests/camera.js?v=11" defer></script>';
 
 function escapeHtml(value) {
   return String(value || "").replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
@@ -44,8 +45,11 @@ function createLiveGuests({ io, dataDir, publicDir, origin, enabled, authorizeRo
     return { ...record, deckTitle: String(stage.deck.title || "Presentación").slice(0, 200) };
   }
 
-  function pageAssets({ accessLink, deck }) {
-    return enabled && !isSystemDemoDeckId(deck?.deckId) && ["stage", "screen", "speaker"].includes(accessLink.role) ? ASSETS : null;
+  function pageAssets({ accessLink, deck, featureAccess }) {
+    if (!enabled || isSystemDemoDeckId(deck?.deckId) || !["stage", "screen", "speaker"].includes(accessLink.role)) return null;
+    const eventAudio = accessLink.role === "screen" &&
+      Boolean(accessLink.commercialFull || featureAccess?.commercialEvent || featureAccess?.eventHubStage);
+    return ASSETS + '<script src="/live-guests/client.js?v=22"' + (eventAudio ? ' data-event-audio="included"' : "") + ' defer></script>';
   }
 
   async function openGuest(req, res) {
@@ -71,7 +75,7 @@ function createLiveGuests({ io, dataDir, publicDir, origin, enabled, authorizeRo
       if (socket.handshake.headers.origin !== origin) throw new Error();
       let record;
       if (role === "guest") record = await resolveGuest(token);
-      else if (["stage", "screen", "speaker"].includes(role) && ROLE_TOKEN.test(token || "")) {
+      else if (["stage", "screen", "speaker"].includes(role) && (ROLE_TOKEN.test(token || "") || FULL_ACCESS_TOKEN.test(token || ""))) {
         const resolved = await authorizeRole(role, token);
         if (resolved) record = { deckId: resolved.deck.deckId, sessionId: resolved.accessLink.session_id };
       }
@@ -104,6 +108,7 @@ function createLiveGuests({ io, dataDir, publicDir, origin, enabled, authorizeRo
       countdown: room.call?.countdown || null,
       returnReady: Boolean(room.peers.screen?.data.returnReady),
       audioSource: room.audioSource || "screen",
+      streamActive: Boolean(room.invite && !room.invite.endedAt && room.invite.expiresAt > Date.now()),
       speakerConnected: Boolean(room.peers.speaker?.data.mediaReady),
       speakerReady: Boolean(room.call?.speakerReady),
       camera: room.camera ? { id: room.camera.id, ready: room.camera.ready } : null

@@ -49,7 +49,7 @@ test("Local scanner pairs same-name TXT only within FX folders and preserves ord
 
 test("Server recomputes FX markers and rejects invalid/out-of-duration clips without creating playlists", () => {
   const source = read("server.js");
-  const c = vm.createContext({ normalizeFxCue: Fx.normalizeCue });
+  const c = vm.createContext({ normalizeFxCue: Fx.normalizeCue, FX: "fx" });
   vm.runInContext(source.slice(source.indexOf("function normalizeLocalAudiovisualResources("), source.indexOf("function localPlaylistItems(")), c);
   const item = { ...resource(), name: "Curtain", duration: 6, fx: { ...resource().fx, seconds: 999 }, playlist: { id: "local-playlist:video:fake", name: "FX" } };
   const result = c.normalizeLocalAudiovisualResources({ resources: [item, { ...item, id: "local:bad", duration: 3 }, { ...item, id: "local:bad2", fx: null }, { id: "local:ordinary", type: "audio", name: "Music", duration: 20 }] });
@@ -57,6 +57,27 @@ test("Server recomputes FX markers and rejects invalid/out-of-duration clips wit
   assert.equal(result[0].fx.seconds, 3.5);
   assert.equal(result[0].playlist, null);
   assert.equal(result[1].category, undefined);
+});
+
+test("The local library keeps regular videos and floating videos in separate playlists", () => {
+  const source = read("server.js");
+  const context = vm.createContext({ FLOATING_VIDEO: "floating-video" });
+  vm.runInContext(source.slice(source.indexOf("function normalizeLocalAudiovisualResources("), source.indexOf("function getSession(")), context);
+  const playlist = { id: "local-playlist:video:qa", name: "QA", order: 0 };
+  const clip = { type: "video", name: "Clip", duration: 5, playlist };
+  const [video, floating, legacy] = context.normalizeLocalAudiovisualResources({ resources: [
+    { ...clip, id: "local:regular", category: "video" },
+    { ...clip, id: "local:floating", category: "floating-video" },
+    { ...clip, id: "local:older-screen" }
+  ] });
+  assert.equal(video.category, "video");
+  assert.equal(floating.category, "floating-video");
+  assert.equal(legacy.category, "floating-video");
+  assert.notEqual(floating.playlist.id, video.playlist.id);
+  assert.deepEqual(
+    Array.from(context.localPlaylistItems({ localAudiovisual: [video, floating, legacy] }, video.playlist.id, "video"), item => item.id),
+    ["local:regular"]
+  );
 });
 
 function monitorHarness(useFrames = true) {
@@ -160,17 +181,50 @@ test("Beta preserves Video → FX → Audio order, permission filtering and the 
   const tabLine = presenter.match(/const tabTypes = ([^;]+);/);
   assert.ok(tabLine, "Audiovisual tabs must have a deterministic order");
   const vm = require("node:vm");
-  for (const [videoAllowed, fxAllowed, react, expected] of [
-    [true, true, false, ["video", "fx", "audio"]],
-    [true, false, false, ["video", "audio"]],
-    [false, true, false, ["fx", "audio"]],
-    [false, false, false, ["audio"]],
-    [true, true, true, ["video", "fx", "audio", "react"]]
+  for (const [fxAllowed, react, expected] of [
+    [true, false, ["video", "fx", "audio"]],
+    [false, false, ["video", "audio"]],
+    [true, true, ["video", "fx", "audio", "react"]],
+    [false, true, ["video", "audio", "react"]]
   ]) {
-    const actual = vm.runInNewContext(tabLine[1], { videoAllowed, fxAllowed, audioReactState: { available: react } });
+    const actual = vm.runInNewContext(tabLine[1], { fxAllowed, audioReactState: { available: react } });
     assert.deepEqual(Array.from(actual), expected);
   }
   assert.match(presenter, /let audiovisualTab = "video";/);
-  assert.match(presenter, /audiovisualTab === "video" && !videoAllowed/);
   assert.match(read("public/presenter/presenter.css"), /grid-template-columns:repeat\(auto-fit,minmax\(0,1fr\)\)/);
+});
+
+test("Speaker opens Video with regular and permitted floating media in one tab", () => {
+  const presenter = read("public/presenter/presenter.js");
+  const render = presenter.slice(presenter.indexOf("function renderAudiovisualPanel("), presenter.indexOf("let audiovisualFadeCloseTimer"));
+  const regular = { type: "video", id: "regular" };
+  const floating = { type: "video", category: "floating-video", id: "floating" };
+  for (const business of [false, true]) {
+    const nodes = { ".audiovisual-tabs": {}, ".audiovisual-panel-content": {} };
+    vm.runInNewContext(render + "\nrenderAudiovisualPanel();", {
+      audiovisualRevealResourceId: null,
+      audiovisualTab: "video",
+      ensureAudiovisualUi() {},
+      allowsAudiovisual: () => business,
+      audiovisualChannel: () => ({ status: "playing", resource: floating }),
+      localAudiovisualResources: [floating],
+      audiovisualResources: [regular],
+      buildLocalPlaylistCards: () => [],
+      audioReactState: { available: false },
+      audiovisualTabIcon: () => "",
+      audiovisualCards: (items) => items.map(({ id }) => "<span>" + id + "</span>").join(""),
+      audiovisualPanel: { querySelector: (selector) => nodes[selector], querySelectorAll: () => [] },
+      syncAudiovisualGlobalControls() {},
+      warmAudiovisualDurations() {},
+      syncAudiovisualDurationTick() {}
+    });
+
+    const tabs = nodes[".audiovisual-tabs"].innerHTML;
+    const body = nodes[".audiovisual-panel-content"].innerHTML;
+    assert.deepEqual([...tabs.matchAll(/data-av-tab="([^"]+)"/g)].map((match) => match[1]), business ? ["video", "fx", "audio"] : ["video", "audio"]);
+    assert.match(tabs, /is-selected[^"]*" data-av-tab="video"/);
+    assert.match(body, /<span>regular<\/span>/);
+    assert.equal(body.includes("<span>floating</span>"), business);
+    assert.equal(body.includes("Medio corriendo"), business);
+  }
 });

@@ -13,9 +13,10 @@ test("role clients consume the unified presentation close event", () => {
   assert.match(runtime, /stage: "\/operacion-finalizada"/);
   assert.match(runtime, /audience: "\/gracias-por-participar"/);
   assert.match(runtime, /screen: "\/presentacion-finalizada"/);
-  for (const file of ["public/presenter/index.html", "public/stage/index.html", "public/audience/index.html", "public/screen/index.html"]) {
+  for (const file of ["public/presenter/index.html", "public/stage/index.html", "public/screen/index.html"]) {
     assert.match(read(file), /presentation-completion\.js\?v=[234]/);
   }
+  assert.match(read("public/audience/index.html"), /presentation-completion\.js\?v=5/);
 });
 
 test("Speaker completion shows the promised basic summary and Metrics CTA", () => {

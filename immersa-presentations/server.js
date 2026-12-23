@@ -69,12 +69,12 @@ const { ReactionRuntime } = require("./reaction-runtime");
 const { createBrandMentionHandlers } = require("./brand-mentions-api");
 const { BrandMentionRuntime } = require("./brand-mention-runtime");
 const { SPONSORS, createCommercialCapabilityResolver } = require("./auth/commercial-capabilities");
-const { commercialEnabled, catalogError, demoFeatureAccess, productFeatureAccess, FLOATING_VIDEO, FX, PING } = require("./commercial/catalog");
+const { canUsePing, commercialEnabled, catalogError, demoFeatureAccess, planOverview, productFeatureAccess, FLOATING_VIDEO, FX, PING } = require("./commercial/catalog");
 const { BusinessBenefits } = require("./commercial/business-benefits");
 const { CommercialRepository, DEMO_SESSION_ID } = require("./commercial/repository");
 const { createCommercialRouter } = require("./commercial/http");
 const { TemporaryPermissions, TEMPORARY_PERMISSION_FEATURES } = require("./commercial/temporary-permissions");
-const { FULL_SESSION_ID, ROLE_CODES, fullSessionId, validRoomProof, roomState } = require("./commercial/full-room");
+const { FULL_SESSION_ID, FULL_REHEARSAL_PREFIX, ROLE_CODES, fullSessionId, validRoomProof, roomState } = require("./commercial/full-room");
 const { createBetterAuthCompatibilityBridge } = require("./auth/better-auth-bridge");
 const { createProfileHandlers } = require("./profile-api");
 const { createResendEmailSender } = require("./auth/resend-email");
@@ -114,6 +114,7 @@ const io = new Server(server);
 const PORT = process.env.PORT || 3000;
 const AUDIO_REACT_AVAILABLE = process.env.RAILWAY_ENVIRONMENT_NAME !== "beta"
   && process.env.IMMERSA_AUDIO_REACT_ENABLED !== "false";
+const individualMediaDefaults = commercialEnabled() ? { [FLOATING_VIDEO]: false, [FX]: false } : null;
 const AUTO_START_AUDIENCE_THRESHOLD = 5;
 const SESSION_INACTIVITY_MS = resolveSessionInactivityMs();
 const SESSION_INACTIVITY_SWEEP_MS = Math.min(60_000, Math.max(5_000, Math.round(SESSION_INACTIVITY_MS / 12)));
@@ -307,7 +308,9 @@ const presentationMetricsHandlers = presentationMetricsRepository
 async function presentationCompletionFor(context, state, reason = "FINISHED") {
   const completedId = String(state?.completedPresentationSessionId || "");
   const sessions = completedId && presentationMetricsRepository
-    ? await presentationMetricsRepository.listDeckSessions(context.deckId)
+    ? await presentationMetricsRepository.listDeckSessions(context.deckId, {
+      includeRehearsals: context.sessionId?.startsWith(FULL_REHEARSAL_PREFIX)
+    })
     : [];
   const session = sessions.find((item) => item.id === completedId) || null;
   const pollResponses = (session?.polls || []).reduce((total, poll) => total + Number(poll.totalResponses || 0), 0);
@@ -429,6 +432,7 @@ async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) 
   if (isSystemDemoDeckId(deckId)) return featureAccessForPlan("SPEAKER_PRO");
   const access = await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId);
   if (!businessBenefits || !deckId || access.adjustmentRequired) return access;
+  if (access.betaDemo && !link?.commercialFull) return access;
   const event = link?.commercialFull || await businessBenefits.activeEvent(deckId, { legacyOnly: live });
   if (event) return {
     ...productFeatureAccess(event),
@@ -445,14 +449,15 @@ async function getDeckFeatureAccess(deckId, { live = false, link = null } = {}) 
 
 async function getStageFeatureAccess(deckId, link = null) {
   const { individualMedia, individualPulse, ...access } = await getDeckFeatureAccess(deckId, { live: true, link });
-  if (link?.commercialFull) return access;
+  if (link?.commercialFull || access.betaDemo) return access;
   const stageControl = await eventHubRepository?.getStageControlForDeck(deckId);
   if (!stageControl) {
-    if (!individualMedia && individualPulse === undefined) return access;
-    const individualCapabilities = { ...individualMedia };
+    const legacyMedia = access.commercialEvent || access.commercialBusiness ? null : individualMediaDefaults;
+    if (!legacyMedia && !individualMedia && individualPulse === undefined) return access;
+    const individualCapabilities = { ...legacyMedia, ...individualMedia };
     if (individualPulse !== undefined) individualCapabilities[PULSE] = pulseBetaEnabled && individualPulse;
     const temporaryMedia = temporaryPermissions
-      ? Object.keys(TEMPORARY_PERMISSION_FEATURES).filter(capability => individualMedia?.[capability] === false)
+      ? Object.keys(TEMPORARY_PERMISSION_FEATURES).filter(capability => individualCapabilities[capability] === false)
       : [];
     let temporaryGrants = {};
     if (temporaryMedia.length) {
@@ -642,6 +647,7 @@ function sponsorAccessDenied(res) {
   });
 }
 async function deckSponsorsAvailable(deckId) {
+  if ((await betterAuthCompatibilityBridge.getDeckFeatureAccess(deckId)).betaDemo) return true;
   const event = await businessBenefits?.activeEvent(deckId);
   const product = event || await businessBenefits?.activeSeat(deckId);
   return product ? product.capabilities[SPONSORS] === true : sponsorsAvailable(deckId);
@@ -657,6 +663,7 @@ const brandMentionRuntime = new BrandMentionRuntime({
   recordEvent: (...args) => presentationMetricsRepository?.recordBannerEvent(...args),
   sponsorsAvailable: (sourceId, context) => {
     const session = sessions.get(context?.roomKey);
+    if (session?.betaDemo && sourceId === session.deckId) return true;
     const event = session?.commercialEventAccess;
     const business = session?.commercialBusinessAccess;
     if (event && event.commercialEvent.endsAt > Date.now() && sourceId === session.deckId) {
@@ -1252,8 +1259,17 @@ function normalizeLocalAudiovisualResources(payload = {}) {
     if (!type || !id.startsWith("local:") || !name) return null;
     const fx = item.category === "fx" && type === "video" ? normalizeFxCue(item.fx) : null;
     if (item.category === "fx" && (!fx || !duration || fx.seconds >= duration)) return null;
-    const playlist = playlistId.startsWith("local-playlist:" + type + ":") && playlistName
-      ? { id: playlistId.slice(0, 240), name: playlistName, order: playlistOrder }
+    // Screens with older JavaScript may publish videos without a category.
+    const category = type === "video" ? (fx ? FX : item.category === "video" ? "video" : FLOATING_VIDEO) : "";
+    const playlistPrefix = "local-playlist:" + type + ":";
+    const playlist = !fx && playlistId.startsWith(playlistPrefix) && playlistName
+      ? {
+          id: (category === FLOATING_VIDEO
+            ? "local-playlist:floating-video:" + playlistId.slice(playlistPrefix.length)
+            : playlistId).slice(0, 240),
+          name: playlistName,
+          order: playlistOrder
+        }
       : null;
     return {
       id: id.slice(0, 240),
@@ -1262,8 +1278,9 @@ function normalizeLocalAudiovisualResources(payload = {}) {
       source: "local",
       thumbnail_url: thumbnailUrl.startsWith("data:image/") && thumbnailUrl.length <= 260000 ? thumbnailUrl : "",
       duration,
-      playlist: fx ? null : playlist,
-      ...(fx ? { category: "fx", fx } : {})
+      playlist,
+      ...(category ? { category } : {}),
+      ...(fx ? { fx } : {})
     };
   }).filter(Boolean);
 }
@@ -1760,21 +1777,21 @@ app.use("/decks", express.static(DATA_DECKS_DIR));
 app.use("/profile-images", express.static(DATA_PROFILES_DIR, { immutable: true, maxAge: "1y" }));
 app.get("/auth", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "auth", "index.html")));
 app.get("/api/account/capabilities", betterAuthCompatibilityBridge.capabilitiesHandler);
-const homePlansAvailable = process.env.RAILWAY_ENVIRONMENT_NAME !== "beta";
+const homePlansPreview = process.env.RAILWAY_ENVIRONMENT_NAME === "beta";
 async function sendHome(_req, res, next) {
   const homeFile = path.join(PUBLIC_DIR, "home", "index.html");
-  if (homePlansAvailable && !referralRepository && !commercialRepository) return res.sendFile(homeFile);
+  if (!homePlansPreview && !referralRepository && !commercialRepository) return res.sendFile(homeFile);
   try {
     let html = await fs.promises.readFile(homeFile, "utf8");
-    if (!homePlansAvailable) html = html.replace(/<!-- plans -->[\s\S]*?<!-- \/plans -->/g, "");
+    if (homePlansPreview) html = html.replace('id="billingModal"', 'id="billingModal" data-plan-preview="true"');
     if (commercialRepository) {
-      html = html.replace("</head>", '<link rel="stylesheet" href="/home/full-events.css?v=1"></head>');
+      html = html.replace("</head>", '<link rel="stylesheet" href="/home/full-events.css?v=2"></head>');
       html = html.replace("<!-- full-events -->", `<details id="homeFullEvents" class="event-invitations-panel" hidden>
         <summary>Mis eventos Full</summary>
         <button id="homeFullRefresh" type="button">Actualizar Decks</button>
         <div id="homeFullEventsList"></div>
       </details>
-      <script defer src="/home/full-events.js?v=1"></script>`);
+      <script defer src="/home/full-events.js?v=2"></script>`);
     }
     if (referralRepository) html = decorateReferralPage(html, "home");
     return res.type("html").send(html);
@@ -1784,7 +1801,7 @@ async function sendHome(_req, res, next) {
 }
 app.get("/", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
 app.get("/home", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
-if (!homePlansAvailable) {
+if (homePlansPreview) {
   app.get("/home/index.html", betterAuthCompatibilityBridge.requirePageAuth(), sendHome);
 }
 app.get("/presentacion-completada", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "completion", "speaker.html")));
@@ -2501,7 +2518,8 @@ function requireDeckFeature(feature) {
       const deckId = req.immersaAccess?.deck?.deckId || req.params?.deckId;
       const demo = req.immersaAccess?.accessLink?.commercialDemo;
       const access = demo ? demoFeatureAccess(demo) : await getDeckFeatureAccess(deckId, { link: req.immersaAccess?.accessLink });
-      if (!canUseFeature(access, feature)) {
+      const allowed = feature === PING ? canUsePing(access) : canUseFeature(access, feature);
+      if (!allowed) {
         return res.status(403).json({ error: "Disponible en planes de pago", code: "PLAN_FEATURE_LOCKED", feature });
       }
       req.immersaFeatureAccess = access;
@@ -2626,6 +2644,20 @@ app.get("/api/decks", requireAccount, async (req, res) => {
     res.status(500).json({ error: "Unable to list decks" });
   }
 });
+app.get("/api/account/plan-options", requireAccount, async (req, res) => {
+  try {
+    const workspace = req.accountContext.workspace;
+    const [terms, business] = await Promise.all([
+      commercialRepository?.readCatalog(),
+      businessBenefits?.activeSeatForWorkspace(workspace.id)
+    ]);
+    res.set("Cache-Control", "no-store");
+    res.json(planOverview(terms?.catalog, business, workspace.plan));
+  } catch (error) {
+    console.error("Unable to load plan options", error);
+    res.status(500).json({ error: "No se pudieron consultar las capacidades de los planes." });
+  }
+});
 app.get("/api/account/plan", requireAccount, async (req, res) => {
   try {
     await synchronizeWorkspaceStorageSizes(req);
@@ -2699,7 +2731,7 @@ app.use(createDeckSpeakersHttp({store:deckSpeakersStore,enabled:deckSpeakersEnab
 app.use(createSelfieCollectionHttp({ store: pingCollectionStore,
   base: '/api/admin/selfie/ping', collectionId: () => 'ping', owner: [requireAccount, requireImmersaAdmin] }));
 app.use(createSelfieCollectionHttp({ store: selfieCollectionStore,
-  owner: [...requireDeckAccount, requireAccountAdjustmentCleared] }));
+  owner: [...requireDeckAccount, requireAccountAdjustmentCleared, requireDeckFeature(PING)] }));
 app.get("/api/demo-session/decks/:deckId/slide-visibility", requireControllerDeck, handleDemoSessionSlideVisibility);
 app.put("/api/demo-session/decks/:deckId/slide-visibility", requireControllerDeck, handleDemoSessionSlideVisibility);
 app.get("/api/decks/:deckId/interactions", deckInteractionHandlers.getInteractions);
@@ -2715,6 +2747,7 @@ app.get("/api/decks/:deckId/participation-access", ...requireDeckAccount, async 
     return res.set("Cache-Control", "no-store").json({
       capabilities: {
         ...Object.fromEntries(capabilities.map((key) => [key, canUseFeature(access, key)])),
+        [PING]: canUsePing(access),
         ...(pulseRepository ? { [PULSE]: canUseFeature(access, CAPABILITIES.METRICS_BASIC) } : {})
       },
       ...(business ? { business: { plan: business.plan, connections: business.connections } } : {})
@@ -3101,7 +3134,8 @@ io.on("connection", (socket) => {
       return socket.disconnect(true);
     }
     if (getSessionByRoomKey(currentRoomKey)?.retiredFull) return socket.disconnect(true);
-    if ((currentCommercialDemo || scoped) && eventName === "selfie:start" && !currentFeatureAccess.capabilities[PING]) {
+    if ((currentCommercialDemo || scoped) && eventName === "selfie:start") {
+      if (currentFeatureAccess.capabilities[PING] === true) return next();
       socket.emit("plan:feature_locked", { feature: PING, message: "Tarjetas PING no está disponible para este producto." });
       return;
     }
@@ -3228,20 +3262,24 @@ io.on("connection", (socket) => {
       access = currentCommercialDemo ? demoFeatureAccess(currentCommercialDemo) : await getStageFeatureAccess(joinedDeckId, fullLink);
     } catch (error) {
       access = featureAccessForPlan("FREE");
+      if (individualMediaDefaults) {
+        Object.assign(access.capabilities, individualMediaDefaults);
+        Object.assign(access.features, individualMediaDefaults);
+      }
       console.error("Unable to resolve live plan features", error);
     }
     if (fullLink && !access.commercialEvent) return socket.disconnect(true);
     const scoped = access.commercialEvent || access.commercialBusiness;
-    if (scoped && !fullLink) {
+    if ((scoped || access.betaDemo) && !fullLink) {
       const token = String(liveShopToken || "");
       const resolved = role === "audience" && token.startsWith("p_")
         ? await accessLinkHandlers.resolvePublicAudienceLink(token)
         : await accessLinkHandlers.resolveRoleLink(token, linkRole);
       if (resolved?.deck.deckId !== joinedDeckId || resolved?.accessLink.session_id !== joinedSessionId
-        || (currentRoomKey && currentRoomKey !== joinedRoomKey) || scoped.endsAt <= Date.now()) {
+        || (currentRoomKey && currentRoomKey !== joinedRoomKey) || scoped?.endsAt <= Date.now()) {
         return socket.disconnect(true);
       }
-    } else if (!scoped && (currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness)) {
+    } else if (!scoped && (currentFeatureAccess.commercialEvent || currentFeatureAccess.commercialBusiness || currentFeatureAccess.betaDemo)) {
       return socket.disconnect(true);
     }
     if (scoped) {
@@ -3273,6 +3311,7 @@ io.on("connection", (socket) => {
     }
     session = getSession(joinedSessionId, joinedDeckId);
     if (currentCommercialDemo) session.commercialDemo = currentCommercialDemo;
+    session.betaDemo = access.betaDemo === true;
     if (currentFeatureAccess.commercialEvent) session.commercialEventAccess = currentFeatureAccess;
     session.commercialBusinessAccess = currentFeatureAccess.commercialBusiness ? currentFeatureAccess : null;
     session.temporaryMedia = currentFeatureAccess.temporaryMediaUntil
@@ -3303,7 +3342,7 @@ io.on("connection", (socket) => {
     }
     let brandSourceId = joinedDeckId;
     let brandSourceResolved = true;
-    if (!currentCommercialDemo && (role === "audience" || commercialCapabilities.active)) {
+    if (!currentCommercialDemo && !access.betaDemo && (role === "audience" || commercialCapabilities.active)) {
       try {
         const liveEvent = await eventHubRepository?.getLiveEventForDeck(joinedDeckId);
         if (liveEvent?.event_workspace_id) brandSourceId = `event:${liveEvent.event_workspace_id}`;
@@ -3312,7 +3351,7 @@ io.on("connection", (socket) => {
         console.error("Unable to resolve Event Hub brands", error);
       }
     }
-    if (!currentCommercialDemo && !scoped && commercialCapabilities.active) {
+    if (!currentCommercialDemo && !scoped && !access.betaDemo && commercialCapabilities.active) {
       const allowed = brandSourceResolved && sponsorsAvailable(brandSourceId);
       currentFeatureAccess = {
         ...currentFeatureAccess,
@@ -3341,9 +3380,10 @@ io.on("connection", (socket) => {
     let registration = null;
     if (role === "audience" && audienceRegistrationRepository && !currentCommercialDemo) {
       try {
-        const registrationDeck = fullLink?.commercialFull.registrationDeckId || joinedDeckId;
+        const full = fullLink?.commercialFull;
+        const registrationDeck = full?.registrationDeckId || joinedDeckId;
         const config = await audienceRegistrationRepository.config(registrationDeck);
-        registration = await audienceRegistrationRepository.verify(registrationDeck, audienceId, registrationToken);
+        registration = await audienceRegistrationRepository.verify(registrationDeck, audienceId, registrationToken, full?.rehearsal ? full.roomId : undefined);
         if (config.mode === "required" && !registration) {
           socket.emit("audience:registration_required", { message: "Completa el registro para entrar a esta presentación." });
           return socket.disconnect(true);
@@ -3539,8 +3579,8 @@ io.on("connection", (socket) => {
     const roleToken = currentRoleToken;
     const stillInRoom = () => socket.connected && currentRoomKey === globalContext.roomKey && currentRole === role;
     const canPlayResource = async (resource) => {
-      if (resource.type !== "video") return true;
-      const capability = isAudiovisualFx(resource) ? FX : FLOATING_VIDEO;
+      const capability = isAudiovisualFx(resource) ? FX : resource.category === FLOATING_VIDEO ? FLOATING_VIDEO : null;
+      if (!capability) return true;
       if (currentFeatureAccess.capabilities[capability] ?? !commercialProduct) return true;
       if (!Object.hasOwn(currentFeatureAccess.temporaryMediaUntil || {}, capability) || !roleToken) return false;
       const linkRole = role === "presenter" ? "speaker" : role;

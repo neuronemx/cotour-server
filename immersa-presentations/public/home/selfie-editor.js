@@ -66,7 +66,9 @@
   panel.querySelector('[data-selfie-reset]').addEventListener('click', () => request('DELETE', '', { revision: config.revision }));
   function clear() { epoch++; busy = false; config = null; deckId = ''; list.replaceChildren(); message(''); input.value = ''; controls(); }
   if (!globalCollection) document.addEventListener('immersa:deck-detail-open', event => {
-    clear(); deckId = event.detail?.deck?.missing ? '' : String(event.detail?.deck?.deckId || '');
+    clear();
+    if (event.detail?.pingEnabled !== true) return;
+    deckId = String(event.detail.deck?.deckId || '');
     request();
   });
   if (!globalCollection) document.addEventListener('immersa:deck-detail-close', clear);
