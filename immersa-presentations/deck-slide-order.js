@@ -78,7 +78,22 @@ function sharedEnglishSlide(slide) {
   return { id: slide.id, title: slide.title, orientation: slide.orientation, src: "shared/" + src, thumb: "shared/" + thumb, ...(Array.isArray(slide.animationSteps) ? { animationSteps: slide.animationSteps.map(step => ({ src: "shared/" + localSlideImage(step.src), thumb: "shared/" + (localSlideImage(step.thumb) || localSlideImage(step.src)) })) } : {}) };
 }
 
+// Existing animated decks may have the first frame as their saved thumbnail.
+// Derive the complete preview on read without rewriting the manifest or its revision.
+function completeSlideThumbnail(slide) {
+  const last = Array.isArray(slide?.animationSteps) ? slide.animationSteps.at(-1) : null;
+  const thumb = last && (localSlideImage(last.thumb) || localSlideImage(last.src));
+  return thumb && thumb !== slide.thumb ? { ...slide, thumb } : slide;
+}
+
+function completeManifestThumbnails(manifest) {
+  if (!Array.isArray(manifest.slides)) return manifest;
+  const slides = manifest.slides.map(completeSlideThumbnail);
+  return slides.some((slide, index) => slide !== manifest.slides[index]) ? { ...manifest, slides } : manifest;
+}
+
 async function resolveOrganizedEnglish(deckDir, state) {
+  state.manifest = completeManifestThumbnails(state.manifest);
   const { manifest, originalIds, englishSetting, englishEdits } = state;
   state.englishRevision = createHash("sha256").update(JSON.stringify([state.revision, englishSetting])).digest("hex");
   state.englishSlides = new Map();
@@ -104,7 +119,7 @@ async function resolveOrganizedEnglish(deckDir, state) {
     const edit = overrides.get(id);
     const shared = edit?.mode === "shared";
     const translated = shared ? sharedEnglishSlide({ ...slide, id }) : edit?.slide || imported.get(id);
-    if (translated) state.englishSlides.set(id, { mode: shared ? "shared" : "translated", slide: { ...translated, id } });
+    if (translated) state.englishSlides.set(id, { mode: shared ? "shared" : "translated", slide: { ...completeSlideThumbnail(translated), id } });
   });
   const complete = ids.length > 0 && state.englishSlides.size === ids.length;
   state.englishManifest = complete ? {
@@ -121,7 +136,7 @@ async function resolveOrganizedEnglish(deckDir, state) {
 
 async function readEnglishSlideOrder(deckDir, state) {
   if (state.englishManifest) return state.englishManifest;
-  if (!state.manifest.locales?.en) return readJson(path.join(deckDir, englishDir, "manifest.json"));
+  if (!state.manifest.locales?.en) return completeManifestThumbnails(await readJson(path.join(deckDir, englishDir, "manifest.json")));
   throw orderError(409, "ENGLISH_SLIDES_OUT_OF_SYNC", "La versión en inglés requiere corrección.");
 }
 

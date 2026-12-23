@@ -11,7 +11,10 @@ test("only logical slides receive IDs, preserving stable slide asset names", () 
   const { slides, assets } = importAssetPlan(plan, 7, 7);
   assert.deepEqual(slides.map(x => x.id), ["slide-001", "slide-002", "slide-003"]);
   assert.equal(slides[0].animationSteps, undefined);
+  assert.equal(slides[0].thumb, "thumbs/slide-001.jpg");
   assert.equal(slides[1].src, "slides/slide-002.jpg");
+  assert.equal(slides[1].thumb, "thumbs/slide-002-step-002.jpg");
+  assert.equal(slides[2].thumb, "thumbs/slide-003-step-002.jpg");
   assert.equal(slides[1].animationSteps[1].src, "slides/slide-002-step-002.jpg");
   assert.equal(slides[2].src, "slides/slide-003.jpg");
   assert.equal(new Set(assets.map(a => a.fileName)).size, 7);

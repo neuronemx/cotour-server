@@ -1151,7 +1151,15 @@ async function detectPdftoppm() {
 async function conversionHealth() {
   const libreOfficeCommand = await findLibreOfficeCommand();
   const pdftoppmAvailable = await detectPdftoppm();
+  let libreOfficeVersion = null;
+  if (libreOfficeCommand) {
+    try {
+      const { stdout } = await execFileAsync(libreOfficeCommand, ["--version"], { timeout: 10000 });
+      libreOfficeVersion = String(stdout || "").match(/LibreOffice(?:Dev)?\s+([0-9]+(?:\.[0-9]+)+)/)?.[1] || null;
+    } catch (_error) { /* Health still reports command availability. */ }
+  }
   return {
+    libreOfficeVersion,
     libreOfficeAvailable: Boolean(libreOfficeCommand),
     libreOfficeCommand: libreOfficeCommand && libreOfficeCommand.includes(path.sep) ? path.basename(libreOfficeCommand) : libreOfficeCommand,
     pdftoppmAvailable,
@@ -1162,7 +1170,7 @@ async function conversionHealth() {
 async function logConversionHealth() {
   try {
     const health = await conversionHealth();
-    console.log("Conversion health: LibreOffice command found: " + (health.libreOfficeCommand || "none"));
+    console.log("Conversion health: LibreOffice command found: " + (health.libreOfficeCommand || "none") + " version: " + (health.libreOfficeVersion || "unknown"));
     console.log("Conversion health: pdftoppm available: " + health.pdftoppmAvailable);
   } catch (error) {
     console.warn("Conversion health check failed", error.message);

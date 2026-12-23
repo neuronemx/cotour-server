@@ -39,7 +39,8 @@ function importAssetPlan(manifest, fullCount, thumbCount) {
     return {
       id,
       src: states[0].src,
-      thumb: states[0].thumb,
+      // The thumbnail advertises the complete logical slide; src remains step zero.
+      thumb: states[states.length - 1].thumb,
       title: "Slide " + (index + 1),
       ...(states.length > 1 ? { animationSteps: states.slice(1) } : {})
     };
