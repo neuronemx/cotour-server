@@ -1,8 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { pathToFileURL } = require('url');
+const { importAssetPlan } = require('./experiments/pptx-click-states/import-asset-plan');
 const { execFile } = require('child_process');
 const { generateUniqueSessionId, manifestSessionId } = require('./session-id');
+const { acquireDeckReplacementLock, clearEnglishSlideEdits, readDeckSlideOrder, retainEnglishSlideEdits, slideIds } = require('./deck-slide-order');
+const { organizerId, stageSlideImage } = require('./deck-slide-images');
 
 const APP_DIR = __dirname;
 const PUBLIC_DECKS_DIR = path.join(APP_DIR, 'public', 'decks');
@@ -145,7 +149,8 @@ function reviseSlideAssets(manifest, revision) {
       src: withAssetRevision(slide.src, revision),
       thumb: withAssetRevision(slide.thumb, revision),
       poster: withAssetRevision(slide.poster, revision),
-      fallback: withAssetRevision(slide.fallback, revision)
+      fallback: withAssetRevision(slide.fallback, revision),
+      ...(Array.isArray(slide.animationSteps) ? { animationSteps: slide.animationSteps.map(step => ({ ...step, src: withAssetRevision(step.src, revision), thumb: withAssetRevision(step.thumb, revision) })) } : {})
     })) : []
   };
 }
@@ -257,7 +262,7 @@ async function renderPdf(pdfPath, outputDir, prefix, width, quality) {
   ], { timeout: 120000 });
 }
 
-async function convertPdfToSlides({ deckDir, pdfPath, manifest, sourceType, sourceFilename, titlePrefix, ratio }) {
+async function convertPdfToSlides({ deckDir, pdfPath, manifest, sourceType, sourceFilename, titlePrefix, ratio, clickManifest }) {
   await assertPdftoppm();
   // Input PDFs for locale variants live under DATA_TMP_DIR too. A unique
   // rendering directory must never overlap the staged Deck or its source.
@@ -276,6 +281,25 @@ async function convertPdfToSlides({ deckDir, pdfPath, manifest, sourceType, sour
     await renderPdf(pdfPath, fullRawDir, 'slide', 1920, 85);
     await renderPdf(pdfPath, thumbRawDir, 'slide', 320, 75);
 
+    if (clickManifest) {
+      const list = async dir => (await fs.promises.readdir(dir)).filter(file => /\.jpe?g$/i.test(file)).sort((a, b) => naturalSlideNumber(a) - naturalSlideNumber(b));
+      const full = await list(fullRawDir), thumbs = await list(thumbRawDir);
+      const plan = importAssetPlan(clickManifest, full.length, thumbs.length);
+      for (const asset of plan.assets) {
+        await fs.promises.copyFile(path.join(fullRawDir, full[asset.page - 1]), path.join(deckDir, asset.src));
+        await fs.promises.copyFile(path.join(thumbRawDir, thumbs[asset.page - 1]), path.join(deckDir, asset.thumb));
+      }
+      for (const slide of plan.slides) {
+        const orientation = await imageOrientation(path.join(deckDir, slide.src));
+        if (orientation) slide.orientation = orientation;
+      }
+      manifest.status = 'converted';
+      manifest.ratio = ratio;
+      manifest.source = { type: sourceType, filename: sourceFilename };
+      manifest.slides = plan.slides;
+      manifest.conversion = { status: 'completed', message: 'Conversion completada', format: 'jpg', sourceType, slideResolution: '1920px ancho', thumbResolution: '320px ancho', clickStates: { frames: clickManifest.pageCount, unsupportedSlides: clickManifest.slides.filter(slide => slide.warning).length, animatedGifsFrozen: clickManifest.renderOptimization?.animatedGifsFrozen || 0 } };
+      return manifest;
+    }
     const slideFiles = await normalizeRenderedImages(fullRawDir, slidesDir, true);
     const thumbFiles = await normalizeRenderedImages(thumbRawDir, thumbsDir);
     if (!slideFiles.length) throw new Error('No se generaron imagenes JPG desde el PDF.');
@@ -311,16 +335,49 @@ async function convertPdfToSlides({ deckDir, pdfPath, manifest, sourceType, sour
   }
 }
 
+function pptxClickStatesEnabled() {
+  const flag = process.env.IMMERSA_PPTX_CLICK_STATES;
+  return flag === 'true' || (flag !== 'false' && String(process.env.RAILWAY_ENVIRONMENT_NAME || '').toLowerCase() === 'beta');
+}
+
 async function convertDeckPptx({ deckDir, pptxPath, manifest }) {
   const libreOffice = await findLibreOffice();
-  const workDir = path.join(DATA_TMP_DIR, manifest.deckId || path.basename(deckDir));
-  const pdfDir = path.join(workDir, 'pdf');
-  await fs.promises.rm(workDir, { recursive: true, force: true });
-  await fs.promises.mkdir(pdfDir, { recursive: true });
-  await execFileAsync(libreOffice, ['--headless', '--convert-to', 'pdf', '--outdir', pdfDir, pptxPath], { timeout: 120000 });
-  const pdfFiles = (await fs.promises.readdir(pdfDir)).filter((file) => file.toLowerCase().endsWith('.pdf'));
-  if (!pdfFiles.length) throw new Error('No se genero PDF desde el PPTX.');
-  return convertPdfToSlides({ deckDir, pdfPath: path.join(pdfDir, pdfFiles[0]), manifest, sourceType: 'pptx', sourceFilename: 'original.pptx', titlePrefix: 'Slide', ratio: '16:9' });
+  await fs.promises.mkdir(DATA_TMP_DIR, { recursive: true });
+  const workDir = await fs.promises.mkdtemp(path.join(DATA_TMP_DIR, 'pptx-render-'));
+  const render = async (input, name, clickManifest) => {
+    const pdfDir = path.join(workDir, name);
+    await fs.promises.mkdir(pdfDir, { recursive: true });
+    const profile = pathToFileURL(path.join(pdfDir, 'profile')).href;
+    await execFileAsync(libreOffice, ['-env:UserInstallation=' + profile, '--headless', '--convert-to', 'pdf', '--outdir', pdfDir, path.resolve(input)], { timeout: 120000 });
+    const pdfFiles = (await fs.promises.readdir(pdfDir)).filter(file => file.toLowerCase().endsWith('.pdf'));
+    if (pdfFiles.length !== 1) throw new Error('No se genero PDF desde el PPTX.');
+    return convertPdfToSlides({ deckDir, pdfPath: path.join(pdfDir, pdfFiles[0]), manifest, sourceType: 'pptx', sourceFilename: 'original.pptx', titlePrefix: 'Slide', ratio: '16:9', clickManifest });
+  };
+  const prepare = async (mode) => {
+    const output = path.join(workDir, mode);
+    const script = path.join(APP_DIR, 'experiments', 'pptx-click-states', 'pptx_click_states.py');
+    await execFileAsync(process.env.PPTX_PYTHON_PATH || 'python3', [script, path.resolve(pptxPath), output, ...(mode === 'static' ? ['--static'] : [])], { timeout: 120000 });
+    return { input: path.join(output, 'expanded.pptx'), clicks: JSON.parse(await fs.promises.readFile(path.join(output, 'manifest.json'), 'utf8')) };
+  };
+  try {
+    if (pptxClickStatesEnabled()) {
+      try {
+        const { input, clicks } = await prepare('animated');
+        return await render(input, 'animated-pdf', clicks);
+      } catch (error) {
+        console.warn('[pptx] click-state import unavailable; attempting static conversion:', error.message);
+        try {
+          const { input } = await prepare('static');
+          return await render(input, 'static-pdf');
+        } catch (staticError) {
+          console.warn('[pptx] optimized static conversion unavailable; using original:', staticError.message);
+        }
+      }
+    }
+    return await render(pptxPath, 'original-pdf');
+  } finally {
+    await fs.promises.rm(workDir, { recursive: true, force: true });
+  }
 }
 
 async function convertDeckPdf({ deckDir, pdfPath, manifest }) {
@@ -449,6 +506,40 @@ function createUploadHandler(options = {}) {
   };
 }
 
+async function createImageDeck({ req, stageDir, files, onDeckCreateStart, onDeckCreateFinalized, onDeckCreateFailed }) {
+  if (!stageDir || !files.length || files.some(file => file.fieldname !== 'images')) {
+    throw replacementError(400, 'Selecciona imágenes JPG, PNG o WebP para crear el Deck.', 'IMAGES_REQUIRED');
+  }
+  const sourceTitle = String(req.body.title || path.parse(files[0].originalname).name).trim().slice(0, 120);
+  await ensureDataDirs();
+  const deckId = await uniqueDeckId(req.body.deckId || sourceTitle);
+  const deckDir = path.join(DATA_DECKS_DIR, deckId);
+  const prepared = path.join(stageDir, 'prepared');
+  const slides = [];
+  for (const file of files) {
+    const { bytes, ...image } = await stageSlideImage(file, prepared);
+    slides.push({ ...image, id: 'slide-' + crypto.randomUUID() });
+  }
+  const session_id = generateUniqueSessionId(await collectUsedSessionIds());
+  const manifest = {
+    deckId, title: sourceTitle || deckId, session_id,
+    ratio: 'mixed', status: 'converted', createdAt: new Date().toISOString(),
+    source: { type: 'images', filename: null, sizeBytes: files.reduce((sum, file) => sum + file.size, 0) },
+    slides, conversion: { status: 'completed', format: 'webp', sourceType: 'images' }
+  };
+  await writeManifest(prepared, manifest, session_id);
+  const deck = { deckId, session_id, sourceSizeBytes: await directorySizeBytes(prepared) };
+  await onDeckCreateStart({ req, deck });
+  try {
+    await onDeckCreateFinalized({ req, deck });
+    await fs.promises.rename(prepared, deckDir);
+    return manifestSummary(manifest);
+  } catch (error) {
+    await onDeckCreateFailed({ req, deck }).catch(console.error);
+    throw error;
+  }
+}
+
 function replacementError(statusCode, message, code) {
   const error = new Error(message);
   error.statusCode = statusCode;
@@ -484,9 +575,26 @@ async function restoreReplacement({ deckDir, backupDir, failedDir }) {
   await fs.promises.rm(failedDir, { recursive: true, force: true }).catch(() => {});
 }
 
+async function removeRetiredSlideBindings(deckDir, ids, originalIds) {
+  if (!ids.size) return;
+  const file = path.join(deckDir, 'interactions.json');
+  const config = await fs.promises.readFile(file, 'utf8').then(JSON.parse).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (!config || Array.isArray(config)) return;
+  if (Array.isArray(config.videos)) config.videos = config.videos.filter(video => !ids.has(video.slide_id));
+  if (config.prompter) for (const id of ids) delete config.prompter[id];
+  if (Array.isArray(config.hidden_slide_ids)) config.hidden_slide_ids = config.hidden_slide_ids.filter(id => !ids.has(id));
+  if (Array.isArray(config.hidden_slide_indexes)) {
+    config.hidden_slide_indexes = config.hidden_slide_indexes.filter(index => !ids.has(originalIds[index]));
+  }
+  await fs.promises.writeFile(file, JSON.stringify(config, null, 2) + '\n');
+}
+
 async function buildReplacementDirectory({ deckDir, stageDir, nextDir, manifest }) {
   await fs.promises.cp(deckDir, nextDir, { recursive: true, errorOnExist: true });
-  for (const name of ['slides', 'thumbs', 'original.pdf', 'original.pptx', 'manifest.json']) {
+  for (const name of ['slides', 'thumbs', 'original.pdf', 'original.pptx', 'manifest.json', '.slide-order.json']) {
     await fs.promises.rm(path.join(nextDir, name), { recursive: true, force: true });
   }
   await fs.promises.cp(path.join(stageDir, 'slides'), path.join(nextDir, 'slides'), { recursive: true });
@@ -512,19 +620,13 @@ function createDeckReplacementHandler(options = {}) {
 
       let paths = null;
       let swapped = false;
-      let lockDir = null;
+      let releaseLock;
       try {
         await ensureDataDirs();
         const { deckId, deckDir } = replacementDeckDir(req.params.deckId);
-        const currentManifest = JSON.parse(await fs.promises.readFile(path.join(deckDir, 'manifest.json'), 'utf8'));
+        releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
+        const { manifest: currentManifest, retiredIds, originalIds, englishEdits } = await readDeckSlideOrder(deckDir);
         const replacementId = crypto.randomUUID();
-        lockDir = path.join(DATA_TMP_DIR, deckId + '-replacement.lock');
-        try {
-          await fs.promises.mkdir(lockDir);
-        } catch (error) {
-          if (error.code === 'EEXIST') throw replacementError(409, 'Ya hay una sustitución en curso para esta presentación.', 'REPLACEMENT_IN_PROGRESS');
-          throw error;
-        }
 
         const stageDir = path.join(DATA_TMP_DIR, deckId + '-replacement-' + replacementId);
         const nextDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-next-' + replacementId);
@@ -544,6 +646,7 @@ function createDeckReplacementHandler(options = {}) {
         const previousSlideCount = Array.isArray(currentManifest.slides) ? currentManifest.slides.length : 0;
         let nextManifest = {
           ...currentManifest,
+          slideRevision: undefined,
           deckId,
           session_id: sessionId,
           status: 'uploaded',
@@ -568,8 +671,9 @@ function createDeckReplacementHandler(options = {}) {
 
         nextManifest = reviseSlideAssets(nextManifest, replacementId);
         const nextSlideCount = Array.isArray(nextManifest.slides) ? nextManifest.slides.length : 0;
-        const associationsReviewRequired = previousSlideCount !== nextSlideCount;
-        if (nextManifest.locales?.en && Number(nextManifest.locales.en.slides) !== nextSlideCount) {
+        const associationsReviewRequired = Boolean(currentManifest.slideRevision) || previousSlideCount !== nextSlideCount;
+        const replacedOrganizedSlides = currentManifest.slides?.some(slide => organizerId.test(slide.id || "")) || retiredIds.length > 0;
+        if (nextManifest.locales?.en && (replacedOrganizedSlides || Number(nextManifest.locales.en.slides) !== nextSlideCount)) {
           nextManifest.locales = {
             ...nextManifest.locales,
             en: { ...nextManifest.locales.en, active: false, requiresCorrection: true }
@@ -584,6 +688,9 @@ function createDeckReplacementHandler(options = {}) {
         };
 
         await buildReplacementDirectory({ deckDir, stageDir, nextDir, manifest: nextManifest });
+        await retainEnglishSlideEdits(nextDir, nextManifest, englishEdits);
+        const retired = new Set([...retiredIds, ...slideIds(currentManifest.slides || []).filter(id => organizerId.test(id))]);
+        await removeRetiredSlideBindings(nextDir, retired, originalIds);
         const meteredStorageBytes = await directorySizeBytes(nextDir);
         if (options.beforeDeckSwap) await options.beforeDeckSwap({ req, deck: { deckId, sourceSizeBytes: meteredStorageBytes }, manifest: nextManifest });
         await moveReplacementIntoPlace({ deckDir, nextDir, backupDir });
@@ -626,7 +733,7 @@ function createDeckReplacementHandler(options = {}) {
             fs.promises.rm(paths.failedDir, { recursive: true, force: true })
           ]).catch(() => {});
         }
-        if (lockDir) await fs.promises.rm(lockDir, { recursive: true, force: true }).catch(() => {});
+        if (releaseLock) await releaseLock().catch(() => {});
       }
     });
   };
@@ -646,20 +753,16 @@ function createLocaleVariantUploadHandler(options = {}) {
     if (!sourceType) return res.status(400).json({ error: 'Solo se aceptan archivos .pptx o .pdf' });
     let paths;
     let swapped = false;
-    let lockDir;
+    let releaseLock;
     try {
       await ensureDataDirs();
       const { deckId, deckDir } = replacementDeckDir(req.params.deckId);
+      releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
       const original = JSON.parse(await fs.promises.readFile(path.join(deckDir, 'manifest.json'), 'utf8'));
-      const count = Array.isArray(original.slides) ? original.slides.length : 0;
+      const { manifest: ordered } = await readDeckSlideOrder(deckDir, original);
+      const count = Array.isArray(ordered.slides) ? ordered.slides.length : 0;
       if (!count) throw replacementError(409, 'El Deck base aún no tiene slides listos', 'BASE_DECK_NOT_READY');
       const id = crypto.randomUUID();
-      lockDir = path.join(DATA_TMP_DIR, deckId + '-replacement.lock');
-      try { await fs.promises.mkdir(lockDir); }
-      catch (error) {
-        if (error.code === 'EEXIST') throw replacementError(409, 'Ya hay una sustitución en curso para esta presentación.', 'REPLACEMENT_IN_PROGRESS');
-        throw error;
-      }
       const stageDir = path.join(DATA_TMP_DIR, deckId + '-en-' + id);
       const nextDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-next-' + id);
       const backupDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-backup-' + id);
@@ -689,12 +792,14 @@ function createLocaleVariantUploadHandler(options = {}) {
       await fs.promises.rm(localeDir, { recursive: true, force: true });
       await fs.promises.mkdir(path.dirname(localeDir), { recursive: true });
       await fs.promises.cp(stageDir, localeDir, { recursive: true });
+      await clearEnglishSlideEdits(nextDir);
       const nextManifest = {
         ...original,
         locales: { ...(original.locales || {}), en: { active: true, slides: enCount, updatedAt: new Date().toISOString() } }
       };
       variant.deckId = deckId;
-      variant.slides = variant.slides.map((slide, index) => ({ ...slide, id: String(original.slides[index].id) }));
+      const orderedIds = slideIds(ordered.slides);
+      variant.slides = variant.slides.map((slide, index) => ({ ...slide, id: orderedIds[index] }));
       variant.source = { type: sourceType, filename: null, sizeBytes: Number(req.file.size || req.file.buffer.length) };
       await fs.promises.writeFile(path.join(localeDir, 'manifest.json'), JSON.stringify(variant, null, 2) + '\n');
       await fs.promises.writeFile(path.join(nextDir, 'manifest.json'), JSON.stringify(nextManifest, null, 2) + '\n');
@@ -704,8 +809,8 @@ function createLocaleVariantUploadHandler(options = {}) {
       const plan = await options.onDeckChanged?.({ req, deck: { deckId, sourceSizeBytes } });
       await fs.promises.rm(backupDir, { recursive: true, force: true });
       swapped = false;
-      await fs.promises.rm(lockDir, { recursive: true, force: true });
-      lockDir = null;
+      await releaseLock();
+      releaseLock = null;
       return res.json({ locale: 'en', active: true, slides: enCount, sourceSizeBytes, plan: plan || null });
     } catch (error) {
       if (swapped && paths) await restoreReplacement(paths).catch((restoreError) => console.error('Unable to restore English variant', restoreError));
@@ -714,7 +819,7 @@ function createLocaleVariantUploadHandler(options = {}) {
       return res.status(status).json({ error: error.publicMessage || (status === 404 ? 'Deck no encontrado' : 'No se pudo guardar English'), code: status < 500 ? error.code : undefined, counts: error.counts });
     } finally {
       if (paths) await Promise.all([paths.stageDir, paths.nextDir, paths.failedDir].map((dir) => fs.promises.rm(dir, { recursive: true, force: true }))).catch(() => {});
-      if (lockDir) await fs.promises.rm(lockDir, { recursive: true, force: true }).catch(() => {});
+      if (releaseLock) await releaseLock().catch(() => {});
     }
   });
 }
@@ -723,7 +828,7 @@ function createLocaleVariantMutationHandler(action, options = {}) {
   if (!['toggle', 'delete'].includes(action)) throw new Error('Unsupported locale operation');
   return async (req, res) => {
     let paths;
-    let lockDir;
+    let releaseLock;
     let swapped = false;
     try {
       await ensureDataDirs();
@@ -731,12 +836,7 @@ function createLocaleVariantMutationHandler(action, options = {}) {
       const active = action === 'toggle' ? req.body?.active : null;
       if (action === 'toggle' && typeof active !== 'boolean') throw replacementError(400, 'Indica si English debe estar activo', 'INVALID_LOCALE_STATE');
       const id = crypto.randomUUID();
-      lockDir = path.join(DATA_TMP_DIR, deckId + '-replacement.lock');
-      try { await fs.promises.mkdir(lockDir); }
-      catch (error) {
-        if (error.code === 'EEXIST') throw replacementError(409, 'Ya hay una sustitución en curso para esta presentación.', 'REPLACEMENT_IN_PROGRESS');
-        throw error;
-      }
+      releaseLock = await acquireDeckReplacementLock(DATA_TMP_DIR, deckId);
       const nextDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-next-' + id);
       const backupDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-backup-' + id);
       const failedDir = path.join(DATA_DECKS_DIR, '.' + deckId + '-failed-' + id);
@@ -744,17 +844,19 @@ function createLocaleVariantMutationHandler(action, options = {}) {
       await fs.promises.cp(deckDir, nextDir, { recursive: true, errorOnExist: true });
       const manifestPath = path.join(nextDir, 'manifest.json');
       const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
-      const en = manifest.locales?.en;
+      const { manifest: ordered } = await readDeckSlideOrder(deckDir, manifest);
+      const en = ordered.locales?.en;
       if (!en) throw replacementError(404, 'English no está agregado', 'LOCALE_NOT_FOUND');
-      if (action === 'toggle' && active && Number(en.slides) !== manifest.slides?.length) {
-        throw replacementError(422, 'English requiere el mismo número de slides que Español', 'LOCALE_SLIDE_COUNT_MISMATCH');
+      if (action === 'toggle' && active && en.requiresCorrection) {
+        throw replacementError(422, 'Completa los slides que faltan en inglés antes de activar la versión.', 'LOCALE_SLIDE_COUNT_MISMATCH');
       }
       if (action === 'delete') {
         await fs.promises.rm(path.join(nextDir, 'locales', 'en'), { recursive: true, force: true });
-        const { en: _removed, ...otherLocales } = manifest.locales;
+        await clearEnglishSlideEdits(nextDir);
+        const { en: _removed, ...otherLocales } = manifest.locales || {};
         manifest.locales = otherLocales;
       } else {
-        manifest.locales.en = { ...en, active, requiresCorrection: false };
+        manifest.locales = { ...manifest.locales, en: { ...manifest.locales?.en, active } };
       }
       await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
       const sourceSizeBytes = await directorySizeBytes(nextDir);
@@ -763,8 +865,8 @@ function createLocaleVariantMutationHandler(action, options = {}) {
       await options.onDeckChanged?.({ req, deck: { deckId, sourceSizeBytes } });
       await fs.promises.rm(backupDir, { recursive: true, force: true });
       swapped = false;
-      await fs.promises.rm(lockDir, { recursive: true, force: true });
-      lockDir = null;
+      await releaseLock();
+      releaseLock = null;
       return res.json({ locale: 'en', active: action === 'toggle' ? active : false, removed: action === 'delete', sourceSizeBytes });
     } catch (error) {
       if (swapped && paths) await restoreReplacement(paths).catch((restoreError) => console.error('Unable to restore English variant', restoreError));
@@ -773,13 +875,14 @@ function createLocaleVariantMutationHandler(action, options = {}) {
       return res.status(status).json({ error: error.publicMessage || 'No se pudo actualizar English', code: status < 500 ? error.code : undefined });
     } finally {
       if (paths) await Promise.all([paths.nextDir, paths.failedDir].map((dir) => fs.promises.rm(dir, { recursive: true, force: true }))).catch(() => {});
-      if (lockDir) await fs.promises.rm(lockDir, { recursive: true, force: true }).catch(() => {});
+      if (releaseLock) await releaseLock().catch(() => {});
     }
   };
 }
 
 module.exports = {
   createUploadHandler,
+  createImageDeck,
   createDeckReplacementHandler,
   createLocaleVariantUploadHandler,
   createLocaleVariantMutationHandler,

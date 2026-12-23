@@ -1,0 +1,122 @@
+.pulse-metrics[hidden] { display: none; }
+.pulse-metrics {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: #fff;
+  color: var(--ink);
+}
+.pulse-metrics h4 { margin: 0 0 10px; font-family: var(--font-display); }
+.pulse-metrics p { margin: 0; font-size: 12px; color: var(--muted); }
+.pulse-metrics p:empty { display: none; }
+.pulse-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.pulse-stats div { padding: 9px 10px; border-radius: 8px; background: #f4f5fb; }
+.pulse-stats dt { font-size: 11px; color: #525978; }
+.pulse-stats dd { font-weight: 700; font-size: 15px; margin: 2px 0 0; }
+.pulse-stats .pulse-stat-temperature {
+  background: color-mix(in srgb, var(--pulse-temperature) 14%, #fff);
+  box-shadow: inset 3px 0 var(--pulse-temperature);
+}
+.pulse-stat-temperature dt { color: color-mix(in srgb, var(--pulse-temperature) 55%, #171a35); }
+
+.pulse-chart-frame {
+  display: block;
+  position: relative;
+  width: 100%;
+  margin-top: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: zoom-in;
+}
+.pulse-chart-frame:focus-visible, .pulse-chart-dismiss:focus-visible { outline: 2px solid #7057ff; outline-offset: 3px; }
+.pulse-chart-expand-label {
+  position: absolute;
+  inset: 0 2px auto auto;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #f4f5fb;
+  color: #525978;
+  font: 600 11px var(--font-body, Inter, sans-serif);
+}
+.pulse-chart { display: block; width: 100%; height: 205px; }
+
+.pulse-chart-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: #fff;
+  color: var(--ink, #171a35);
+}
+.pulse-chart-expanded {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: clamp(12px, 3vw, 36px);
+  background: #fff;
+}
+.pulse-chart-expanded header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pulse-chart-heading { min-width: 0; }
+.pulse-chart-expanded h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: 700 clamp(18px, 3vw, 28px) var(--font-display, Inter, sans-serif);
+}
+.pulse-chart-date { margin: 4px 0 0; color: #525978; font-size: 13px; }
+.pulse-chart-readout {
+  position: absolute;
+  z-index: 1;
+  width: max-content;
+  max-width: min(340px, calc(100% - 8px));
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #171a35;
+  color: #fff;
+  box-shadow: 0 3px 14px #171a3533;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.pulse-chart-plot { position: relative; min-height: 0; }
+.pulse-chart-plot.is-inspecting::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 29px auto 36px var(--pulse-cursor, 42px);
+  border-inline-start: 1px dashed #586383;
+}
+.pulse-chart-expanded .pulse-chart { height: 100%; cursor: crosshair; }
+.pulse-chart-dismiss {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: #f4f5fb;
+  color: #171a35;
+  font: 400 28px/1 Arial, sans-serif;
+  cursor: pointer;
+}

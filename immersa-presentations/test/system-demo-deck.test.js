@@ -182,7 +182,6 @@ test("the packaged Demo seed contains every referenced asset", async () => {
 
 test("Home and every live surface render Demo plan metadata outside slide artwork", () => {
   const home = fs.readFileSync(path.join(appDir, "public", "home", "home.js"), "utf8");
-  const homeShell = fs.readFileSync(path.join(appDir, "public", "home", "deck-management-shell.js"), "utf8");
   const html = fs.readFileSync(path.join(appDir, "public", "home", "index.html"), "utf8");
   const badge = fs.readFileSync(path.join(appDir, "public", "shared", "demo-plan-badge.js"), "utf8");
   const badgeCss = fs.readFileSync(path.join(appDir, "public", "shared", "demo-plan-badge.css"), "utf8");
@@ -201,10 +200,10 @@ test("Home and every live surface render Demo plan metadata outside slide artwor
   for (const target of ["presenter/index.html", "stage/index.html", "screen/index.html", "audience/index.html"]) {
     const source = fs.readFileSync(path.join(appDir, "public", target), "utf8");
     assert.match(source, /demo-plan-badge\.css\?v=4/);
-    assert.match(source, /demo-plan-badge\.js\?v=2/);
+    assert.match(source, /demo-plan-badge\.js\?v=3/);
   }
-  assert.match(homeShell, /deck\?\.demoRole === "master" && !deck\?\.missing/);
-  assert.match(homeShell, /participationTab\.disabled = !enabled/);
+  assert.match(home, /detailDeck\?\.demoRole === "master" && !detailDeck\.missing/);
+  assert.match(home, /deckTabParticipation\.disabled = !enabled/);
   assert.match(server, /featureAccessForPlan\("SPEAKER_PRO"\)/);
   assert.match(server, /\/api\/demo-session\/decks\/:deckId\/slide-visibility/);
   assert.match(server, /demoSessionVisibilityStore\.set/);
@@ -214,9 +213,9 @@ test("Home and every live surface render Demo plan metadata outside slide artwor
   assert.match(presenter, /deckHomeLink\.href = "\/home\?deck=" \+ encodeURIComponent\(deckId\)/);
   assert.match(home, /window\.location\.assign\(url\)/);
   assert.doesNotMatch(home, /window\.open\("about:blank", "_blank"\)/);
-  assert.match(presenter, /games: !isPublishedDemo && planAllows\("games\.run"\)/);
+  assert.match(presenter, /selfie: usesCommercialCapabilities \? planAllows\("cards\.ping"\) : planAllows\("polls\.run"\)/);
   for (const target of ["presenter/presenter.js", "stage/stage.js", "screen/screen.js", "audience/audience.js"]) {
     assert.match(fs.readFileSync(path.join(appDir, "public", target), "utf8"), /ImmersaDemoPlanBadge\?\.update/);
   }
-  assert.match(fs.readFileSync(path.join(appDir, "public", "presenter", "index.html"), "utf8"), /interactions-shell\.js\?v=4/);
+  assert.match(fs.readFileSync(path.join(appDir, "public", "presenter", "index.html"), "utf8"), /interactions-shell\.js\?v=2026110701/);
 });

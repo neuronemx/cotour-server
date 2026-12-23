@@ -44,7 +44,8 @@
   let modal = null;
   let listNode = null;
   let statusNode = null;
-  let planAccess = null;
+  let deckAccess = {};
+  let editorRequest = 0;
 
   function niceTitle(value) {
     return String(value || "Presentación").replace(/[-_]+/g, " ").trim() || "Presentación";
@@ -156,7 +157,7 @@
 
   function canConfigure(capability) {
     if (currentDeck?.demoRole === "master") return true;
-    return planAccess?.capabilities?.[capability] === true || planAccess?.features?.[capability] === true;
+    return deckAccess[capability] === true;
   }
 
   function englishVariantAvailable() {
@@ -183,20 +184,11 @@
     });
   }
 
-  async function loadPlanAccess() {
-    const res = await fetch("/api/account/plan", { cache: "no-store" });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "No se pudo validar el plan.");
-    planAccess = data;
-  }
-
   async function loadInteractions(deck) {
     const res = await fetch("/api/decks/" + encodeURIComponent(deck.deckId) + "/interactions", { cache: "no-store" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || "No se pudieron cargar las interacciones.");
-    interactions = Array.isArray(data.interactions) ? data.interactions : [];
-    contests = Array.isArray(data.contests) ? data.contests : [];
-    assessments = Array.isArray(data.assessments) ? data.assessments : [];
+    return data;
   }
 
   async function saveInteractions(nextInteractions = interactions, nextContests = contests, nextAssessments = assessments) {
@@ -220,7 +212,12 @@
   function openModal(deck) {
     if (!deck?.deckId) return;
     ensureModal();
+    const request = ++editorRequest;
     currentDeck = deck;
+    deckAccess = {};
+    interactions = [];
+    contests = [];
+    assessments = [];
     editingIndex = null;
     pendingDeleteIndex = null;
     activeModule = null;
@@ -229,21 +226,27 @@
     modal.hidden = false;
     modal.setAttribute("aria-hidden", "false");
     document.body.classList.add("modal-open");
+    listNode.replaceChildren();
     setStatus("Cargando…");
-    Promise.all([loadInteractions(deck), loadPlanAccess()])
-      .then(() => {
+    Promise.all([loadInteractions(deck), window.loadDeckParticipationAccess(deck)])
+      .then(([data, capabilities]) => {
+        if (request !== editorRequest) return;
+        deckAccess = capabilities;
+        interactions = Array.isArray(data.interactions) ? data.interactions : [];
+        contests = Array.isArray(data.contests) ? data.contests : [];
+        assessments = Array.isArray(data.assessments) ? data.assessments : [];
         setStatus("");
         renderList();
       })
       .catch((error) => {
-        interactions = [];
-        renderList();
+        if (request !== editorRequest) return;
         setStatus(error.message, "error");
       });
   }
 
   function closeModal() {
     if (!modal) return;
+    editorRequest += 1;
     modal.hidden = true;
     modal.setAttribute("aria-hidden", "true");
     currentDeck = null;
@@ -276,8 +279,9 @@
     hub.className = "interactions-hub";
     const assessmentsEnabled = canConfigure("assessments.run");
     const contestsEnabled = canConfigure("trivia.run");
+    const pollsEnabled = canConfigure("polls.configure");
     hub.innerHTML = '<p class="interactions-section-label">Disponibles para este deck</p><div class="interaction-module-list">'
-      + moduleCardMarkup("polls", "Encuestas", pollDetail, { enabled: true })
+      + moduleCardMarkup("polls", "Encuestas", pollDetail, { enabled: pollsEnabled })
       + moduleCardMarkup("assessments", "Evaluaciones", assessments.length + " creada" + (assessments.length === 1 ? "" : "s"), { enabled: assessmentsEnabled, plan: assessmentsEnabled ? "" : "SPEAKER PRO" })
       + moduleCardMarkup("contests", "Trivias", contests.length + " creada" + (contests.length === 1 ? "" : "s") + " · clasificación en vivo", { enabled: contestsEnabled, plan: contestsEnabled ? "" : "SPEAKER PRO" })
       + '</div>';

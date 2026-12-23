@@ -4,6 +4,9 @@ const labels = { speaker: "Speaker", audience: "Público", screen: "Pantalla", s
 let profilePublicTitle = String(window.IMMERSA_PROFILE_PUBLIC_TITLE || labels.speaker).trim() || labels.speaker;
 let decks = [];
 let activeDeck = null;
+let detailParticipationRequest = 0;
+let detailParticipationAccess = null;
+let detailBusinessPlan = null;
 let detailDeck = null;
 let planUsage = null;
 
@@ -44,9 +47,14 @@ const uploadButton = document.getElementById("uploadButton"); // Puede no existi
 const uploadStatus = document.getElementById("uploadStatus");
 const fileDrop = document.getElementById("fileDrop");
 const fileInput = document.getElementById("pptxFile");
+const createDeckImages = document.getElementById("createDeckImages");
+const createDeckFromImages = document.getElementById("createDeckFromImages");
+let pendingImages = [];
 const selectedFileName = document.getElementById("selectedFileName");
 const accountPlanBadge = document.getElementById("accountPlanBadge");
 const planBadge = document.getElementById("planBadge");
+const billingOpenButton = document.getElementById("billingOpen");
+const billingActionsAvailable = Boolean(billingOpenButton) && document.getElementById("billingModal")?.dataset.planPreview !== "true";
 const planUpgradeLink = document.getElementById("planUpgradeLink");
 const adminAccountsLink = document.getElementById("adminAccountsLink");
 const planUsagePanel = document.getElementById("planUsage");
@@ -69,6 +77,7 @@ const deckDetailModal = document.getElementById("deckDetailModal");
 const closeDeckDetail = document.getElementById("closeDeckDetail");
 const detailThumb = document.getElementById("detailThumb");
 const detailSlideStrip = document.getElementById("detailSlideStrip");
+const detailOrganizeSlides = document.getElementById("detailOrganizeSlides");
 const detailPreviousSlide = document.getElementById("detailPreviousSlide");
 const detailNextSlide = document.getElementById("detailNextSlide");
 const detailVideoAction = document.getElementById("detailVideoAction");
@@ -162,6 +171,7 @@ function storageLabel(bytes) {
   const megabytes = Math.max(0, Number(bytes) || 0) / (1024 * 1024);
   if (megabytes === 0) return "0 MB";
   if (megabytes < 0.1) return "< 0.1 MB";
+  if (megabytes >= 1024) return (megabytes / 1024).toLocaleString("es-MX", { maximumFractionDigits: 2 }) + " GB";
   return (megabytes >= 10 ? Math.round(megabytes) : Math.round(megabytes * 10) / 10) + " MB";
 }
 
@@ -174,17 +184,66 @@ function capabilityEnabled(capability) {
   return planUsage?.capabilities?.[capability] === true || planUsage?.features?.[capability] === true;
 }
 
+async function loadDeckParticipationAccess(deck) {
+  const result = await loadDeckPermissions(deck);
+  return result.capabilities || result.features || {};
+}
+
+async function loadDeckPermissions(deck) {
+  const url = deck.systemDemo ? "/api/account/plan"
+    : "/api/decks/" + encodeURIComponent(deck.deckId) + "/participation-access";
+  const response = await fetch(url, { cache: "no-store" });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "No se pudieron consultar los permisos del Deck.");
+  return result;
+}
+
+async function refreshDetailParticipationAccess(deck) {
+  const request = ++detailParticipationRequest;
+  detailParticipationAccess = deck.systemDemo || deck.missing ? null : {};
+  detailBusinessPlan = null;
+  syncPlanTabs();
+  if (deck.systemDemo || deck.missing) return;
+  const permissions = await loadDeckPermissions(deck).catch(() => ({}));
+  if (request !== detailParticipationRequest) return;
+  detailParticipationAccess = permissions.capabilities || {};
+  detailBusinessPlan = permissions.business || null;
+  syncPlanTabs();
+}
+
+function deckCapabilityEnabled(capability) {
+  return detailParticipationAccess === null
+    ? capabilityEnabled(capability)
+    : detailParticipationAccess[capability] === true;
+}
+
 function syncPlanTabs() {
-  const participationEnabled = capabilityEnabled("polls.configure");
-  const metricsEnabled = capabilityEnabled("metrics.basic");
+  const participationEnabled = detailParticipationAccess === null
+    ? capabilityEnabled("polls.configure")
+    : ["polls.configure", "trivia.run", "assessments.run"].some((key) => detailParticipationAccess[key] === true);
+  const metricsEnabled = deckCapabilityEnabled("metrics.basic");
   if (deckTabParticipation) {
     deckTabParticipation.dataset.planEnabled = String(participationEnabled);
-    deckTabParticipation.disabled = !participationEnabled;
-    deckTabParticipation.setAttribute("aria-disabled", String(!participationEnabled));
+    const demoMasterEnabled = detailDeck?.demoRole === "master" && !detailDeck.missing;
+    const enabled = participationEnabled || demoMasterEnabled;
+    deckTabParticipation.disabled = !enabled;
+    deckTabParticipation.setAttribute("aria-disabled", String(!enabled));
+    deckTabParticipation.title = demoMasterEnabled ? "Crear o editar interacciones del Deck Demo Maestro"
+      : enabled ? "Crear o editar interacciones" : "Disponible en otros planes";
   }
   if (deckTabMetrics) {
     deckTabMetrics.disabled = !metricsEnabled;
     deckTabMetrics.setAttribute("aria-disabled", String(!metricsEnabled));
+    deckTabMetrics.title = metricsEnabled ? "" : "Disponible en otros planes";
+    for (const id of ["deckTabRegistration", "deckTabSessions"]) {
+      const tab = document.getElementById(id);
+      if (!tab) continue;
+      tab.disabled = !metricsEnabled;
+      tab.setAttribute("aria-disabled", String(!metricsEnabled));
+    }
+    if (!metricsEnabled && deckTabMetrics.getAttribute("aria-selected") === "true") {
+      document.getElementById("deckTabLinks")?.click();
+    }
   }
 }
 
@@ -215,8 +274,9 @@ function currentPlanBlockMessage() {
   const storageLimit = Math.max(0, Number(planUsage.limits?.storageBytes) || 0);
   const excessDecks = Math.max(0, usedDecks - deckLimit);
   const excessStorage = Math.max(0, usedStorage - storageLimit);
+  const usageOwner = planUsage.commercialBusiness ? "tu cuenta" : "tu plan " + planUsage.plan;
   if (excessDecks > 0 || excessStorage > 0) {
-    const current = "Tu plan " + planUsage.plan + " permite " + deckLimit + " Decks y " + storageLabel(storageLimit)
+    const current = (planUsage.commercialBusiness ? "Tu cuenta" : "Tu plan " + planUsage.plan) + " permite " + deckLimit + " Decks y " + storageLabel(storageLimit)
       + ". Actualmente tienes " + usedDecks + " Decks y usas " + storageLabel(usedStorage) + ". ";
     const actions = [];
     if (excessDecks > 0) actions.push("elimina " + excessDecks + " Deck" + (excessDecks === 1 ? "" : "s"));
@@ -224,10 +284,10 @@ function currentPlanBlockMessage() {
     return current + actions.join(" y ").replace(/^./, (letter) => letter.toUpperCase()) + " para ajustar tu cuenta.";
   }
   if (planUsage.remaining?.decks < 1) {
-    return "Alcanzaste las " + planUsage.limits.decks + " presentaciones de tu plan " + planUsage.plan + ".";
+    return "Alcanzaste las " + planUsage.limits.decks + " presentaciones de " + usageOwner + ".";
   }
   if (planUsage.remaining?.storageBytes < 1) {
-    return "Alcanzaste los " + storageLabel(planUsage.limits.storageBytes) + " de tu plan " + planUsage.plan + ". Elimina una presentación para liberar espacio.";
+    return "Alcanzaste los " + storageLabel(planUsage.limits.storageBytes) + " de " + usageOwner + ". Elimina una presentación para liberar espacio.";
   }
   return "";
 }
@@ -246,20 +306,25 @@ function replacementIssue(file, deck) {
 
 function renderPlanUsage() {
   if (!planUsage) return;
-  const plan = String(planUsage.plan || "FREE");
+  const business = planUsage.commercialBusiness;
+  const plan = business ? String(business.plan).toUpperCase() : String(planUsage.plan || "FREE");
   if (accountPlanBadge) {
-    const passActive = Boolean(planUsage.eventPass?.endsAt && new Date(planUsage.eventPass.endsAt).getTime() > Date.now());
+    const passActive = !business && Boolean(planUsage.eventPass?.endsAt && new Date(planUsage.eventPass.endsAt).getTime() > Date.now());
     accountPlanBadge.textContent = planLabel(plan) + (passActive ? " · 7 DÍAS" : "");
     accountPlanBadge.classList.toggle("is-free", plan === "FREE");
     accountPlanBadge.classList.toggle("is-speaker", plan === "SPEAKER");
     accountPlanBadge.classList.toggle("is-pro", plan === "SPEAKER_PRO");
   }
   if (planName) planName.textContent = planLabel(plan);
-  if (planUsageTitle) planUsageTitle.textContent = "Uso de tu plan " + planLabel(plan);
+  if (planUsageTitle) planUsageTitle.textContent = business ? "Uso de tu cuenta" : "Uso de tu plan " + planLabel(plan);
   if (planUsagePanel) planUsagePanel.setAttribute("aria-label", "Uso del plan " + plan);
   if (planDeckUsage) planDeckUsage.textContent = planUsage.usage.decks + " de " + planUsage.limits.decks;
   if (planStorageUsage) planStorageUsage.textContent = storageLabel(planUsage.usage.storageBytes) + " de " + storageLabel(planUsage.limits.storageBytes);
-  if (planAudienceLimit) planAudienceLimit.textContent = "Hasta " + Math.max(0, Number(planUsage.limits.audience) || 0) + " participantes simultáneos";
+  if (planAudienceLimit) {
+    const audienceLimit = Math.max(0, Number(business?.connections ?? planUsage.limits.audience) || 0);
+    planAudienceLimit.closest(".plan-usage-metric-limit").hidden = !business && audienceLimit === 500;
+    planAudienceLimit.textContent = "Hasta " + audienceLimit + " participantes simultáneos";
+  }
   if (planPassStatus) {
     const end = new Date(planUsage.eventPass?.endsAt || "").getTime();
     const remaining = Number.isFinite(end) ? Math.max(0, Math.ceil((end - Date.now()) / (24 * 60 * 60 * 1000))) : 0;
@@ -275,7 +340,7 @@ function renderPlanUsage() {
     || Number(planUsage.usage?.storageBytes) >= Number(planUsage.limits?.storageBytes)
   );
   accountPlanBadge?.classList.toggle("is-limit", atLimit);
-  const billingAlert = String(planUsage.billingStatus || "") === "past_due";
+  const billingAlert = billingActionsAvailable && planUsage.billingStatus === "past_due";
   planBadge?.classList.toggle("is-billing-alert", billingAlert);
   planBadge?.setAttribute("title", billingAlert ? "Pago pendiente: actualiza tu método de pago" : "Mi cuenta");
   accountPlanBadge?.setAttribute("aria-label", atLimit ? "Plan " + planLabel(plan) + ": límite alcanzado" : "Ver uso del plan " + planLabel(plan));
@@ -287,6 +352,7 @@ function renderPlanUsage() {
   fileDrop.setAttribute("aria-disabled", blockedMessage ? "true" : "false");
   fileDrop.tabIndex = blockedMessage ? -1 : 0;
   fileInput.disabled = Boolean(blockedMessage);
+  if (createDeckFromImages) createDeckFromImages.disabled = Boolean(blockedMessage);
   syncPlanTabs();
   if (adminAccountsLink) adminAccountsLink.hidden = planUsage.admin !== true;
   if (detailDeck) renderDetailActions(detailDeck);
@@ -314,11 +380,12 @@ async function loadPlanUsage() {
   }
 }
 
-function openNameModal(file) {
+function openNameModal(file, images = []) {
   const issue = uploadIssue(file);
   if (issue) return setUploadStatus(issue, "error");
   if (!nameModal || !presentationName) return;
   pendingFile = file || fileInput.files[0] || null;
+  pendingImages = images;
   renameDeckTarget = null;
   document.getElementById("nameModalTitle").textContent = "Nombra tu presentación";
   nameModal.querySelector("p").textContent = "¿Cómo quieres identificar esta presentación en Immersa?";
@@ -341,6 +408,7 @@ function closeNameModal(clearFile = false) {
   if (!deckDetailModal || deckDetailModal.hidden) document.body.classList.remove("modal-open");
   if (clearFile) {
     pendingFile = null;
+    pendingImages = [];
     uploadForm.reset();
     updateSelectedFileName(false);
   }
@@ -609,7 +677,7 @@ async function copyRoleLink(role, deck, button, locale = "es") {
 async function deleteDeck(deck) {
   const title = niceTitle(deck.title || deck.deckId || "esta presentación");
   const confirmed = window.confirm('¿Eliminar "' + title + '"?\n\nEsta acción no se puede deshacer.');
-  if (!confirmed) return;
+  if (!confirmed || (detailDeck?.deckId === deck.deckId && !canLeaveDeck())) return;
 
   try {
     const res = await fetch("/api/decks/" + encodeURIComponent(deck.deckId), { method: "DELETE" });
@@ -623,7 +691,7 @@ async function deleteDeck(deck) {
     }
 
     decks = decks.filter((item) => item.deckId !== deck.deckId);
-    if (detailDeck?.deckId === deck.deckId) closeDeckModal();
+    if (detailDeck?.deckId === deck.deckId) closeDeckModal({ discardDrafts: true });
     activeDeck = decks[0]?.deckId || null;
     renderAll();
     await loadPlanUsage();
@@ -825,6 +893,11 @@ function syncDemoAdminControls() {
   if (detailDemoPlan) detailDemoPlan.value = String(slide?.planLevel || "");
 }
 
+function detailPrompterSlide(navigation) {
+  const { deck, index, slides } = navigation;
+  return { deck, slideId: detailSlideId(slides[index], index), slideIndex: index };
+}
+
 function selectDetailSlide(index, options = {}) {
   const navigation = detailSlideNavigation;
   if (!navigation?.slides.length || detailDeck?.deckId !== navigation.deck.deckId) return;
@@ -846,7 +919,14 @@ function selectDetailSlide(index, options = {}) {
   }
   syncDetailVideoControls();
   syncDemoAdminControls();
-  if (options.scroll !== false) navigation.buttons[nextIndex]?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+  document.dispatchEvent(new CustomEvent("immersa:deck-prompter-slide-change", {
+    detail: detailPrompterSlide(navigation)
+  }));
+  if (options.scroll !== false) {
+    const button = navigation.buttons[nextIndex];
+    const offset = button.getBoundingClientRect().left - detailSlideStrip.getBoundingClientRect().left;
+    detailSlideStrip.scrollTo({ left: detailSlideStrip.scrollLeft + offset - (detailSlideStrip.clientWidth - button.offsetWidth) / 2, behavior: "smooth" });
+  }
 }
 
 async function loadDetailSlideNavigation(deck) {
@@ -1008,7 +1088,7 @@ function renderDecks() {
       deleteButton.className = "deck-delete";
       deleteButton.setAttribute("aria-label", "Eliminar presentación");
       deleteButton.title = "Eliminar presentación";
-      deleteButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+      deleteButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg>';
       deleteButton.addEventListener("click", (event) => {
         event.stopPropagation();
         deleteDeck(deck);
@@ -1020,7 +1100,7 @@ function renderDecks() {
       openDeckModal(deck);
     });
     row.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target !== row || (event.key !== "Enter" && event.key !== " ")) return;
       event.preventDefault();
       openDeckModal(deck);
     });
@@ -1039,7 +1119,7 @@ function renderDetailActions(deck) {
   if (deck?.missing || planUsage?.pendingDowngrade?.adjustmentRequired) return;
 
   roles
-    .filter((role) => role !== "stage" || capabilityEnabled("access.backstage") || deck?.systemDemo)
+    .filter((role) => role !== "stage" || deckCapabilityEnabled("access.backstage") || deck?.systemDemo)
     .forEach((role) => {
     const label = roleLabel(role);
     if (role === "speaker" && deck?.locales?.en?.active === true) {
@@ -1145,9 +1225,12 @@ async function saveDeckTransition(transition) {
   }
 }
 
-function openDeckModal(deck) {
+function openDeckModal(deck, { requestedTab } = {}) {
   if (!deckDetailModal || !deck) return;
+  if (detailDeck && detailDeck.deckId !== deck.deckId && !canLeaveDeck()) return;
   detailDeck = deck;
+  const permissions = refreshDetailParticipationAccess(deck);
+  const permissionsRequest = detailParticipationRequest;
   if (replacementReview) replacementReview.hidden = !deck.associationsReviewRequired;
   activeDeck = deck.deckId;
 
@@ -1158,6 +1241,8 @@ function openDeckModal(deck) {
   if (detailTitle) detailTitle.textContent = niceTitle(deck.title || deck.deckId || "Presentación");
   if (detailDate) detailDate.textContent = deckConversionMeta(deck);
   if (detailSlides) detailSlides.textContent = deckSlideLabel(deck);
+  const businessLabel = document.getElementById("detailBusinessPlan");
+  if (businessLabel) businessLabel.hidden = true;
   if (detailStatus) {
     detailStatus.textContent = deckStatusLabel(deck);
     detailStatus.className = "deck-detail-status" + deckBadgeClass(deck);
@@ -1174,10 +1259,12 @@ function openDeckModal(deck) {
     if (label) label.textContent = deck.missing ? "Subir" : "Reemplazar";
   }
   if (detailLanguage) {
-    const languageEnabled = capabilityEnabled("multilanguage.manage") && !deck.missing && !deck.immutable && !deck.systemDemo && !adjustmentRequired;
     detailLanguage.hidden = Boolean(deck.systemDemo) || adjustmentRequired;
-    detailLanguage.disabled = !languageEnabled;
-    detailLanguage.title = languageEnabled ? "Gestionar versión en inglés" : "Disponible en planes SPEAKER";
+    detailLanguage.disabled = true;
+  }
+  if (detailOrganizeSlides) {
+    detailOrganizeSlides.hidden = Boolean(deck.systemDemo || deck.demoRole || deck.immutable || deck.missing
+      || adjustmentRequired || !isConvertedDeck(deck));
   }
   if (detailDemoAdmin) detailDemoAdmin.hidden = !isMaster || Boolean(deck.missing);
   loadDetailSlideNavigation(deck);
@@ -1185,14 +1272,36 @@ function openDeckModal(deck) {
   deckDetailModal.hidden = false;
   deckDetailModal.setAttribute("aria-hidden", "false");
   document.body.classList.add("modal-open");
-  document.dispatchEvent(new CustomEvent("immersa:deck-detail-open", {
-    detail: { deck, capabilities: planUsage?.capabilities || planUsage?.features || {} }
-  }));
+  void permissions.then(() => {
+    if (permissionsRequest !== detailParticipationRequest) return;
+    if (businessLabel && detailBusinessPlan) {
+      businessLabel.textContent = detailBusinessPlan.plan + " · " + detailBusinessPlan.connections + " conexiones por licencia";
+      businessLabel.hidden = false;
+    }
+    if (detailLanguage) {
+      const languageEnabled = deckCapabilityEnabled("multilanguage.manage") && !deck.missing && !deck.immutable && !deck.systemDemo && !adjustmentRequired;
+      detailLanguage.disabled = !languageEnabled;
+      detailLanguage.title = languageEnabled ? "Gestionar versión en inglés" : "Disponible en otros planes";
+    }
+    renderDetailActions(detailDeck);
+    document.dispatchEvent(new CustomEvent("immersa:deck-detail-open", {
+      detail: { deck: detailDeck, capabilities: detailParticipationAccess || planUsage?.capabilities || planUsage?.features || {} }
+    }));
+    if (requestedTab === "metrics" && deckCapabilityEnabled("metrics.basic")) {
+      deckTabMetrics?.click();
+      document.getElementById("deckTabSessions")?.click();
+    }
+  });
   window.setTimeout(() => closeDeckDetail?.focus(), 20);
 }
 
-function closeDeckModal() {
-  if (!deckDetailModal) return;
+function canLeaveDeck() {
+  return document.dispatchEvent(new CustomEvent("immersa:deck-detail-before-close", { cancelable: true }));
+}
+
+function closeDeckModal({ discardDrafts = false } = {}) {
+  if (!deckDetailModal || deckDetailModal.hidden) return true;
+  if (!discardDrafts && !canLeaveDeck()) return false;
   detailSlidesRequestId += 1;
   if (detailSlideStrip) {
     detailSlideStrip.hidden = true;
@@ -1206,7 +1315,10 @@ function closeDeckModal() {
   deckDetailModal.setAttribute("aria-hidden", "true");
   document.dispatchEvent(new CustomEvent("immersa:deck-detail-close"));
   detailDeck = null;
+  detailParticipationRequest += 1;
+  detailParticipationAccess = null;
   if (!nameModal || nameModal.hidden) document.body.classList.remove("modal-open");
+  return true;
 }
 
 async function replaceDeckFile(file) {
@@ -1223,14 +1335,13 @@ async function replaceDeckFile(file) {
     : "Sustituiremos las slides de “" + (deck.title || "esta presentación") + "”.\n\n" +
       "Se conservarán Interacciones, Videos, enlaces y configuración. Las etiquetas de nivel deberán revisarse antes de volver a publicar."
   );
-  if (!accepted) {
+  if (!accepted || !closeDeckModal()) {
     replacementFile.value = "";
     return;
   }
 
   const formData = new FormData();
   formData.append("pptx", file);
-  closeDeckModal();
   startConversionProgress();
   setConversionOverlay(true, {
     state: "loading",
@@ -1341,6 +1452,17 @@ fileDrop.addEventListener("keydown", (event) => {
   }
 });
 
+createDeckFromImages?.addEventListener("click", () => createDeckImages.click());
+createDeckImages?.addEventListener("change", () => {
+  const files = [...createDeckImages.files];
+  createDeckImages.value = "";
+  if (!files.length) return;
+  if (files.length > 40 || files.some(file => !/\.(?:jpe?g|png|webp)$/i.test(file.name) || !file.size || file.size > 10 * 1024 * 1024)) {
+    return setUploadStatus("Selecciona hasta 40 imágenes JPG, PNG o WebP de máximo 10 MB cada una.", "error");
+  }
+  openNameModal(files[0], files);
+});
+
 uploadForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const file = fileInput.files[0];
@@ -1374,7 +1496,7 @@ detailVideoAction?.addEventListener("click", () => {
   const navigation = detailSlideNavigation;
   if (!navigation || navigation.index < 0) return;
   document.dispatchEvent(new CustomEvent("immersa:deck-prompter-slide-request", {
-    detail: { deck: navigation.deck, slide: navigation.slides[navigation.index], slideId: detailSlideId(navigation.slides[navigation.index], navigation.index), slideIndex: navigation.index }
+    detail: detailPrompterSlide(navigation)
   }));
 });
 detailSlideStrip?.addEventListener("wheel", (event) => {
@@ -1425,6 +1547,32 @@ detailDemoPublish?.addEventListener("click", async () => {
   }
 });
 
+detailOrganizeSlides?.addEventListener("click", () => {
+  if (detailDeck) window.ImmersaSlideOrganizer?.open(detailDeck);
+});
+
+document.addEventListener("immersa:slide-order-saved", (event) => {
+  const { deckId, slides, locales } = event.detail;
+  const summary = {
+    thumbnail: slides[0]?.thumb || slides[0]?.poster || slides[0]?.src || "",
+    slideCount: slides.length,
+    locales: locales || null
+  };
+  decks = decks.map(deck => deck.deckId === deckId ? { ...deck, ...summary } : deck);
+  renderDecks();
+  if (detailDeck?.deckId === deckId) {
+    const hadEnglish = Boolean(detailDeck.locales?.en);
+    detailDeck = { ...detailDeck, ...summary };
+    if (detailSlides) detailSlides.textContent = deckSlideLabel(detailDeck);
+    if (hadEnglish || locales?.en) {
+      document.dispatchEvent(new CustomEvent("immersa:deck-locale-updated", {
+        detail: { deckId, variant: locales?.en || null }
+      }));
+    }
+    void loadDetailSlideNavigation(detailDeck);
+  }
+});
+
 document.addEventListener("immersa:deck-videos-changed", (event) => {
   if (!detailSlideNavigation || event.detail?.deckId !== detailSlideNavigation.deck.deckId) return;
   detailSlideNavigation.videoSlideIds = new Set((Array.isArray(event.detail?.videos) ? event.detail.videos : []).map((video) => String(video?.slide_id || "")).filter(Boolean));
@@ -1468,9 +1616,10 @@ if (replacementReviewed) {
 }
 
 document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || window.ImmersaSlideOrganizer?.isOpen()) return;
   if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && deckDetailModal && !deckDetailModal.hidden && deckDetailModal.dataset.activeDeckTab === "links") {
     if (event.target.closest?.("input, textarea, select, [contenteditable='true']")) return;
-    if (!detailSlideNavigation?.slides.length) return;
+    if (!detailSlideNavigation?.slides.length || !detailThumb?.getClientRects().length) return;
     event.preventDefault();
     selectDetailSlide(detailSlideNavigation.index + (event.key === "ArrowRight" ? 1 : -1));
     return;
@@ -1519,18 +1668,22 @@ if (nameForm) {
       return setUploadStatus(issue, "error");
     }
 
+    const images = pendingImages;
     const lowerName = file.name.toLowerCase();
     const isPdf = lowerName.endsWith(".pdf");
     const isPptx = lowerName.endsWith(".pptx");
-    if (!isPdf && !isPptx) return setUploadStatus("Error: solo se aceptan archivos PPTX o PDF.", "error");
+    if (!images.length && !isPdf && !isPptx) return setUploadStatus("Error: solo se aceptan archivos PPTX o PDF.", "error");
 
     const title = presentationName.value.trim() || titleFromFile(file) || "Nueva presentación";
     const newSessionId = sessionId();
     const sourceLabel = isPdf ? "PDF" : "PPTX";
     const formData = new FormData();
-    formData.append("pptx", file);
+    if (images.length) images.forEach(image => formData.append("images", image));
+    else {
+      formData.append("pptx", file);
+      formData.append("sessionId", newSessionId);
+    }
     formData.append("title", title);
-    formData.append("sessionId", newSessionId);
     formData.append("deckId", newSessionId); // Compatibilidad temporal con el backend actual.
 
     if (uploadButton) uploadButton.disabled = true;
@@ -1539,13 +1692,14 @@ if (nameForm) {
     setConversionOverlay(true, {
       state: "loading",
       title: "Convirtiendo tu presentación",
-      message: "Subiendo archivo y preparando slides para Immersa.",
+      message: images.length ? "Preparando las imágenes de tus slides." : "Subiendo archivo y preparando slides para Immersa.",
       percent: 0
     });
     setUploadStatus("", "");
 
     try {
-      const res = await fetch("/api/upload-pptx", { method: "POST", body: formData });
+      const uploadEndpoint = images.length ? "/api/upload-slide-images" : "/api/upload-pptx";
+      const res = await fetch(uploadEndpoint, { method: "POST", body: formData });
       const data = await res.json();
       if (data.plan) {
         planUsage = data.plan;
@@ -1555,11 +1709,12 @@ if (nameForm) {
 
       uploadForm.reset();
       pendingFile = null;
+      pendingImages = [];
       updateSelectedFileName(false);
       await Promise.all([loadDecks(data.deckId || newSessionId), loadPlanUsage()]);
 
       if (data.conversionStatus === "completed") {
-        finishConversionOverlay("success", "Presentación lista", sourceLabel + " convertido correctamente.");
+        finishConversionOverlay("success", "Presentación lista", images.length ? "Imágenes agregadas al Deck." : sourceLabel + " convertido correctamente.");
       } else if (data.conversionStatus === "failed") {
         finishConversionOverlay("error", "La conversión falló", data.conversionMessage || "Verás una pantalla provisional.", 2400);
       } else {
@@ -1580,20 +1735,22 @@ function setPlanUsageOpen(open) {
   planBadge.setAttribute("aria-expanded", String(open));
 }
 planBadge?.addEventListener("click", (event) => {
+  if (planUsagePopover?.contains(event.target)) return;
   event.stopPropagation();
-  if (String(planUsage?.billingStatus || "") === "past_due") {
+  if (billingActionsAvailable && planUsage?.billingStatus === "past_due") {
     setPlanUsageOpen(false);
-    document.getElementById("billingOpen")?.click();
+    billingOpenButton.click();
     return;
   }
   setPlanUsageOpen(planUsagePopover.hidden);
 });
 planBadge?.addEventListener("keydown", (event) => {
+  if (planUsagePopover?.contains(event.target)) return;
   if (event.key !== "Enter" && event.key !== " ") return;
   event.preventDefault();
-  if (String(planUsage?.billingStatus || "") === "past_due") {
+  if (billingActionsAvailable && planUsage?.billingStatus === "past_due") {
     setPlanUsageOpen(false);
-    document.getElementById("billingOpen")?.click();
+    billingOpenButton.click();
     return;
   }
   setPlanUsageOpen(planUsagePopover.hidden);
@@ -1601,7 +1758,7 @@ planBadge?.addEventListener("keydown", (event) => {
 planUpgradeLink?.addEventListener("click", (event) => {
   event.stopPropagation();
   setPlanUsageOpen(false);
-  document.getElementById("billingOpen")?.click();
+  billingOpenButton?.click();
 });
 document.addEventListener("click", (event) => {
   if (!planUsagePopover?.hidden && !planUsagePopover.contains(event.target) && event.target !== planBadge) setPlanUsageOpen(false);
@@ -1618,6 +1775,5 @@ Promise.all([loadDecks(), loadPlanUsage()]).then(() => {
   if (!requestedDeckId) return;
   const requestedDeck = decks.find((deck) => deck.deckId === requestedDeckId);
   if (!requestedDeck) return;
-  openDeckModal(requestedDeck);
-  if (requestedTab === "metrics") window.setTimeout(() => deckTabMetrics?.click(), 0);
+  openDeckModal(requestedDeck, { requestedTab });
 });

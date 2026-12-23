@@ -343,13 +343,12 @@ button:disabled { cursor: wait; opacity: .65; }
   display: grid; place-items: center;
   border-radius: 50%;
   color: #fff;
-  background: rgba(10,10,30,.45);
+  background: rgba(10,10,30,.68);
   backdrop-filter: blur(6px);
   -webkit-appearance: none;
   appearance: none;
-  opacity: 0;
-  transform: translateY(-3px);
-  transition: opacity .16s ease, transform .16s ease, background .16s ease;
+  opacity: 1;
+  transition: background .16s ease;
 }
 .deck-delete svg {
   display: block;
@@ -359,8 +358,7 @@ button:disabled { cursor: wait; opacity: .65; }
   stroke-width: 2;
   stroke-linecap: round;
 }
-.deck-row:hover .deck-delete, .deck-row:focus-within .deck-delete { opacity: 1; transform: translateY(0); }
-.deck-delete:hover { background: var(--red); }
+.deck-delete:hover, .deck-delete:focus-visible { background: var(--red); }
 
 .deck-info { min-width: 0; display: grid; gap: 7px; padding: 16px 16px 18px; }
 .deck-title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -486,7 +484,6 @@ html:has(body.modal-open), body.modal-open { overflow: hidden; }
   .presentations-panel { margin-top: 34px; }
   .deck-list-rows { grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .deck-info { padding: 12px 12px 14px; }
-  .deck-delete { opacity: 1; background: rgba(10,10,30,.38); }
 }
 
 @media (max-width: 700px) and (orientation: portrait) {
@@ -942,11 +939,4 @@ html:has(body.modal-open), body.modal-open { overflow: hidden; }
 .plan-usage-pass { margin:14px 0 0; padding:9px 11px; border:1px solid rgba(59,130,246,.22); border-radius:10px; background:linear-gradient(90deg,rgba(139,92,246,.10),rgba(59,130,246,.10)); color:#35305a; font-size:12px; font-weight:700; line-height:1.35; }
 .plan-usage-pass[hidden] { display:none; }
 
-
-/* Center Deck Home inside the usable viewport below the persistent header. */
-#deckDetailModal { inset:68px 0 0; align-items:center; padding:20px; }
-@media (max-width: 700px) { #deckDetailModal { inset:54px 0 0; padding:12px; } }
-
-@media (max-width: 700px) {
-  #deckDetailModal .deck-detail-modal { max-height:calc(100dvh - 110px); }
-}
+.account-plan-popover .plan-usage-metric-limit[hidden] { display: none; }

@@ -1,11 +1,51 @@
 const crypto = require("node:crypto");
-const { getPlanLimits, summarizePlanUsage, assertCanReserveDeck, assertCanReplaceDeck } = require("./plan-limits");
-const { normalizePlan } = require("./plan-features");
+const { PLAN_LIMITS, getPlanLimits, summarizePlanUsage, assertCanReserveDeck, assertCanReplaceDeck } = require("./plan-limits");
+const { CAPABILITIES, normalizePlan } = require("./plan-features");
+const { individualCatalogRolloutEnabled } = require("./commercial-capabilities");
+const { commercialAccountsEnabled, FLOATING_VIDEO, FX } = require("../commercial/catalog");
+const { CommercialRepository } = require("../commercial/repository");
+const { BusinessBenefits } = require("../commercial/business-benefits");
 
 const PERSONAL_WORKSPACE_KIND = "personal";
 const FREE_PLAN = "FREE";
 const UNVERIFIED_RETENTION_MS = 48 * 60 * 60 * 1000;
 const DOWNGRADE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function individualCommercialTerms({ revision, catalog }) {
+  const product = catalog.products.find(({ id, active }) => id === "individual" && active);
+  const audienceByPlan = {};
+  const mediaByPlan = {};
+  const pulseByPlan = {};
+  for (const [plan, legacyLimits] of Object.entries(PLAN_LIMITS)) {
+    const configured = product?.plans.find(({ id, active }) => active && normalizePlan(id) === plan);
+    const connections = configured?.conditions.connections;
+    audienceByPlan[plan] = connections > 0 ? connections : legacyLimits.audience;
+    mediaByPlan[plan] = {
+      [FLOATING_VIDEO]: configured?.capabilities[FLOATING_VIDEO] ?? product?.capabilities[FLOATING_VIDEO] ?? false,
+      [FX]: configured?.capabilities[FX] ?? product?.capabilities[FX] ?? false
+    };
+    pulseByPlan[plan] = configured?.capabilities[CAPABILITIES.PULSE] ?? product?.capabilities[CAPABILITIES.PULSE] ?? false;
+  }
+  return { revision, audienceByPlan, mediaByPlan, pulseByPlan };
+}
+
+function readIndividualTerms(workspace) {
+  const stored = workspace.individual_connection_terms;
+  return typeof stored === "string" ? JSON.parse(stored) : stored;
+}
+
+function individualAudienceLimit(terms, plan) {
+  const limit = terms?.audienceByPlan?.[normalizePlan(plan)];
+  return Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
+}
+
+function workspacePlanUsage(workspace, usage, plan = workspace.plan, business = null) {
+  const summary = summarizePlanUsage(plan, usage, business);
+  if (!business) {
+    summary.limits.audience = individualAudienceLimit(readIndividualTerms(workspace), plan) ?? summary.limits.audience;
+  }
+  return summary;
+}
 
 function pendingDowngrade(row, usage) {
   const targetPlan = normalizePlan(row?.pending_plan);
@@ -39,9 +79,14 @@ function adjustmentRequiredError() {
 }
 
 class WorkspaceRepository {
-  constructor(pool) {
+  constructor(pool, { env = process.env, preserveImpact } = {}) {
     if (!pool) throw new Error("A MySQL pool is required for Immersa workspaces");
     this.pool = pool;
+    this.preserveImpact = preserveImpact;
+    const useBusiness = commercialAccountsEnabled(env);
+    const useIndividualCatalog = useBusiness || individualCatalogRolloutEnabled(env);
+    this.commercialCatalog = useIndividualCatalog ? new CommercialRepository(pool) : null;
+    this.businessBenefits = useBusiness ? new BusinessBenefits(pool, this.commercialCatalog) : null;
   }
 
   async ensurePersonalWorkspace(user) {
@@ -70,6 +115,13 @@ class WorkspaceRepository {
       );
       const workspace = rows?.[0];
       if (!workspace) throw new Error("Unable to create the personal workspace");
+      if (workspace.id === workspaceId && this.commercialCatalog) {
+        const catalog = await this.commercialCatalog.readCatalog(null, connection);
+        await connection.execute(
+          "UPDATE workspaces SET individual_connection_terms = ? WHERE id = ?",
+          [JSON.stringify(individualCommercialTerms(catalog)), workspaceId]
+        );
+      }
       await connection.execute(
         `INSERT INTO workspace_members (workspace_id, user_id, role)
          VALUES (?, ?, 'owner')
@@ -135,7 +187,7 @@ class WorkspaceRepository {
 
   async getDeckPlanState(deckId) {
     const [rows] = await this.pool.execute(
-      `SELECT w.plan, w.pending_plan, w.pending_plan_deadline_at
+      `SELECT w.plan, w.pending_plan, w.pending_plan_deadline_at, w.individual_connection_terms
        FROM decks d
        INNER JOIN workspaces w ON w.id = d.workspace_id
        WHERE d.deck_id = ?
@@ -145,9 +197,17 @@ class WorkspaceRepository {
     const row = rows?.[0];
     if (!row?.plan) return null;
     const deadline = row.pending_plan_deadline_at ? new Date(row.pending_plan_deadline_at).getTime() : 0;
+    const terms = readIndividualTerms(row);
+    const plan = normalizePlan(row.plan);
+    const audience = individualAudienceLimit(terms, plan);
+    const individualMedia = terms?.mediaByPlan?.[plan];
+    const individualPulse = terms?.pulseByPlan?.[plan];
     return {
       plan: String(row.plan).trim().toUpperCase(),
-      adjustmentRequired: Boolean(row.pending_plan && deadline && deadline <= Date.now())
+      adjustmentRequired: Boolean(row.pending_plan && deadline && deadline <= Date.now()),
+      ...(audience === undefined ? {} : { individualAudienceLimit: audience }),
+      ...(individualMedia ? { individualMedia } : {}),
+      ...(typeof individualPulse === "boolean" ? { individualPulse } : {})
     };
   }
 
@@ -164,6 +224,7 @@ class WorkspaceRepository {
          w.pending_plan,
          w.pending_plan_requested_at,
          w.pending_plan_deadline_at,
+         w.individual_connection_terms,
          COUNT(d.deck_id) AS deck_count,
          COALESCE(SUM(d.source_size_bytes), 0) AS storage_bytes
        FROM \`user\` u
@@ -181,7 +242,7 @@ class WorkspaceRepository {
       email: String(row.email || ""),
       emailVerified: Boolean(row.email_verified),
       registeredAt: row.registered_at,
-        ...summarizePlanUsage(row.plan, usage),
+        ...workspacePlanUsage(row, usage),
         pendingDowngrade: pendingDowngrade(row, usage)
       };
     });
@@ -204,7 +265,7 @@ class WorkspaceRepository {
       await connection.beginTransaction();
       const [workspaces] = await connection.execute(
         `SELECT id, plan, pending_plan, pending_plan_request_id, pending_plan_requested_at, pending_plan_deadline_at,
-                pending_plan_requested_by_user_id, pending_plan_note
+                pending_plan_requested_by_user_id, pending_plan_note, individual_connection_terms
          FROM workspaces WHERE id = ? LIMIT 1 FOR UPDATE`,
         [String(workspaceId)]
       );
@@ -253,7 +314,7 @@ class WorkspaceRepository {
         );
         await connection.commit();
         return {
-          ...summarizePlanUsage(previousPlan, usage),
+          ...workspacePlanUsage(workspace, usage),
           pendingDowngrade: pendingDowngrade({ pending_plan: targetPlan, pending_plan_requested_at: requestedAt, pending_plan_deadline_at: deadlineAt }, usage)
         };
       }
@@ -283,7 +344,7 @@ class WorkspaceRepository {
         [String(workspaceId)]
       );
       await connection.commit();
-      return summarizePlanUsage(targetPlan, usage);
+      return workspacePlanUsage(workspace, usage, targetPlan);
     } catch (error) {
       await connection.rollback().catch(() => {});
       throw error;
@@ -303,6 +364,7 @@ class WorkspaceRepository {
   async getPlanUsage({ userId, workspaceId }) {
     const [rows] = await this.pool.execute(
       `SELECT w.plan, w.pending_plan, w.pending_plan_requested_at, w.pending_plan_deadline_at,
+              w.individual_connection_terms,
               COUNT(d.deck_id) AS deck_count,
               COALESCE(SUM(d.source_size_bytes), 0) AS storage_bytes
        FROM workspaces w
@@ -319,7 +381,8 @@ class WorkspaceRepository {
       decks: row.deck_count,
       storageBytes: row.storage_bytes
     };
-    return { ...summarizePlanUsage(row.plan, usage), pendingDowngrade: pendingDowngrade(row, usage) };
+    const business = await this.businessBenefits?.activeSeatForWorkspace(String(workspaceId));
+    return { ...workspacePlanUsage(row, usage, row.plan, business), pendingDowngrade: pendingDowngrade(row, usage) };
   }
 
   async listDeckIdsForStorageSync({ userId, workspaceId }) {
@@ -354,7 +417,7 @@ class WorkspaceRepository {
       await connection.beginTransaction();
       const [workspaces] = await connection.execute(
         `SELECT w.id, w.plan, w.pending_plan, w.pending_plan_request_id, w.pending_plan_deadline_at,
-                w.pending_plan_requested_by_user_id, w.pending_plan_note
+                w.pending_plan_requested_by_user_id, w.pending_plan_note, w.individual_connection_terms
          FROM workspaces w
          INNER JOIN workspace_members wm ON wm.workspace_id = w.id
          WHERE w.id = ? AND wm.user_id = ?
@@ -375,10 +438,11 @@ class WorkspaceRepository {
          WHERE workspace_id = ?`,
         [String(workspaceId)]
       );
-      const usage = summarizePlanUsage(workspace.plan, {
+      const business = await this.businessBenefits?.activeSeatForWorkspace(workspace.id, connection);
+      const usage = workspacePlanUsage(workspace, {
         decks: usageRows?.[0]?.deck_count,
         storageBytes: usageRows?.[0]?.storage_bytes
-      });
+      }, workspace.plan, business);
       const bytes = assertCanReserveDeck(usage, sourceSizeBytes);
 
       await connection.execute(
@@ -387,10 +451,10 @@ class WorkspaceRepository {
         [String(deckId), String(workspaceId), String(sessionId), String(userId), bytes]
       );
       await connection.commit();
-      return summarizePlanUsage(workspace.plan, {
+      return workspacePlanUsage(workspace, {
         decks: usage.usage.decks + 1,
         storageBytes: usage.usage.storageBytes + bytes
-      });
+      }, workspace.plan, business);
     } catch (error) {
       await connection.rollback().catch(() => {});
       throw error;
@@ -408,7 +472,7 @@ class WorkspaceRepository {
     try {
       await connection.beginTransaction();
       const [workspaces] = await connection.execute(
-        `SELECT w.id, w.plan, w.pending_plan, w.pending_plan_deadline_at
+        `SELECT w.id, w.plan, w.pending_plan, w.pending_plan_deadline_at, w.individual_connection_terms
          FROM workspaces w
          INNER JOIN workspace_members wm ON wm.workspace_id = w.id
          WHERE w.id = ? AND wm.user_id = ?
@@ -444,10 +508,11 @@ class WorkspaceRepository {
          WHERE workspace_id = ?`,
         [String(workspaceId)]
       );
-      const usage = summarizePlanUsage(workspace.plan, {
+      const business = await this.businessBenefits?.activeSeatForWorkspace(workspace.id, connection);
+      const usage = workspacePlanUsage(workspace, {
         decks: usageRows?.[0]?.deck_count,
         storageBytes: usageRows?.[0]?.storage_bytes
-      });
+      }, workspace.plan, business);
       const previousSourceSizeBytes = Math.max(0, Math.floor(Number(deck.source_size_bytes) || 0));
       const nextSourceSizeBytes = assertCanReplaceDeck(usage, previousSourceSizeBytes, sourceSizeBytes);
 
@@ -494,7 +559,7 @@ class WorkspaceRepository {
       await connection.commit();
       return {
         previousSourceSizeBytes,
-        plan: summarizePlanUsage(resultingPlan, nextUsage)
+        plan: workspacePlanUsage(workspace, nextUsage, resultingPlan, business)
       };
     } catch (error) {
       await connection.rollback().catch(() => {});
@@ -504,7 +569,7 @@ class WorkspaceRepository {
     }
   }
 
-  async unregisterDeck(userId, deckId) {
+  async unregisterDeck(userId, deckId, { recordImpact = true } = {}) {
     const connection = await this.pool.getConnection();
     try {
       await connection.beginTransaction();
@@ -519,6 +584,7 @@ class WorkspaceRepository {
       );
       const workspace = rows?.[0];
       if (!workspace) { await connection.rollback(); return false; }
+      if (recordImpact) await this.preserveImpact?.(connection, "deck", deckId);
       await connection.execute("DELETE FROM decks WHERE workspace_id = ? AND deck_id = ?", [workspace.id, String(deckId)]);
       if (workspace.pending_plan) {
         const [usageRows] = await connection.execute(
@@ -618,6 +684,7 @@ class WorkspaceRepository {
           await connection.rollback();
           continue;
         }
+        await this.preserveImpact?.(connection, "account", userId);
         await connection.execute("DELETE FROM workspaces WHERE personal_owner_user_id = ?", [userId]);
         const [result] = await connection.execute("DELETE FROM `user` WHERE id = ? AND emailVerified = 0", [userId]);
         await connection.commit();

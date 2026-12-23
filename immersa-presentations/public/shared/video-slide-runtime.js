@@ -160,6 +160,36 @@
     return Number(state?.presenterSlideIndex ?? state?.slideIndex ?? 0);
   }
 
+  function waitForSlideImage(image, source) {
+    let settled = false;
+    let checking = false;
+    let finish;
+    const ready = new Promise((resolve) => { finish = resolve; });
+    const matches = () => image?.getAttribute('src') === source;
+    const settle = (value) => {
+      if (settled) return;
+      settled = true;
+      image?.removeEventListener('load', check);
+      image?.removeEventListener('error', failed);
+      finish(value);
+    };
+    async function check() {
+      if (settled || checking || !matches() || !image.complete || !image.naturalWidth) return;
+      checking = true;
+      try { await image.decode?.(); } catch (_error) {}
+      checking = false;
+      if (!settled && matches() && image.complete && image.naturalWidth) settle(true);
+    }
+    function failed() { if (matches()) settle(false); }
+    if (!image || !source) settle(false);
+    else {
+      image.addEventListener('load', check);
+      image.addEventListener('error', failed);
+      check();
+    }
+    return { ready, cancel: () => settle(false) };
+  }
+
   function loadStyle(document) {
     if (!document || document.querySelector('link[data-video-slide-runtime]')) return;
     const link = document.createElement('link');
@@ -206,6 +236,7 @@
     let lastAppliedRevision = null;
     let lastInitializedIndex = -1;
     let presenterControlJoined = false;
+    let slideHandoff = null;
 
     const controlSocket = options.controlSocket || mainSocket;
 
@@ -224,7 +255,9 @@
 
     function ensurePresenterControlJoin() {
       if (role !== 'presenter' || presenterControlJoined || !controlSocket) return;
-      controlSocket.emit('join_presentation', { session: sessionId, deck: deckId, role: 'presenter' });
+      controlSocket.emit('join_presentation', {
+        session: sessionId, deck: deckId, role: 'presenter', liveShopToken: roleContext.access_token, slideRevision: manifest?.slideRevision
+      });
       presenterControlJoined = true;
     }
 
@@ -424,7 +457,9 @@
       const shouldRemove = ownsUnlockButton || Boolean(resolved);
       unlockButton = null;
       ownsUnlockButton = false;
-      if (shouldRemove) button?.remove();
+      if (button?.id === 'screenMediaUnlock') {
+        if (button.dataset.activated === '1') button.hidden = true;
+      } else if (shouldRemove) button?.remove();
     }
 
     function markMediaUnlocked() {
@@ -434,10 +469,14 @@
     }
 
     async function unlockActiveMedia() {
-      if (isYouTubeSlide(activeItem)) {
-        const player = await ensureYouTube(activeItem, activeIndex);
-        if (!player) return;
-        const media = effectiveMediaState(lastState, activeItem, activeIndex);
+      const item = activeItem;
+      const index = activeIndex;
+      if (!isVideoSlide(item) && !isYouTubeSlide(item)) return;
+      const media = effectiveMediaState(lastState, item, index);
+      if (!media.playing) return;
+      if (isYouTubeSlide(item)) {
+        const player = await ensureYouTube(item, index);
+        if (!player || item !== activeItem || index !== activeIndex) return;
         if (media.muted) player.mute();
         else {
           player.unMute();
@@ -450,12 +489,15 @@
       }
       if (!video) return;
       try {
-        video.muted = Boolean(effectiveMediaState(lastState, activeItem, activeIndex).muted);
+        video.muted = Boolean(media.muted);
         await video.play();
         markMediaUnlocked();
         removeUnlock(true);
       } catch (_error) {
-        if (unlockButton) unlockButton.textContent = 'Toca de nuevo para reproducir';
+        if (unlockButton) {
+          unlockButton.hidden = false;
+          if (unlockButton.id !== 'screenMediaUnlock') unlockButton.textContent = 'Toca de nuevo para reproducir';
+        }
       }
     }
 
@@ -467,15 +509,17 @@
 
     function ensureUnlock(force = false) {
       if (role !== 'screen') return null;
-      if (root.__immersaMediaUnlocked && !force) {
+      const mainControl = document.getElementById('screenMediaUnlock');
+      if (root.__immersaMediaUnlocked && !force && (!mainControl || mainControl.dataset.activated === '1')) {
         removeUnlock(true);
         return null;
       }
-      const sharedButton = document.querySelector('[data-immersa-media-unlock]:not([hidden])');
+      const sharedButton = mainControl || document.querySelector('[data-immersa-media-unlock]:not([hidden])');
       if (sharedButton) {
         if (unlockButton && unlockButton !== sharedButton && ownsUnlockButton) unlockButton.remove();
         unlockButton = sharedButton;
         ownsUnlockButton = false;
+        unlockButton.hidden = false;
         bindUnlock(unlockButton);
         return unlockButton;
       }
@@ -502,6 +546,10 @@
     function showYouTubeError() {
       ensureUnlock();
       if (!unlockButton) return;
+      if (unlockButton.id === 'screenMediaUnlock') {
+        unlockButton.title = 'YouTube no está disponible';
+        return;
+      }
       unlockButton.textContent = 'YouTube no está disponible';
       unlockButton.disabled = true;
     }
@@ -650,6 +698,36 @@
       removeUnlock(true);
     }
 
+    function cancelSlideHandoff() {
+      slideHandoff?.cancel();
+      slideHandoff = null;
+    }
+
+    function handoffToSlide(index) {
+      const image = slideElement();
+      const source = image?.dataset.presentationSlideSource;
+      const visiblePlayer = (video && !video.hidden) || (youtubeHost && !youtubeHost.hidden);
+      if (role !== 'screen' || !visiblePlayer || !source || image.dataset.presentationSlideIndex !== String(index)) {
+        cancelSlideHandoff();
+        hidePlayers();
+        return;
+      }
+      if (slideHandoff?.index === index && slideHandoff.source === source) return;
+      cancelSlideHandoff();
+      stopPlaybackTicker();
+      video?.pause();
+      youtubePlayer?.pauseVideo?.();
+      image.style.visibility = 'hidden';
+      const wait = waitForSlideImage(image, source);
+      const pending = { ...wait, index, source };
+      slideHandoff = pending;
+      wait.ready.then(() => {
+        if (slideHandoff !== pending || activeIndex !== index || isVideoSlide(activeItem)) return;
+        slideHandoff = null;
+        hidePlayers();
+      });
+    }
+
     function ensureControls() {
       if (controls || (role !== 'presenter' && role !== 'stage')) return controls;
       const host = hostElement();
@@ -793,11 +871,13 @@
       if (!isVideoSlide(item)) {
         screenForcedMuted = false;
         lastReportedPlayback = '';
-        hidePlayers();
+        handoffToSlide(index);
         if (controls) controls.hidden = true;
         if (changed) lastInitializedIndex = -1;
         return;
       }
+
+      cancelSlideHandoff();
 
       patchPoster(index, item);
       syncControls(state, item, index);
@@ -895,6 +975,7 @@
     formatMediaTime,
     remainingMediaTime,
     currentIndex,
+    waitForSlideImage,
     createRuntime,
     autoMount
   };

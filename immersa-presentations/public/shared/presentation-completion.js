@@ -8,25 +8,39 @@
     overlay.innerHTML = '<div><div style="font-size:.32em;letter-spacing:.22em;color:#64e6da;margin-bottom:16px">IMMERSA</div><div>Presentación finalizada</div></div>';
     document.body.appendChild(overlay);
   }
-  function create({ socket, role, context = {} } = {}) {
+  function audienceBrand() {
+    const logo = root.document?.querySelector("body[data-business-brand] .brand-lockup [data-business-brand-mark]");
+    if (!logo) return null;
+    const theme = root.getComputedStyle(root.document.documentElement);
+    return {
+      name: logo.alt, logoSrc: logo.getAttribute("src"),
+      primary: theme.getPropertyValue("--brand-primary").trim(),
+      accent: theme.getPropertyValue("--brand-accent").trim()
+    };
+  }
+  function create({ socket, role, context = {}, referralProof } = {}) {
     if (!socket?.on || !DESTINATIONS[role]) return null;
     let handled = false;
     socket.on("presentation:closed", (payload = {}) => {
       if (handled) return;
       handled = true;
-      if (payload.recorded === false) {
+      const proof = role === "audience" && referralProof?.();
+      const brand = role === "audience" ? audienceBrand() : null;
+      const destination = proof ? DESTINATIONS.audience + "#referencia=" + encodeURIComponent(proof)
+        : brand ? DESTINATIONS.audience + "#marca" : DESTINATIONS[role];
+      if (payload.recorded === false && !proof && !brand) {
         try { root.sessionStorage.removeItem(STORAGE_KEY); } catch (_error) {}
         if (role === "screen") showScreenClosure();
         socket.disconnect?.();
-        const destination = role === "audience" ? "https://www.immersalive.com/" : role === "presenter" ? DESTINATIONS.screen : DESTINATIONS[role];
-        root.setTimeout(() => root.location.replace(destination), role === "screen" ? 1400 : 250);
+        const completionPage = role === "presenter" ? DESTINATIONS.screen : destination;
+        root.setTimeout(() => root.location.replace(completionPage), role === "screen" ? 1400 : 250);
         return;
       }
-      const record = { ...payload, role, deckId: payload.deckId || context.deck || context.deckId || null, savedAt: new Date().toISOString() };
+      const record = { ...payload, role, brand, deckId: payload.deckId || context.deck || context.deckId || null, savedAt: new Date().toISOString() };
       try { root.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record)); } catch (_error) {}
       if (role === "screen") showScreenClosure();
       socket.disconnect?.();
-      root.setTimeout(() => root.location.replace(DESTINATIONS[role]), role === "screen" ? 1400 : 250);
+      root.setTimeout(() => root.location.replace(destination), role === "screen" ? 1400 : 250);
     });
     return { storageKey: STORAGE_KEY };
   }
