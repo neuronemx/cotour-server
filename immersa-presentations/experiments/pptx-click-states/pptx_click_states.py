@@ -170,9 +170,19 @@ def snapshot(slide, visibility):
         body = shape.find("p:txBody", NS)
         paragraphs = body.findall("a:p", NS)
         vals = [visibility.get((sid, i), True) for i in range(len(paragraphs))]
-        count = sum(vals)
-        if vals != [True] * count + [False] * (len(vals) - count):
-            raise Unsupported("only trailing paragraph reveals supported")
+        # PowerPoint may animate the paragraphs on either side of an
+        # unanimated blank spacer at once. An explicit non-bulleted empty
+        # paragraph does not draw content, so a blank in the hidden suffix
+        # can be omitted until the surrounding visible text is revealed.
+        count = next((i for i, visible in enumerate(vals) if not visible), len(vals))
+        for paragraph, visible in zip(paragraphs[count:], vals[count:]):
+            if not visible:
+                continue
+            empty_spacer = (paragraph.find("a:pPr/a:buNone", NS) is not None
+                            and all(child.tag in {q(A, "pPr"), q(A, "endParaRPr")}
+                                    for child in paragraph))
+            if not empty_spacer:
+                raise Unsupported("only trailing paragraph reveals supported")
         for p in paragraphs[count:]:
             body.remove(p)
         if not count:

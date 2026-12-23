@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from pptx_click_states import NS, parse, states, expand, render
+from pptx_click_states import NS, A, q, parse, states, expand, render
+from lxml import etree as E
 
 HERE = Path(__file__).parent
 FIXTURE = HERE / "fixture.pptx"
@@ -48,6 +49,28 @@ class ClickStatesTest(unittest.TestCase):
         s = self.slide(1)
         s.xpath(".//p:cTn[@nodeType='mainSeq']", namespaces=NS)[0].set("nodeType","interactiveSeq")
         self.assertIn("object-triggered",states(s)[1])
+
+    def test_unanimated_blank_spacer_between_simultaneous_paragraph_reveals(self):
+        s = self.slide(2)
+        body = s.xpath(".//p:sp[p:nvSpPr/p:cNvPr[@id='3']]/p:txBody", namespaces=NS)[0]
+        paragraphs = body.findall("a:p", NS)
+        blank = E.Element(q(A, "p"))
+        ppr = E.SubElement(blank, q(A, "pPr"))
+        E.SubElement(ppr, q(A, "buNone"))
+        body.insert(body.index(paragraphs[1]), blank)
+        ranges = s.xpath(".//p:pRg", namespaces=NS)
+        ranges[1].set("st", "2"); ranges[1].set("end", "2")
+        ranges[2].set("st", "3"); ranges[2].set("end", "3")
+        # The first two nonempty paragraphs are revealed together.
+        effects = s.xpath(".//p:cTn[@presetClass]", namespaces=NS)
+        effects[1].set("nodeType", "withEffect")
+        out, warning = states(s)
+        self.assertIsNone(warning)
+        self.assertEqual([text(x) for x in out], [
+            ["Participación"], ["Participación","Reacciones","Encuestas"],
+            ["Participación","Reacciones","Encuestas","Preguntas"]])
+        visible_spacers = out[1].xpath(".//p:sp[p:nvSpPr/p:cNvPr[@id='3']]/p:txBody/a:p[a:pPr/a:buNone and not(a:r)]", namespaces=NS)
+        self.assertEqual(len(visible_spacers), 1)
 
     def test_non_prefix_paragraph_falls_back(self):
         s = self.slide(2)

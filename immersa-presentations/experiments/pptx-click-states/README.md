@@ -18,10 +18,12 @@ The CLI creates a **new** output directory containing a scratch expanded PPTX, a
 
 - Whole top-level shape entrances and exits on the main sequence.
 - Multiple elements in the same click, including With/After Previous collapsed to the final state of that click.
-- Progressive contiguous paragraph reveals in a top-aligned, explicitly fixed-size, non-placeholder text box.
+- Progressive contiguous paragraph reveals in a top-aligned, explicitly fixed-size, non-placeholder text box. Explicit empty non-bulleted spacer paragraphs may occur inside the initially hidden suffix.
 - Unanimated and unsupported animations remain in the original static conversion path (one frame); object triggers and mixed/unknown effects are not interpreted.
 - Original file and slide order preserved; expanded file is a disposable render input rather than the saved deck.
 - 4 logical slides in the synthetic fixture, 10 PNG states in one rendering batch.
+
+A real PowerPoint sample exposed the blank-spacer case; its 7 logical slides (2 with click-driven animation groups) are now parsed into 14 states without fallback. A synthetic regression test covers the spacer without including the supplied presentation in the repository.
 
 This is intentionally conservative. In particular, inherited placeholder paragraph formatting, some real PowerPoint timing trees, motion or emphasis effects, non-contiguous paragraph masks, hidden slides, notes, advanced objects, timings between clicks, and fonts/layout fidelity on the Railway production image still need validation. Do not enable the prototype for untrusted customer uploads yet. Add dependency confinement, resource/time limits, renderer concurrency and safe failure/cleanup, then test real desktop PowerPoint files and the exact deployment image.
 
