@@ -56,3 +56,17 @@ transmission is paused the preview can advance independently. With active
 English slides, the longer click sequence determines the number of steps
 and the shorter translation holds its last frame. Logical slide IDs and
 counts remain unchanged for interactions, metrics, and video association.
+
+## Beta: normalized visual effects
+
+For main-sequence click animations, the enclosing entrance/exit preset class
+determines visibility, regardless of the effect's visual primitive. Wipe, fade,
+fly-in/out, zoom and rotation entrances/exits are rendered as static appear/
+disappear endpoints; timing, formulas and intermediate visual effects are not
+executed. With/After Previous still share the same click. Pure emphasis clicks
+are omitted, while visibility changes attached to the same click are retained.
+Numeric relative motion paths anchored at the shape's original position and
+with explicit shape coordinates can be rendered at the final held position.
+Complex or ambiguous paths, triggers, unsupported targets and timing trees
+retain the conservative static fallback. See mixed_fixture.py and the image
+build smoke test for the mixed-effect and original fixtures.

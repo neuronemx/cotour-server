@@ -1076,7 +1076,7 @@ function renderDecks() {
       deleteButton.className = "deck-delete";
       deleteButton.setAttribute("aria-label", "Eliminar presentación");
       deleteButton.title = "Eliminar presentación";
-      deleteButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+      deleteButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg>';
       deleteButton.addEventListener("click", (event) => {
         event.stopPropagation();
         deleteDeck(deck);
@@ -1088,7 +1088,7 @@ function renderDecks() {
       openDeckModal(deck);
     });
     row.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target !== row || (event.key !== "Enter" && event.key !== " ")) return;
       event.preventDefault();
       openDeckModal(deck);
     });

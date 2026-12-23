@@ -90,17 +90,23 @@ test("Deck shell uses Immersa tokens, responsive layout, and reduced motion", ()
   assert.match(css, /\.deck-detail-tab:disabled/);
 });
 
-test("Deck cards use a geometrically centered delete icon on iPhone", () => {
+test("Deck cards keep a centered trash button visible on desktop and mobile", () => {
   const html = read("public/home/index.html");
   const source = read("public/home/home.js");
   const css = read("public/home/home.css");
 
   assert.match(html, /home\.css\?v=\d+/);
   assert.match(html, /home\.js\?v=\d+/);
-  assert.match(source, /deleteButton\.innerHTML = '<svg[^']+M6 6l12 12M18 6 6 18/);
+  assert.match(source, /deleteButton\.innerHTML = '<svg[^']+M3 6h18M8 6V4h8v2/);
   assert.doesNotMatch(source, /deleteButton\.textContent = "×"/);
   assert.match(css, /\.deck-delete \{[\s\S]+min-width: 30px; max-width: 30px;[\s\S]+padding: 0;[\s\S]+-webkit-appearance: none;/);
   assert.match(css, /\.deck-delete svg \{[\s\S]+width: 14px; height: 14px;[\s\S]+stroke: currentColor;/);
+  const trashStyle = css.match(/\.deck-delete \{([^}]+)\}/)[1];
+  assert.match(trashStyle, /opacity: 1;/);
+  assert.doesNotMatch(trashStyle, /opacity: 0;/);
+  assert.match(source, /if \(!deck\.systemDemo\) \{\s*const deleteButton/);
+  assert.match(source, /const confirmed = window\.confirm/);
+  assert.match(source, /event\.target !== row/);
 });
 
 test("Home uses the compact IMMERSA mark in portrait mobile", () => {
