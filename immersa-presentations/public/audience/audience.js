@@ -19,6 +19,7 @@ let latestPresentationState = null;
 const localePreferenceKey = 'immersa:locale:' + (publicOpenContext.commercialFull?.welcomeKey || sessionId);
 const tr = (key) => window.ImmersaI18n?.t(key) || key;
 let currentSlideIndex = 0;
+let currentStepIndex = 0;
 let drawingOverlay = null;
 let activeInteraction = null;
 let interactionResponse = null;
@@ -251,7 +252,7 @@ async function loadDeck() {
   }
   window.ImmersaI18n?.setLocale(currentLocale);
 }
-function slideUrl(index) { const item = manifest.slides[index]; return "/decks/" + deckId + "/" + (currentLocale === 'en' ? 'locales/en/' : '') + item.src; }
+function slideUrl(index, step = 0) { const item = window.ImmersaSlideSteps.asset(manifest.slides[index], step); return "/decks/" + deckId + "/" + (currentLocale === 'en' ? 'locales/en/' : '') + item.src; }
 function renderAudienceLocaleToggle() {
   if (!audienceLocaleToggle || !audienceLocaleFlag) return;
   const destination = currentLocale === 'en' ? 'es' : 'en';
@@ -315,12 +316,12 @@ function applyLiveMessage(overlays = {}) {
   }
   liveMessage.classList.toggle("hidden", !visible);
 }
-function render(state) { const index = state.liveSlideIndex ?? state.slideIndex; const nextIndex = Math.max(0, Math.min(index, manifest.slides.length - 1)); const previousIndex = currentSlideIndex; const changed = nextIndex !== previousIndex; if (changed) resetZoom(); currentSlideIndex = nextIndex; const item = manifest.slides[currentSlideIndex]; const src = slideUrl(currentSlideIndex); if (changed && window.ImmersaSlideTransitions?.swap) window.ImmersaSlideTransitions.swap(slide, src, manifest.slideTransition, nextIndex - previousIndex); else slide.src = src; window.ImmersaSlideTransitions?.preload([currentSlideIndex - 1, currentSlideIndex + 1].filter((slideIndex) => manifest.slides[slideIndex]).map(slideUrl)); applySlideOrientation(item, src); window.ImmersaDemoPlanBadge?.update(viewport, item, manifest); applyLiveMessage(state.overlays || {}); drawingOverlay?.refresh(); }
+function render(state) { const index = state.liveSlideIndex ?? state.slideIndex; const nextIndex = Math.max(0, Math.min(index, manifest.slides.length - 1)); const previousIndex = currentSlideIndex; const changed = nextIndex !== previousIndex; if (changed) resetZoom(); currentSlideIndex = nextIndex; currentStepIndex = state.liveStepIndex || 0; const item = manifest.slides[currentSlideIndex]; const src = slideUrl(currentSlideIndex, currentStepIndex); if (changed && window.ImmersaSlideTransitions?.swap) window.ImmersaSlideTransitions.swap(slide, src, manifest.slideTransition, nextIndex - previousIndex); else slide.src = src; window.ImmersaSlideTransitions?.preload([currentSlideIndex - 1, currentSlideIndex + 1].filter((slideIndex) => manifest.slides[slideIndex]).map(i => slideUrl(i))); applySlideOrientation(item, src); window.ImmersaDemoPlanBadge?.update(viewport, item, manifest); applyLiveMessage(state.overlays || {}); drawingOverlay?.refresh(); }
 function popReaction(emoji) { const node = document.createElement("span"); node.className = "reaction"; node.textContent = emoji; node.style.left = Math.round(15 + Math.random() * 70) + "vw"; document.getElementById("reactions").appendChild(node); setTimeout(() => node.remove(), 2700); }
 function takeSnapshot() {
   const slideIndex = currentSlideIndex;
   if (!manifest?.slides?.[slideIndex] || snapshot?.disabled) return;
-  const url = slideUrl(slideIndex);
+  const url = slideUrl(slideIndex, currentStepIndex);
   if ("download" in HTMLAnchorElement.prototype) {
     const link = document.createElement("a");
     link.href = url;

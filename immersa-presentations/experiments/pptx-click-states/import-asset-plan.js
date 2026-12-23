@@ -1,7 +1,7 @@
 "use strict";
 
-// Experimental adapter between the click-state extractor and IMMERSA's
-// LibreOffice -> PDF -> JPEG import pipeline. No live route uses it yet.
+// Adapter between the click-state extractor and IMMERSA's
+// LibreOffice -> PDF -> JPEG import pipeline.
 const MAX_STATES = 300;
 
 function requireStateManifest(manifest, fullCount, thumbCount) {

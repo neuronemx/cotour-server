@@ -1,3 +1,4 @@
+const slideSteps = require('./public/shared/slide-steps');
 // Guests receive only the current public slide, never the Deck manifest or role links.
 function createGuestSlideReader({ getSession, readManifest, readEnglishManifest }) {
   return async ({ deckId, sessionId }, snapshot) => {
@@ -15,7 +16,7 @@ function createGuestSlideReader({ getSession, readManifest, readEnglishManifest 
         locale = "en";
       }
     }
-    const item = manifest.slides?.[index];
+    const item = slideSteps.asset(manifest.slides?.[index], session.liveStepIndex);
     if (typeof item?.src !== "string") return null;
     const source = item.src.replace(/^\/+/, "");
     // Uploaded slide assets are relative to this Deck. Reject traversal and external URLs.

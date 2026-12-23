@@ -8,6 +8,9 @@ RUN apt-get update \
     ca-certificates \
     libreoffice \
     poppler-utils \
+    python3 \
+    python3-lxml \
+    python3-pil \
     fonts-dejavu \
     fonts-liberation \
   && rm -rf /var/lib/apt/lists/*

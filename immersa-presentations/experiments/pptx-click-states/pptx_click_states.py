@@ -1,6 +1,6 @@
-"""Offline proof of concept: extract static per-click states from PPTX files.
+"""Extract static per-click states from PPTX files.
 
-Not a production upload handler. Only simple main-sequence entrance/exit
+Standalone preprocessing script. Only simple main-sequence entrance/exit
 effects are supported. An unsupported slide is preserved as a static slide.
 """
 from __future__ import annotations
@@ -233,7 +233,7 @@ def read_package(source):
     with ZipFile(source) as z:
         entries = z.infolist()
         if len(entries) > MAX_PARTS or sum(e.file_size for e in entries) > MAX_BYTES:
-            raise ValueError("package exceeds POC safety limits")
+            raise ValueError("package exceeds click-state safety limits")
         names = [e.filename for e in entries]
         if len(set(names)) != len(names):
             raise ValueError("duplicate ZIP entries")
@@ -527,11 +527,18 @@ def main():
     cli.add_argument("pptx", type=Path)
     cli.add_argument("output", type=Path)
     cli.add_argument("--render", action="store_true")
+    cli.add_argument("--static", action="store_true")
     args = cli.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     expanded = args.output / "expanded.pptx"
-    manifest = expand(args.pptx, expanded)
-    if args.render:
+    if args.static:
+        parts = read_package(args.pptx)
+        manifest = {"renderOptimization": optimize_gifs(parts)}
+        manifest["renderOptimization"]["unusedLayoutRefsPruned"] = prune_unused_layout_refs(parts)
+        write_package(parts, expanded)
+    else:
+        manifest = expand(args.pptx, expanded)
+    if args.render and not args.static:
         render(expanded, args.output, manifest)
     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(json.dumps(manifest, indent=2))

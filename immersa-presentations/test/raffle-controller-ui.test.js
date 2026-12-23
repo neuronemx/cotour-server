@@ -512,8 +512,8 @@ test("slide overlays and controls stay above the scoped interaction scrim", () =
 test("Stage production controls remain wired independently of the click-through scrim", () => {
   const stage = readProjectFile("public/stage/stage.js");
   const liveTextControl = readProjectFile("public/shared/live-text-control.js");
-  assert.match(stage, /prevSlide\.addEventListener\("click", \(\) => emitStageSlide\(currentSlideIndex - 1\)\)/);
-  assert.match(stage, /nextSlide\.addEventListener\("click", \(\) => emitStageSlide\(currentSlideIndex \+ 1\)\)/);
+  assert.match(stage, /prevSlide\.addEventListener\("click", \(\) => emitStageStep\(-1\)\)/);
+  assert.match(stage, /nextSlide\.addEventListener\("click", \(\) => emitStageStep\(1\)\)/);
   assert.match(stage, /qrToggle\.addEventListener\("change", \(\) => \{/);
   assert.match(stage, /reactionsToggle\.addEventListener\("change", \(\) => updateOverlay/);
   assert.match(stage, /ImmersaLiveTextControl\?\.create\(\{[\s\S]+button: liveTextButton/);

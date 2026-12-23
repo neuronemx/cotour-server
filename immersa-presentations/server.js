@@ -1,3 +1,4 @@
+const slideSteps = require('./public/shared/slide-steps');
 const { SessionDataRepository } = require("./session-data");
 const { createSessionDataHandlers } = require("./session-export");
 const { AudienceRegistrationRepository, registrationHandlers } = require("./audience-registration");
@@ -1168,17 +1169,6 @@ async function logConversionHealth() {
   }
 }
 
-async function getDeckSlideCount(deckId) {
-  if (!deckId) return 1;
-  try {
-    const manifest = await readManifest(deckId);
-    const slideCount = Array.isArray(manifest.slides) && manifest.slides.length ? manifest.slides.length : 1;
-    deckSlideCounts[deckId] = slideCount;
-    return slideCount;
-  } catch (_error) {
-    return deckSlideCounts[deckId] || 1;
-  }
-}
 
 function emptyAudiovisualChannel() {
   return { resource: null, status: "stopped", loop: false, volume: 1, position: 0, updatedAt: Date.now() };
@@ -1204,6 +1194,9 @@ function createSession(sessionId, deckId, slideCount = deckSlideCounts[deckId] |
     slideCount,
     slideIndex: 0,
     presenterSlideIndex: 0,
+    presenterStepIndex: 0,
+    liveStepIndex: 0,
+    slideStepCounts: [],
     navigationRevision: 0,
     liveSlideIndex: 0,
     operationalLocale: "es",
@@ -1311,11 +1304,26 @@ function clampSlide(session, slideIndex) {
 
 async function refreshSessionDeck(session, deckId = session.deckId) {
   if (deckId && session.deckId !== deckId) session.deckId = normalizeDeckId(deckId);
-  const slideCount = await getDeckSlideCount(session.deckId);
+  let slideCount;
+  try {
+    const deckDir = await findDeckDir(session.deckId);
+    const ordered = await readDeckSlideOrder(deckDir);
+    const base = ordered.manifest;
+    const english = base.locales?.en?.active ? await readEnglishSlideOrder(deckDir, ordered).catch(() => null) : null;
+    const slides = base.slides || [];
+    slideCount = slides.length || 1;
+    deckSlideCounts[session.deckId] = slideCount;
+    session.slideStepCounts = slideSteps.counts(slides, english?.slides?.length === slides.length ? english.slides : null);
+  } catch (_error) {
+    slideCount = deckSlideCounts[session.deckId] || 1;
+    session.slideStepCounts ||= [];
+  }
   session.slideCount = slideCount;
   session.presenterSlideIndex = clampSlide(session, session.presenterSlideIndex);
   session.slideIndex = session.presenterSlideIndex;
   session.liveSlideIndex = clampSlide(session, session.liveSlideIndex);
+  session.presenterStepIndex = slideSteps.clamp(session.presenterStepIndex, session.slideStepCounts[session.presenterSlideIndex] || 1);
+  session.liveStepIndex = slideSteps.clamp(session.liveStepIndex, session.slideStepCounts[session.liveSlideIndex] || 1);
   return slideCount;
 }
 
@@ -1325,6 +1333,9 @@ function publicState(session) {
     slideIndex: session.slideIndex,
     presenterSlideIndex: session.presenterSlideIndex,
     liveSlideIndex: session.liveSlideIndex,
+    presenterStepIndex: session.presenterStepIndex || 0,
+    liveStepIndex: session.liveStepIndex || 0,
+    presenterStepCount: session.slideStepCounts?.[session.presenterSlideIndex] || 1,
     operationalLocale: session.operationalLocale || "es",
     slideCount: session.slideCount,
     transmissionPaused: session.transmissionPaused,
@@ -1352,7 +1363,7 @@ function emitState(roomKey, session) {
   io.to(roomKey).emit("audience_count", session.audience.size);
   liveGuests?.updatePresentation({
     deckId: session.deckId, sessionId: session.sessionId,
-    liveSlideIndex: session.liveSlideIndex, operationalLocale: session.operationalLocale
+    liveSlideIndex: session.liveSlideIndex, liveStepIndex: session.liveStepIndex, operationalLocale: session.operationalLocale
   });
 }
 
@@ -1417,6 +1428,7 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
     session.slideIndex = 0;
     session.presenterSlideIndex = 0;
     session.liveSlideIndex = 0;
+    session.presenterStepIndex = session.liveStepIndex = 0;
     session.transmissionPaused = false;
     session.transmissionPausedBy = null;
     session.automaticLifecycleStarted = false;
@@ -1459,16 +1471,30 @@ const sessionInactivitySweep = setInterval(() => {
 sessionInactivitySweep.unref?.();
 
 async function setPresenterSlide(roomKey, session, nextIndex, options = {}) {
-  const requestedIndex = Number.isFinite(nextIndex) ? nextIndex : 0;
-  const slideCount = await refreshSessionDeck(session);
-  const clampedIndex = clampSlide(session, requestedIndex);
-  if (options.when && !options.when()) return false;
-  console.log("[navigate]", roomKey, "requested", requestedIndex, "clamped", clampedIndex, "slideCount", slideCount);
-  if (session.presenterSlideIndex !== clampedIndex) session.navigationRevision = (session.navigationRevision || 0) + 1;
-  session.presenterSlideIndex = clampedIndex;
-  session.slideIndex = session.presenterSlideIndex;
-  if (!session.transmissionPaused) session.liveSlideIndex = session.presenterSlideIndex;
-  return true;
+  // Resolve commands in arrival order even when deck reads complete asynchronously.
+  const previous = session.navigationQueue || Promise.resolve();
+  const operation = previous.catch(() => {}).then(async () => {
+    const slideCount = await refreshSessionDeck(session);
+    if (options.when && !options.when()) return false;
+    const totals = Array.from({ length: slideCount }, (_, i) => session.slideStepCounts[i] || 1);
+    const visible = Array.isArray(options.visibleIndices)
+      ? [...new Set(options.visibleIndices.filter(i => Number.isInteger(i) && i >= 0 && i < slideCount))].sort((a,b) => a-b)
+      : undefined;
+    const target = options.direction
+      ? slideSteps.navigate(session.presenterSlideIndex, session.presenterStepIndex, totals, options.direction, visible?.length ? visible : undefined)
+      : { index: clampSlide(session, Number.isInteger(nextIndex) ? nextIndex : 0), step: 0 };
+    if (session.presenterSlideIndex !== target.index || session.presenterStepIndex !== target.step) session.navigationRevision = (session.navigationRevision || 0) + 1;
+    session.presenterSlideIndex = target.index;
+    session.presenterStepIndex = target.step;
+    session.slideIndex = target.index;
+    if (!session.transmissionPaused) {
+      session.liveSlideIndex = target.index;
+      session.liveStepIndex = target.step;
+    }
+    return true;
+  });
+  session.navigationQueue = operation;
+  return operation;
 }
 
 const audiovisualFxRuntime = createAudiovisualFxRuntime({
@@ -3248,6 +3274,7 @@ io.on("connection", (socket) => {
       session.presenterSlideIndex = 0;
       session.slideIndex = 0;
       session.liveSlideIndex = 0;
+      session.presenterStepIndex = session.liveStepIndex = 0;
     }
     touchSession(currentRoomKey);
     if (role === "presenter" && ["es", "en"].includes(locale)) {
@@ -3712,23 +3739,24 @@ io.on("connection", (socket) => {
     session.transmissionPaused = false;
     session.transmissionPausedBy = null;
     session.liveSlideIndex = session.presenterSlideIndex;
+    session.liveStepIndex = session.presenterStepIndex;
     session.slideIndex = session.presenterSlideIndex;
     emitState(currentRoomKey, session);
   });
 
-  socket.on("slide_next", async () => {
+  socket.on("slide_next", async (payload) => {
     if (!currentRoomKey) return;
     const session = getSessionByRoomKey(currentRoomKey);
     if (!session || !canStepPresentation(currentRole, session)) return;
-    await setPresenterSlide(currentRoomKey, session, session.presenterSlideIndex + 1);
+    await setPresenterSlide(currentRoomKey, session, null, { direction: 1, visibleIndices: payload?.visibleIndices, when: () => canStepPresentation(currentRole, session) });
     emitState(currentRoomKey, session);
   });
 
-  socket.on("slide_prev", async () => {
+  socket.on("slide_prev", async (payload) => {
     if (!currentRoomKey) return;
     const session = getSessionByRoomKey(currentRoomKey);
     if (!session || !canStepPresentation(currentRole, session)) return;
-    await setPresenterSlide(currentRoomKey, session, session.presenterSlideIndex - 1);
+    await setPresenterSlide(currentRoomKey, session, null, { direction: -1, visibleIndices: payload?.visibleIndices, when: () => canStepPresentation(currentRole, session) });
     emitState(currentRoomKey, session);
   });
 

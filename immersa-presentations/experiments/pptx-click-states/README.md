@@ -39,3 +39,20 @@ This is intentionally conservative. In particular, native slide-number placehold
 5. Exercise E2E across real devices and with FX, live/video, timing, locale and Pulse. Roll out in isolated environment before Beta, behind a reversible feature switch.
 
 No Beta or production service is modified by this branch.
+
+## Beta integration
+The PPTX converter uses this extractor when `RAILWAY_ENVIRONMENT_NAME=beta`
+(or `IMMERSA_PPTX_CLICK_STATES=true`). Setting the flag to `false`
+disables extraction for future imports. Upload size is unchanged. The
+source is never edited by the extractor. Only logical slides appear in the
+Deck manifest; additional JPEGs are recorded as `animationSteps`.
+If expansion or page-count validation fails, the normal static conversion
+is tried, first with a GIF-optimized temporary copy. Animated GIFs are
+represented by their first frame in rendered images, not played as GIFs.
+
+Speaker and Stage navigate the click states with the existing arrows.
+Screen, Público and invited guests receive the live state; when
+transmission is paused the preview can advance independently. With active
+English slides, the longer click sequence determines the number of steps
+and the shorter translation holds its last frame. Logical slide IDs and
+counts remain unchanged for interactions, metrics, and video association.
