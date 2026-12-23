@@ -152,11 +152,25 @@ test("Natural end does not lose a reached marker; replay creates a fresh one-sho
   assert.equal(h.session.presenterSlideIndex, 3);
 });
 
-test("Beta serves the FX runtime before Screen and preserves the FX category alongside Audio and Video", () => {
+test("Beta preserves Video → FX → Audio order, permission filtering and the FX runtime", () => {
   const html = read("public/screen/index.html"), presenter = read("public/presenter/presenter.js");
   const fxScript = html.indexOf('/shared/audiovisual-fx.js?v=1');
   const screenScript = html.indexOf('/screen/screen.js?v=');
   assert.ok(fxScript >= 0 && screenScript > fxScript);
-  assert.match(presenter, /\["audio", \.\.\.\(videoAllowed \? \["video"\] : \[\]\), \.\.\.\(fxAllowed \? \["fx"\] : \[\]\)/);
+  const tabLine = presenter.match(/const tabTypes = ([^;]+);/);
+  assert.ok(tabLine, "Audiovisual tabs must have a deterministic order");
+  const vm = require("node:vm");
+  for (const [videoAllowed, fxAllowed, react, expected] of [
+    [true, true, false, ["video", "fx", "audio"]],
+    [true, false, false, ["video", "audio"]],
+    [false, true, false, ["fx", "audio"]],
+    [false, false, false, ["audio"]],
+    [true, true, true, ["video", "fx", "audio", "react"]]
+  ]) {
+    const actual = vm.runInNewContext(tabLine[1], { videoAllowed, fxAllowed, audioReactState: { available: react } });
+    assert.deepEqual(Array.from(actual), expected);
+  }
+  assert.match(presenter, /let audiovisualTab = "video";/);
+  assert.match(presenter, /audiovisualTab === "video" && !videoAllowed/);
   assert.match(read("public/presenter/presenter.css"), /grid-template-columns:repeat\(auto-fit,minmax\(0,1fr\)\)/);
 });
