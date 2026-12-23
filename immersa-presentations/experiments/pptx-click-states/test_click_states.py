@@ -1,0 +1,88 @@
+import hashlib
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+from pptx_click_states import NS, parse, states, expand, render
+
+HERE = Path(__file__).parent
+FIXTURE = HERE / "fixture.pptx"
+
+def text(slide):
+    return slide.xpath(".//a:t/text()", namespaces=NS)
+
+class ClickStatesTest(unittest.TestCase):
+    def slide(self, n):
+        with ZipFile(FIXTURE) as z:
+            return parse(z.read(f"ppt/slides/slide{n}.xml"))
+
+    def test_whole_shape_and_grouping(self):
+        out, warning = states(self.slide(1))
+        self.assertIsNone(warning)
+        self.assertEqual([text(s) for s in out],
+            [["Nuestra estrategia"],
+             ["Nuestra estrategia","Conectar"],
+             ["Nuestra estrategia","Conectar","Interactuar","Medir"],
+             ["Nuestra estrategia","Conectar","Medir"]])
+        self.assertTrue(all(s.find("p:timing", NS) is None for s in out))
+
+    def test_paragraph_reveal(self):
+        out, warning = states(self.slide(2))
+        self.assertIsNone(warning)
+        self.assertEqual([text(s) for s in out],
+            [["Participación"],
+             ["Participación","Reacciones"],
+             ["Participación","Reacciones","Encuestas"],
+             ["Participación","Reacciones","Encuestas","Preguntas"]])
+
+    def test_static_and_unsupported(self):
+        self.assertEqual(len(states(self.slide(3))[0]), 1)
+        s = self.slide(4)
+        out, warning = states(s)
+        self.assertEqual(out, [s])
+        self.assertIn("entrance or exit", warning)
+
+    def test_interactive_trigger_falls_back(self):
+        s = self.slide(1)
+        s.xpath(".//p:cTn[@nodeType='mainSeq']", namespaces=NS)[0].set("nodeType","interactiveSeq")
+        self.assertIn("object-triggered",states(s)[1])
+
+    def test_non_prefix_paragraph_falls_back(self):
+        s = self.slide(2)
+        ranges = s.xpath(".//p:pRg",namespaces=NS)
+        ranges[0].set("st","1"); ranges[0].set("end","1")
+        ranges[1].set("st","0"); ranges[1].set("end","0")
+        self.assertIn("trailing paragraph",states(s)[1])
+
+    def test_expand_preserves_source_and_logical_count(self):
+        before = hashlib.sha256(FIXTURE.read_bytes()).digest()
+        with tempfile.TemporaryDirectory() as tmp:
+            expanded = Path(tmp) / "expanded.pptx"
+            m = expand(FIXTURE, expanded)
+            self.assertEqual([len(s["states"]) for s in m["slides"]], [4,4,1,1])
+            self.assertEqual(m["pageCount"],10)
+            self.assertEqual(before,hashlib.sha256(FIXTURE.read_bytes()).digest())
+            with ZipFile(expanded) as z:
+                p = parse(z.read("ppt/presentation.xml"))
+                self.assertEqual(len(p.findall("p:sldIdLst/p:sldId",NS)),10)
+                self.assertEqual(text(parse(z.read("ppt/slides/slide1.xml"))),["Nuestra estrategia"])
+                self.assertEqual(text(parse(z.read("ppt/slides/immersaState4.xml"))),["Nuestra estrategia","Conectar","Medir"])
+            with self.assertRaises(ValueError):
+                expand(FIXTURE, FIXTURE)
+
+    @unittest.skipUnless((shutil.which("soffice") or shutil.which("libreoffice")) and shutil.which("pdftoppm"),"requires LibreOffice and pdftoppm")
+    def test_real_rasterization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            expanded = out / "expanded.pptx"
+            m = expand(FIXTURE, expanded)
+            render(expanded,out,m)
+            images=sorted(out.glob("state-*.png"))
+            self.assertEqual(len(images),10)
+            self.assertTrue(all(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n") for p in images))
+            self.assertEqual(len({hashlib.sha256(p.read_bytes()).digest() for p in images}),10)
+
+if __name__=="__main__":
+    unittest.main()
