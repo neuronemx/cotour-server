@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { pathToFileURL } = require('url');
+const { importAssetPlan } = require('./experiments/pptx-click-states/import-asset-plan');
 const { execFile } = require('child_process');
 const { generateUniqueSessionId, manifestSessionId } = require('./session-id');
 const { acquireDeckReplacementLock, clearEnglishSlideEdits, readDeckSlideOrder, retainEnglishSlideEdits, slideIds } = require('./deck-slide-order');
@@ -147,7 +149,8 @@ function reviseSlideAssets(manifest, revision) {
       src: withAssetRevision(slide.src, revision),
       thumb: withAssetRevision(slide.thumb, revision),
       poster: withAssetRevision(slide.poster, revision),
-      fallback: withAssetRevision(slide.fallback, revision)
+      fallback: withAssetRevision(slide.fallback, revision),
+      ...(Array.isArray(slide.animationSteps) ? { animationSteps: slide.animationSteps.map(step => ({ ...step, src: withAssetRevision(step.src, revision), thumb: withAssetRevision(step.thumb, revision) })) } : {})
     })) : []
   };
 }
@@ -259,7 +262,7 @@ async function renderPdf(pdfPath, outputDir, prefix, width, quality) {
   ], { timeout: 120000 });
 }
 
-async function convertPdfToSlides({ deckDir, pdfPath, manifest, sourceType, sourceFilename, titlePrefix, ratio }) {
+async function convertPdfToSlides({ deckDir, pdfPath, manifest, sourceType, sourceFilename, titlePrefix, ratio, clickManifest }) {
   await assertPdftoppm();
   // Input PDFs for locale variants live under DATA_TMP_DIR too. A unique
   // rendering directory must never overlap the staged Deck or its source.
@@ -278,6 +281,25 @@ async function convertPdfToSlides({ deckDir, pdfPath, manifest, sourceType, sour
     await renderPdf(pdfPath, fullRawDir, 'slide', 1920, 85);
     await renderPdf(pdfPath, thumbRawDir, 'slide', 320, 75);
 
+    if (clickManifest) {
+      const list = async dir => (await fs.promises.readdir(dir)).filter(file => /\.jpe?g$/i.test(file)).sort((a, b) => naturalSlideNumber(a) - naturalSlideNumber(b));
+      const full = await list(fullRawDir), thumbs = await list(thumbRawDir);
+      const plan = importAssetPlan(clickManifest, full.length, thumbs.length);
+      for (const asset of plan.assets) {
+        await fs.promises.copyFile(path.join(fullRawDir, full[asset.page - 1]), path.join(deckDir, asset.src));
+        await fs.promises.copyFile(path.join(thumbRawDir, thumbs[asset.page - 1]), path.join(deckDir, asset.thumb));
+      }
+      for (const slide of plan.slides) {
+        const orientation = await imageOrientation(path.join(deckDir, slide.src));
+        if (orientation) slide.orientation = orientation;
+      }
+      manifest.status = 'converted';
+      manifest.ratio = ratio;
+      manifest.source = { type: sourceType, filename: sourceFilename };
+      manifest.slides = plan.slides;
+      manifest.conversion = { status: 'completed', message: 'Conversion completada', format: 'jpg', sourceType, slideResolution: '1920px ancho', thumbResolution: '320px ancho', clickStates: { frames: clickManifest.pageCount, unsupportedSlides: clickManifest.slides.filter(slide => slide.warning).length, animatedGifsFrozen: clickManifest.renderOptimization?.animatedGifsFrozen || 0 } };
+      return manifest;
+    }
     const slideFiles = await normalizeRenderedImages(fullRawDir, slidesDir, true);
     const thumbFiles = await normalizeRenderedImages(thumbRawDir, thumbsDir);
     if (!slideFiles.length) throw new Error('No se generaron imagenes JPG desde el PDF.');
@@ -313,16 +335,49 @@ async function convertPdfToSlides({ deckDir, pdfPath, manifest, sourceType, sour
   }
 }
 
+function pptxClickStatesEnabled() {
+  const flag = process.env.IMMERSA_PPTX_CLICK_STATES;
+  return flag === 'true' || (flag !== 'false' && String(process.env.RAILWAY_ENVIRONMENT_NAME || '').toLowerCase() === 'beta');
+}
+
 async function convertDeckPptx({ deckDir, pptxPath, manifest }) {
   const libreOffice = await findLibreOffice();
-  const workDir = path.join(DATA_TMP_DIR, manifest.deckId || path.basename(deckDir));
-  const pdfDir = path.join(workDir, 'pdf');
-  await fs.promises.rm(workDir, { recursive: true, force: true });
-  await fs.promises.mkdir(pdfDir, { recursive: true });
-  await execFileAsync(libreOffice, ['--headless', '--convert-to', 'pdf', '--outdir', pdfDir, pptxPath], { timeout: 120000 });
-  const pdfFiles = (await fs.promises.readdir(pdfDir)).filter((file) => file.toLowerCase().endsWith('.pdf'));
-  if (!pdfFiles.length) throw new Error('No se genero PDF desde el PPTX.');
-  return convertPdfToSlides({ deckDir, pdfPath: path.join(pdfDir, pdfFiles[0]), manifest, sourceType: 'pptx', sourceFilename: 'original.pptx', titlePrefix: 'Slide', ratio: '16:9' });
+  await fs.promises.mkdir(DATA_TMP_DIR, { recursive: true });
+  const workDir = await fs.promises.mkdtemp(path.join(DATA_TMP_DIR, 'pptx-render-'));
+  const render = async (input, name, clickManifest) => {
+    const pdfDir = path.join(workDir, name);
+    await fs.promises.mkdir(pdfDir, { recursive: true });
+    const profile = pathToFileURL(path.join(pdfDir, 'profile')).href;
+    await execFileAsync(libreOffice, ['-env:UserInstallation=' + profile, '--headless', '--convert-to', 'pdf', '--outdir', pdfDir, path.resolve(input)], { timeout: 120000 });
+    const pdfFiles = (await fs.promises.readdir(pdfDir)).filter(file => file.toLowerCase().endsWith('.pdf'));
+    if (pdfFiles.length !== 1) throw new Error('No se genero PDF desde el PPTX.');
+    return convertPdfToSlides({ deckDir, pdfPath: path.join(pdfDir, pdfFiles[0]), manifest, sourceType: 'pptx', sourceFilename: 'original.pptx', titlePrefix: 'Slide', ratio: '16:9', clickManifest });
+  };
+  const prepare = async (mode) => {
+    const output = path.join(workDir, mode);
+    const script = path.join(APP_DIR, 'experiments', 'pptx-click-states', 'pptx_click_states.py');
+    await execFileAsync(process.env.PPTX_PYTHON_PATH || 'python3', [script, path.resolve(pptxPath), output, ...(mode === 'static' ? ['--static'] : [])], { timeout: 120000 });
+    return { input: path.join(output, 'expanded.pptx'), clicks: JSON.parse(await fs.promises.readFile(path.join(output, 'manifest.json'), 'utf8')) };
+  };
+  try {
+    if (pptxClickStatesEnabled()) {
+      try {
+        const { input, clicks } = await prepare('animated');
+        return await render(input, 'animated-pdf', clicks);
+      } catch (error) {
+        console.warn('[pptx] click-state import unavailable; attempting static conversion:', error.message);
+        try {
+          const { input } = await prepare('static');
+          return await render(input, 'static-pdf');
+        } catch (staticError) {
+          console.warn('[pptx] optimized static conversion unavailable; using original:', staticError.message);
+        }
+      }
+    }
+    return await render(pptxPath, 'original-pdf');
+  } finally {
+    await fs.promises.rm(workDir, { recursive: true, force: true });
+  }
 }
 
 async function convertDeckPdf({ deckDir, pdfPath, manifest }) {

@@ -75,7 +75,7 @@ function sharedEnglishSlide(slide) {
   const src = localSlideImage(slide.poster) || localSlideImage(slide.src) || localSlideImage(slide.thumb);
   if (!src) return null;
   const thumb = localSlideImage(slide.thumb) || src;
-  return { id: slide.id, title: slide.title, orientation: slide.orientation, src: "shared/" + src, thumb: "shared/" + thumb };
+  return { id: slide.id, title: slide.title, orientation: slide.orientation, src: "shared/" + src, thumb: "shared/" + thumb, ...(Array.isArray(slide.animationSteps) ? { animationSteps: slide.animationSteps.map(step => ({ src: "shared/" + localSlideImage(step.src), thumb: "shared/" + (localSlideImage(step.thumb) || localSlideImage(step.src)) })) } : {}) };
 }
 
 async function resolveOrganizedEnglish(deckDir, state) {
@@ -202,7 +202,7 @@ function isEmbeddedVideo(slide) {
 
 function slideImageAssets(slides) {
   return new Set(slides.flatMap(slide => [
-    slide.src, slide.thumb, slide.poster, slide.image, slide.imageUrl, slide.thumbnail, slide.thumbnailUrl, slide.url, slide.path
+    slide.src, slide.thumb, slide.poster, slide.image, slide.imageUrl, slide.thumbnail, slide.thumbnailUrl, slide.url, slide.path, ...(slide.animationSteps || []).flatMap(step => [step.src, step.thumb])
   ]).map(asset => typeof asset === "string" ? asset.split(/[?#]/, 1)[0] : "").filter(asset =>
     /^(?:slides|thumbs)\/[a-z0-9][a-z0-9_.-]*\.(?:jpe?g|png|webp)$/i.test(asset)
   ));
@@ -343,6 +343,7 @@ async function saveDeckSlideOrder(deckDir, options) {
     const { title, bytes, ...assets } = image;
     const old = byId.get(id);
     const slide = { ...(old || { title }), ...assets, id };
+    delete slide.animationSteps;
     // An embedded video keeps its media source. Its poster and thumbnail are the image of the slide.
     if (isEmbeddedVideo(old)) {
       slide.src = old.src;

@@ -690,7 +690,7 @@ function render(state) {
   const previousIndex = currentSlideIndex;
   const changed = index !== previousIndex;
   currentSlideIndex = index;
-  const src = "/decks/" + encodeURIComponent(deckId) + "/" + (operationalLocale === 'en' ? 'locales/en/' : '') + String(item.src).replace(/^\/+/, "");
+  const src = "/decks/" + encodeURIComponent(deckId) + "/" + (operationalLocale === 'en' ? 'locales/en/' : '') + String(window.ImmersaSlideSteps.asset(item, state.liveStepIndex).src).replace(/^\/+/, "");
   slide.dataset.presentationSlideIndex = String(index);
   slide.dataset.presentationSlideSource = src;
   if (changed && window.ImmersaSlideTransitions?.swap) window.ImmersaSlideTransitions.swap(slide, src, manifest.slideTransition, index - previousIndex);

@@ -160,7 +160,7 @@ function createLiveGuests({ io, dataDir, publicDir, origin, enabled, authorizeRo
   function updatePresentation(snapshot) {
     const room = rooms.get(scopeKey(snapshot.deckId, snapshot.sessionId));
     if (!room) return;
-    const key = JSON.stringify([snapshot.liveSlideIndex ?? snapshot.slideIndex ?? 0, snapshot.operationalLocale || "es"]);
+    const key = JSON.stringify([snapshot.liveSlideIndex ?? snapshot.slideIndex ?? 0, snapshot.liveStepIndex || 0, snapshot.operationalLocale || "es"]);
     if (room.presentationKey === key) return;
     room.presentationKey = key;
     updateContent(snapshot);

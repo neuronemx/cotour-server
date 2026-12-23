@@ -54,8 +54,11 @@
       if(currentEl)currentEl.textContent=String(position>=0?position+1:0);
       const prev=document.getElementById(ids.prev);
       const next=document.getElementById(ids.next);
-      if(prev)prev.disabled=!list.length||position<=0;
-      if(next)next.disabled=!list.length||position<0||position>=list.length-1;
+      const step=state?.presenterStepIndex||0, count=state?.presenterStepCount||1;
+      const locked=Boolean(state?.transmissionPaused&&state.transmissionPausedBy!==role);
+      if(prev)prev.disabled=locked||!list.length||(position<=0&&step<=0);
+      if(next)next.disabled=locked||!list.length||position<0||(position>=list.length-1&&step>=count-1);
+      if(currentEl)currentEl.title=count>1?'Clic '+step+' / '+(count-1):'';
     }
     function ensureThumbShell(node,index){
       let shell=node.parentElement?.classList.contains('thumb-visibility-wrap')?node.parentElement:null;
@@ -188,14 +191,15 @@
       document.getElementById(id)?.addEventListener('click',event=>{
         event.preventDefault();
         event.stopImmediatePropagation();
-        const target=targetFrom(currentIndex(),delta);
-        if(target!==currentIndex())live.emit('slide_go',{slideIndex:target});
+        if(state?.transmissionPaused&&state.transmissionPausedBy!==role)return;
+        live.emit(delta>0?'slide_next':'slide_prev',{visibleIndices:visible()});
       },true);
     }
     async function init(){
       ensureCss();
       const response=await fetch('/decks/'+encodeURIComponent(deckId)+'/manifest.json',{cache:'no-store'});
       manifest=await response.json();
+      root.ImmersaVisibleSlideIndices=visible;
       bindThumbs();
       bindNav(ids.prev,-1);
       bindNav(ids.next,1);
