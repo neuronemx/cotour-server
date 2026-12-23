@@ -303,3 +303,31 @@ test("English repairs reject a stale language revision and clear on a full Engli
   assert.notEqual(after.revision, saved.revision);
   assert.equal(after.englishManifest.slides[0].src, "slides/imported.jpg");
 });
+
+test("existing click-state slides use their last thumbnail without rewriting the deck or altering playback", async t => {
+  const animated = {
+    id: "a", src: "slides/a.jpg", thumb: "thumbs/a.jpg", animationSteps: [
+      { src: "slides/a-first.jpg", thumb: "thumbs/a-first.jpg" },
+      { src: "slides/a-last.jpg", thumb: "thumbs/a-last.jpg" }
+    ]
+  };
+  const normal = { id: "b", src: "slides/b.jpg", thumb: "thumbs/b.jpg" };
+  const dir = await fixture(t, [animated, normal], { locales: { en: { active: true } } });
+  const file = path.join(dir, "manifest.json");
+  const original = await fs.readFile(file, "utf8");
+  const en = path.join(dir, "locales", "en");
+  await fs.mkdir(en, { recursive: true });
+  await fs.writeFile(path.join(en, "manifest.json"), JSON.stringify({ slides: [animated, normal] }));
+  const before = await readDeckSlideOrder(dir);
+  assert.equal(before.manifest.slides[0].thumb, "thumbs/a-last.jpg");
+  assert.equal(before.manifest.slides[0].src, animated.src);
+  assert.deepEqual(before.manifest.slides[0].animationSteps, animated.animationSteps);
+  assert.deepEqual(before.manifest.slides[1], normal);
+  assert.equal((await readEnglishSlideOrder(dir, before)).slides[0].thumb, "thumbs/a-last.jpg");
+  assert.equal(await fs.readFile(file, "utf8"), original);
+  await save(dir, before.revision, ["b", "a"]);
+  const after = await readDeckSlideOrder(dir);
+  assert.equal(after.baseRevision, before.baseRevision);
+  assert.equal(after.manifest.slides[1].thumb, "thumbs/a-last.jpg");
+  assert.equal(after.manifest.slides[1].src, animated.src);
+});
