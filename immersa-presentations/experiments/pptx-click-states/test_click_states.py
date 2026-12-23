@@ -1,4 +1,5 @@
 import hashlib
+import io
 import copy
 import shutil
 import tempfile
@@ -6,8 +7,9 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from pptx_click_states import NS, A, q, parse, states, expand, render, xml, read_package, write_package
+from pptx_click_states import NS, A, q, parse, states, expand, render, xml, read_package, write_package, optimize_gifs, prune_unused_layout_refs, R, REL
 from lxml import etree as E
+from PIL import Image
 
 HERE = Path(__file__).parent
 FIXTURE = HERE / "fixture.pptx"
@@ -125,6 +127,52 @@ class ClickStatesTest(unittest.TestCase):
                     l = parse(z.read(f"ppt/slideLayouts/immersaLogicalLayout{logical}.xml"))
                     self.assertFalse(l.xpath(".//a:fld[@type='slidenum']", namespaces=NS))
                     self.assertIn(str(logical), text(l))
+
+    def test_animated_gif_freezes_first_frame_and_preserves_transparency(self):
+        # Tiny synthetic GIF with transparent pixels and two distinct frames.
+        first = Image.new("P", (4, 3), 0)
+        palette = [0, 0, 0, 230, 20, 40, 10, 220, 80] + [0] * (768 - 9)
+        first.putpalette(palette)
+        first.putpixel((1, 1), 1)
+        second = first.copy(); second.putpixel((2, 2), 2)
+        buf = io.BytesIO()
+        first.save(buf, format="GIF", save_all=True, append_images=[second], transparency=0,
+                   duration=200, loop=0, optimize=False)
+        animated = buf.getvalue()
+        original_rgba = Image.open(io.BytesIO(animated)).convert("RGBA").tobytes()
+        still = io.BytesIO()
+        first.save(still, format="GIF", save_all=False, transparency=0)
+        parts = {"ppt/media/image1.gif": animated, "ppt/media/static.GIF": still.getvalue(),
+                 "ppt/media/untouched.png": b"not a gif"}
+        report = optimize_gifs(parts)
+        self.assertEqual(report["gifParts"], 2)
+        self.assertEqual(report["animatedGifsFrozen"], 1)
+        self.assertEqual(parts["ppt/media/static.GIF"], still.getvalue())
+        self.assertEqual(parts["ppt/media/untouched.png"], b"not a gif")
+        frozen = Image.open(io.BytesIO(parts["ppt/media/image1.gif"]))
+        self.assertFalse(frozen.is_animated)
+        self.assertEqual(frozen.size, (4, 3))
+        self.assertEqual(frozen.convert("RGBA").tobytes(), original_rgba)
+
+    def test_invalid_gif_rejected(self):
+        with self.assertRaises(ValueError):
+            optimize_gifs({"ppt/media/bad.gif": b"invalid"})
+
+    def test_prune_keeps_every_referenced_layout_and_master(self):
+        parts = read_package(FIXTURE)
+        used = "ppt/slideLayouts/slideLayout7.xml"
+        before = parts[used]
+        removed = prune_unused_layout_refs(parts)
+        self.assertGreater(removed, 0)
+        self.assertEqual(parts[used], before)
+        for n in range(1, 5):
+            rels = parse(parts[f"ppt/slides/_rels/slide{n}.xml.rels"])
+            self.assertTrue(any(r.get("Target") == "../slideLayouts/slideLayout7.xml" for r in rels))
+        master = parse(parts["ppt/slideMasters/slideMaster1.xml"])
+        rels = parse(parts["ppt/slideMasters/_rels/slideMaster1.xml.rels"])
+        layout_ids = {i.get(q(R, "id")) for i in master.findall("p:sldLayoutIdLst/p:sldLayoutId", NS)}
+        self.assertEqual(layout_ids, {r.get("Id") for r in rels if r.get("Type","").endswith("/slideLayout")})
+        self.assertTrue(any(r.get("Target") == "../slideLayouts/slideLayout7.xml" for r in rels))
 
     @unittest.skipUnless((shutil.which("soffice") or shutil.which("libreoffice")) and shutil.which("pdftoppm"),"requires LibreOffice and pdftoppm")
     def test_real_rasterization(self):

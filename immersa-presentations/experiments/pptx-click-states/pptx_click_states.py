@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import io
 import posixpath
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from lxml import etree as E
+from PIL import Image, UnidentifiedImageError
 
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -26,6 +28,7 @@ CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 NS = {"p": P, "a": A, "r": R, "rel": REL, "ct": CT}
 SLIDE_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml"
 MAX_PARTS, MAX_BYTES, MAX_STATES = 5000, 256 * 1024**2, 300
+MAX_GIF_PIXELS = 32 * 1024**2
 
 
 def q(ns, name):
@@ -317,6 +320,105 @@ def freeze_layout_number(parts, types, slide_part, number, logical):
                  ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml")
 
 
+def optimize_gifs(parts):
+    """Replace GIF animations with frame 0 in a disposable render package.
+    
+    Decode at most two frames (to detect animation), then encode only frame 0.
+    Keep the GIF part name/media type and original canvas size, palette and
+    transparency. Static GIFs retain their exact bytes.
+    """
+    result = {"gifParts": 0, "animatedGifsFrozen": 0, "gifBytesBefore": 0, "gifBytesAfter": 0}
+    for name, data in list(parts.items()):
+        if not name.lower().startswith("ppt/media/"):
+            continue
+        # Detect the media type by signature; suffix alone is not enough.
+        is_gif = data[:6] in {b"GIF87a", b"GIF89a"}
+        if not is_gif and not name.lower().endswith(".gif"):
+            continue
+        result["gifParts"] += 1
+        result["gifBytesBefore"] += len(data)
+        if not is_gif:
+            raise ValueError("invalid GIF media part")
+        try:
+            with Image.open(io.BytesIO(data), formats=["GIF"]) as image:
+                if image.width * image.height > MAX_GIF_PIXELS:
+                    raise ValueError("GIF exceeds render pixel limit")
+                try:
+                    image.seek(1)
+                    animated = True
+                except EOFError:
+                    animated = False
+                if animated:
+                    image.seek(0)
+                    # The first frame may have a transparent palette. Pillow's
+                    # single-frame encoder preserves that metadata explicitly.
+                    frame = image.copy()
+                    options = {"save_all": False, "optimize": False}
+                    for key in ("transparency", "background"):
+                        if key in image.info and isinstance(image.info[key], int):
+                            options[key] = image.info[key]
+                    encoded = io.BytesIO()
+                    frame.save(encoded, format="GIF", **options)
+                    still = encoded.getvalue()
+                    # Confirm dimensions, single frame, and exact rendered RGBA;
+                    # don't silently substitute a visually different frame.
+                    with Image.open(io.BytesIO(still), formats=["GIF"]) as check:
+                        if check.size != frame.size or check.is_animated or check.convert("RGBA").tobytes() != frame.convert("RGBA").tobytes():
+                            raise ValueError("GIF first frame could not be preserved")
+                    parts[name] = still
+                    result["animatedGifsFrozen"] += 1
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+            raise ValueError("GIF media could not be safely decoded") from exc
+        result["gifBytesAfter"] += len(parts[name])
+    return result
+
+
+def prune_unused_layout_refs(parts):
+    """Remove only unused master→layout links, retaining all ZIP parts.
+    
+    LibreOffice may import unused layouts/media. Keep every layout referenced
+    by any slide relationship, including all copies created for click steps.
+    Don't leave an unused master with an empty layout list. No reference
+    inside a used slide, layout or media part is removed.
+    """
+    used_layouts = set()
+    for name, data in parts.items():
+        if not name.startswith("ppt/slides/_rels/") or not name.endswith(".rels"):
+            continue
+        slide_part = "ppt/slides/" + posixpath.basename(name)[:-5]
+        for rel in parse(data):
+            if rel.get("Type", "").endswith("/slideLayout") and rel.get("TargetMode") != "External":
+                used_layouts.add(resolve_target(slide_part, rel.get("Target")))
+    removed = 0
+    for name in list(parts):
+        if not name.startswith("ppt/slideMasters/_rels/") or not name.endswith(".rels"):
+            continue
+        master_name = "ppt/slideMasters/" + posixpath.basename(name)[:-5]
+        master = parse(parts[master_name])
+        root = parse(parts[name])
+        layout_list = master.find("p:sldLayoutIdLst", NS)
+        if layout_list is None:
+            continue
+        layout_rels = [rel for rel in root if rel.get("Type", "").endswith("/slideLayout")
+                       and rel.get("TargetMode") != "External"]
+        keep = [rel for rel in layout_rels if resolve_target(master_name, rel.get("Target")) in used_layouts]
+        if not keep:
+            continue
+        remove_ids = {rel.get("Id") for rel in layout_rels if rel not in keep}
+        if not remove_ids:
+            continue
+        for item in list(layout_list):
+            if item.get(q(R, "id")) in remove_ids:
+                layout_list.remove(item)
+        for rel in layout_rels:
+            if rel.get("Id") in remove_ids:
+                root.remove(rel)
+        parts[name] = xml(root)
+        parts[master_name] = xml(master)
+        removed += len(remove_ids)
+    return removed
+
+
 def expand(source, dest):
     source, dest = Path(source), Path(dest)
     if source.resolve() == dest.resolve():
@@ -394,6 +496,8 @@ def expand(source, dest):
     parts["ppt/presentation.xml"] = xml(pres)
     parts["ppt/_rels/presentation.xml.rels"] = xml(rels)
     parts["[Content_Types].xml"] = xml(types)
+    manifest["renderOptimization"] = optimize_gifs(parts)
+    manifest["renderOptimization"]["unusedLayoutRefsPruned"] = prune_unused_layout_refs(parts)
     write_package(parts, dest)
     return manifest
 

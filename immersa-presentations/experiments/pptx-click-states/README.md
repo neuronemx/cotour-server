@@ -4,11 +4,12 @@ This folder is exploratory and deliberately not wired to any upload route, datab
 
 ## Run
 
-Python 3.10+, lxml, LibreOffice and Poppler (pdftoppm) are required. The included PPTX is a **synthetic engineering fixture**, not a presentation authored by a client using desktop PowerPoint.
+Python 3.10+, lxml, Pillow, LibreOffice and Poppler (pdftoppm) are required. The included PPTX is a **synthetic engineering fixture**, not a presentation authored by a client using desktop PowerPoint.
 
 ```sh
-python -m pip install lxml
+python -m pip install lxml Pillow
 python -m unittest discover -s . -p 'test_click_states.py' -v
+node --test test-import-asset-plan.js
 python pptx_click_states.py fixture.pptx output --render
 ```
 
@@ -22,14 +23,16 @@ The CLI creates a **new** output directory containing a scratch expanded PPTX, a
 - Unanimated and unsupported animations remain in the original static conversion path (one frame); object triggers and mixed/unknown effects are not interpreted.
 - Original file and slide order preserved; expanded file is a disposable render input rather than the saved deck. Explicit automatic slide-number fields on slides and in numbered layouts are frozen to the original logical number when page expansion would shift the number.
 - 4 logical slides in the synthetic fixture, 10 PNG states in one rendering batch.
+- Animated GIFs are automatically frozen to their first visual frame in the disposable render package, preserving canvas size and transparency. Static GIF bytes are unchanged. Any referenced slide layouts are retained; unused master→layout links are pruned without deleting package parts. A metadata report records GIF counts, before/after bytes, and layout-link count.
+- The experimental Node asset-plan adapter validates the full/thumbnail frame counts, allocates stable logical IDs, and maps additional click frames to unique step JPG asset paths. Static slides have no animationSteps property. The adapter is not called by the live upload route yet.
 
-A real PowerPoint sample exposed the blank-spacer case; its 7 logical slides (2 with click-driven animation groups) are now parsed into 14 states without fallback. Synthetic regression tests cover the spacer and direct/layout slide-number fields without including the supplied presentation in the repository. The sample contains very large GIFs; the unmodified expanded copy exceeded the 120-second conversion timeout. The successful visual validation used a disposable render copy with GIFs reduced to their first frames and unused master-layout references pruned. Integrating such media optimization safely is a separate production requirement; this experiment does not rewrite the original upload.
+A real PowerPoint sample exposed the blank-spacer case; its 7 logical slides (2 with click-driven animation groups) are now parsed into 14 states without fallback. Synthetic regression tests cover the spacer and direct/layout slide-number fields without including the supplied presentation in the repository. The sample contains very large GIFs; the unmodified expanded copy exceeded the 120-second conversion timeout. With the new automatic optimization, the disposable expanded PPTX shrank from roughly 166 MiB to 13 MiB, full rendering completed locally in about 52 seconds, and all 14 resultant PNGs matched the previously verified manual render pixel for pixel. This experiment does not rewrite the original upload. The production upload handler currently caps PPTX/PDF uploads at 100 MiB and discards uploaded source bytes after successful conversion. The 166 MiB sample bypassed that upload route here; changing the upload limit or source retention is a separate product decision.
 
 This is intentionally conservative. In particular, native slide-number placeholders inherited exclusively from the slide master, inherited placeholder paragraph formatting, some real PowerPoint timing trees, motion or emphasis effects, non-contiguous paragraph masks, hidden slides, notes, advanced objects, timings between clicks, and fonts/layout fidelity on the Railway production image still need validation. Do not enable the prototype for untrusted customer uploads yet. Add dependency confinement, resource/time limits, renderer concurrency and safe failure/cleanup, then test real desktop PowerPoint files and the exact deployment image.
 
 ## Integration plan (not implemented)
 
-1. Use static converter as fallback; only accept progressive output after all states and render counts validate.
+1. Wire the experimental GIF preparation and asset-plan adapter into the converter under a reversible opt-in switch; use the static converter as fallback and only accept progressive output after all states and render counts validate. Include Python+lxml+Pillow in the deployment image and test the exact dependency versions.
 2. Attach optional frame URLs to the logical slide manifest, not to slide order. Existing deck identifiers, imports, metrics, transitions, language variants and attached interactions remain keyed to the logical slide.
 3. Extend server-authoritative live state with step index; next/previous move within slide before moving between logical slides. Join/reconnect and recovery must carry the current frame, not just slide index.
 4. Update Speaker, Stage, Pantalla, Público, downloads and Home Deck preview/organizer; preserve backward compatibility with existing decks and event flows. Reordering/removal/replacement must preserve slide identity or remove obsolete step frames safely.
