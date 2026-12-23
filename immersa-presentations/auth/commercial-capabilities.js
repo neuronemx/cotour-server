@@ -1,5 +1,13 @@
 const BETA_ENVIRONMENT_ID = "9ae7d5ba-2954-4c96-818a-ee918310e20d";
 
+function betaDemoAccount(user, env = process.env) {
+  const email = String(env.IMMERSA_BETA_DEMO_EMAIL || "").trim().toLowerCase();
+  return env.RAILWAY_ENVIRONMENT_ID === BETA_ENVIRONMENT_ID
+    && Boolean(email && user?.id)
+    && (user.emailVerified === true || user.emailVerified === 1)
+    && String(user.email || "").trim().toLowerCase() === email;
+}
+
 const SPONSORS = "sponsors";
 const PRODUCT_CAPABILITIES = Object.freeze({
   individual: Object.freeze({ [SPONSORS]: false }),
@@ -64,4 +72,4 @@ function createCommercialCapabilityResolver({ env = process.env, logger = consol
   };
 }
 
-module.exports = { BETA_ENVIRONMENT_ID, SPONSORS, createCommercialCapabilityResolver };
+module.exports = { BETA_ENVIRONMENT_ID, SPONSORS, betaDemoAccount, createCommercialCapabilityResolver };

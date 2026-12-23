@@ -90,12 +90,21 @@ test("Full keeps the previous frame visible during slow and superseded Deck load
     window: { addEventListener: (event, handler) => { windowEvents[event] = handler; } },
     setTimeout: () => 1, clearTimeout() {}
   });
-  const change = (revision, path) => socketEvents["full:state"]({
-    status: path ? "live" : "ended", revision, serverNow: revision, endsAt: 10_000, path
+  const change = (revision, path, status = path ? "live" : "ended") => socketEvents["full:state"]({
+    status, revision, serverNow: revision, endsAt: 10_000, path
   });
   const report = (frame, data, fromOrigin = origin) => windowEvents.message({ source: frame.contentWindow, data, origin: fromOrigin });
+  change(0, null, "waiting");
   change(0, "/p_open");
   const initial = frames[0];
+  assert.equal(initial.inert, true);
+  report(initial, "immersa:full-welcome-open", "https://other.example");
+  assert.equal(initial.inert, true);
+  report(initial, "immersa:full-welcome-open");
+  assert.equal(initial.inert, false);
+  assert.equal(initial.classList.contains("full-frame-preparing"), false);
+  assert.equal(initial.dataset.slideReady, undefined);
+  assert.equal(nodes.fullStatus.hidden, true);
   report(initial, "immersa:full-slide-ready");
   change(1, "/p_wait");
   const slow = frames[0];

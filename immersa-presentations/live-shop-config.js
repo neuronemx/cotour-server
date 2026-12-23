@@ -1,4 +1,4 @@
-const BETA_ENVIRONMENT_ID = "9ae7d5ba-2954-4c96-818a-ee918310e20d";
+const { BETA_ENVIRONMENT_ID, betaDemoAccount } = require("./auth/commercial-capabilities");
 
 function liveShopDemoEnabled(env = process.env) {
   return env.RAILWAY_ENVIRONMENT_ID !== BETA_ENVIRONMENT_ID
@@ -14,7 +14,7 @@ function liveShopEnabled(env = process.env) {
 function liveShopTester(user, env = process.env) {
   const email = String(user?.email || "").trim().toLowerCase();
   const allowed = String(env.IMMERSA_LIVE_SHOP_TEST_EMAILS || "").toLowerCase().split(/[,;\s]+/);
-  return liveShopEnabled(env) && Boolean(user?.id && email) && allowed.includes(email);
+  return liveShopEnabled(env) && Boolean(user?.id && email) && (allowed.includes(email) || betaDemoAccount(user, env));
 }
 
 module.exports = { liveShopDemoEnabled, liveShopEnabled, liveShopTester };

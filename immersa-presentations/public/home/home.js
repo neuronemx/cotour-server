@@ -54,6 +54,7 @@ const selectedFileName = document.getElementById("selectedFileName");
 const accountPlanBadge = document.getElementById("accountPlanBadge");
 const planBadge = document.getElementById("planBadge");
 const billingOpenButton = document.getElementById("billingOpen");
+const billingActionsAvailable = Boolean(billingOpenButton) && document.getElementById("billingModal")?.dataset.planPreview !== "true";
 const planUpgradeLink = document.getElementById("planUpgradeLink");
 const adminAccountsLink = document.getElementById("adminAccountsLink");
 const planUsagePanel = document.getElementById("planUsage");
@@ -67,6 +68,7 @@ const planStorageBar = document.getElementById("planStorageBar");
 const planPassStatus = document.getElementById("planPassStatus");
 const planLimitMessage = document.getElementById("planLimitMessage");
 const deckTabParticipation = document.getElementById("deckTabParticipation");
+const deckTabSelfie = document.getElementById("deckTabSelfie");
 const deckTabMetrics = document.getElementById("deckTabMetrics");
 const nameModal = document.getElementById("nameModal");
 const nameForm = document.getElementById("nameForm");
@@ -170,6 +172,7 @@ function storageLabel(bytes) {
   const megabytes = Math.max(0, Number(bytes) || 0) / (1024 * 1024);
   if (megabytes === 0) return "0 MB";
   if (megabytes < 0.1) return "< 0.1 MB";
+  if (megabytes >= 1024) return (megabytes / 1024).toLocaleString("es-MX", { maximumFractionDigits: 2 }) + " GB";
   return (megabytes >= 10 ? Math.round(megabytes) : Math.round(megabytes * 10) / 10) + " MB";
 }
 
@@ -215,6 +218,15 @@ function deckCapabilityEnabled(capability) {
     : detailParticipationAccess[capability] === true;
 }
 
+function deckPingEnabled() {
+  if (!detailDeck || detailDeck.missing) return false;
+  if (detailDeck.systemDemo) {
+    return detailDeck.demoRole === "master" && planUsage?.admin === true
+      && !planUsage.pendingDowngrade?.adjustmentRequired;
+  }
+  return detailParticipationAccess?.["cards.ping"] === true;
+}
+
 function syncPlanTabs() {
   const participationEnabled = detailParticipationAccess === null
     ? capabilityEnabled("polls.configure")
@@ -229,6 +241,10 @@ function syncPlanTabs() {
     deckTabParticipation.title = demoMasterEnabled ? "Crear o editar interacciones del Deck Demo Maestro"
       : enabled ? "Crear o editar interacciones" : "Disponible en otros planes";
   }
+  const pingEnabled = deckPingEnabled();
+  deckTabSelfie.disabled = !pingEnabled;
+  deckTabSelfie.setAttribute("aria-disabled", String(!pingEnabled));
+  deckTabSelfie.title = pingEnabled ? "" : "Tarjetas no disponibles en esta presentación";
   if (deckTabMetrics) {
     deckTabMetrics.disabled = false;
     const sessionsTab = document.getElementById("deckTabSessions");
@@ -264,8 +280,9 @@ function currentPlanBlockMessage() {
   const storageLimit = Math.max(0, Number(planUsage.limits?.storageBytes) || 0);
   const excessDecks = Math.max(0, usedDecks - deckLimit);
   const excessStorage = Math.max(0, usedStorage - storageLimit);
+  const usageOwner = planUsage.commercialBusiness ? "tu cuenta" : "tu plan " + planUsage.plan;
   if (excessDecks > 0 || excessStorage > 0) {
-    const current = "Tu plan " + planUsage.plan + " permite " + deckLimit + " Decks y " + storageLabel(storageLimit)
+    const current = (planUsage.commercialBusiness ? "Tu cuenta" : "Tu plan " + planUsage.plan) + " permite " + deckLimit + " Decks y " + storageLabel(storageLimit)
       + ". Actualmente tienes " + usedDecks + " Decks y usas " + storageLabel(usedStorage) + ". ";
     const actions = [];
     if (excessDecks > 0) actions.push("elimina " + excessDecks + " Deck" + (excessDecks === 1 ? "" : "s"));
@@ -273,10 +290,10 @@ function currentPlanBlockMessage() {
     return current + actions.join(" y ").replace(/^./, (letter) => letter.toUpperCase()) + " para ajustar tu cuenta.";
   }
   if (planUsage.remaining?.decks < 1) {
-    return "Alcanzaste las " + planUsage.limits.decks + " presentaciones de tu plan " + planUsage.plan + ".";
+    return "Alcanzaste las " + planUsage.limits.decks + " presentaciones de " + usageOwner + ".";
   }
   if (planUsage.remaining?.storageBytes < 1) {
-    return "Alcanzaste los " + storageLabel(planUsage.limits.storageBytes) + " de tu plan " + planUsage.plan + ". Elimina una presentación para liberar espacio.";
+    return "Alcanzaste los " + storageLabel(planUsage.limits.storageBytes) + " de " + usageOwner + ". Elimina una presentación para liberar espacio.";
   }
   return "";
 }
@@ -295,22 +312,23 @@ function replacementIssue(file, deck) {
 
 function renderPlanUsage() {
   if (!planUsage) return;
-  const plan = String(planUsage.plan || "FREE");
+  const business = planUsage.commercialBusiness;
+  const plan = business ? String(business.plan).toUpperCase() : String(planUsage.plan || "FREE");
   if (accountPlanBadge) {
-    const passActive = Boolean(planUsage.eventPass?.endsAt && new Date(planUsage.eventPass.endsAt).getTime() > Date.now());
+    const passActive = !business && Boolean(planUsage.eventPass?.endsAt && new Date(planUsage.eventPass.endsAt).getTime() > Date.now());
     accountPlanBadge.textContent = planLabel(plan) + (passActive ? " · 7 DÍAS" : "");
     accountPlanBadge.classList.toggle("is-free", plan === "FREE");
     accountPlanBadge.classList.toggle("is-speaker", plan === "SPEAKER");
     accountPlanBadge.classList.toggle("is-pro", plan === "SPEAKER_PRO");
   }
   if (planName) planName.textContent = planLabel(plan);
-  if (planUsageTitle) planUsageTitle.textContent = "Uso de tu plan " + planLabel(plan);
+  if (planUsageTitle) planUsageTitle.textContent = business ? "Uso de tu cuenta" : "Uso de tu plan " + planLabel(plan);
   if (planUsagePanel) planUsagePanel.setAttribute("aria-label", "Uso del plan " + plan);
   if (planDeckUsage) planDeckUsage.textContent = planUsage.usage.decks + " de " + planUsage.limits.decks;
   if (planStorageUsage) planStorageUsage.textContent = storageLabel(planUsage.usage.storageBytes) + " de " + storageLabel(planUsage.limits.storageBytes);
   if (planAudienceLimit) {
-    const audienceLimit = Math.max(0, Number(planUsage.limits.audience) || 0);
-    planAudienceLimit.closest(".plan-usage-metric-limit").hidden = audienceLimit === 500;
+    const audienceLimit = Math.max(0, Number(business?.connections ?? planUsage.limits.audience) || 0);
+    planAudienceLimit.closest(".plan-usage-metric-limit").hidden = !business && audienceLimit === 500;
     planAudienceLimit.textContent = "Hasta " + audienceLimit + " participantes simultáneos";
   }
   if (planPassStatus) {
@@ -328,7 +346,7 @@ function renderPlanUsage() {
     || Number(planUsage.usage?.storageBytes) >= Number(planUsage.limits?.storageBytes)
   );
   accountPlanBadge?.classList.toggle("is-limit", atLimit);
-  const billingAlert = Boolean(billingOpenButton) && planUsage.billingStatus === "past_due";
+  const billingAlert = billingActionsAvailable && planUsage.billingStatus === "past_due";
   planBadge?.classList.toggle("is-billing-alert", billingAlert);
   planBadge?.setAttribute("title", billingAlert ? "Pago pendiente: actualiza tu método de pago" : "Mi cuenta");
   accountPlanBadge?.setAttribute("aria-label", atLimit ? "Plan " + planLabel(plan) + ": límite alcanzado" : "Ver uso del plan " + planLabel(plan));
@@ -1273,7 +1291,11 @@ function openDeckModal(deck) {
     }
     renderDetailActions(detailDeck);
     document.dispatchEvent(new CustomEvent("immersa:deck-detail-open", {
-      detail: { deck: detailDeck, capabilities: detailParticipationAccess || planUsage?.capabilities || planUsage?.features || {} }
+      detail: {
+        deck: detailDeck,
+        capabilities: detailParticipationAccess || planUsage?.capabilities || planUsage?.features || {},
+        pingEnabled: deckPingEnabled()
+      }
     }));
   });
   window.setTimeout(() => closeDeckDetail?.focus(), 20);
@@ -1721,7 +1743,7 @@ function setPlanUsageOpen(open) {
 planBadge?.addEventListener("click", (event) => {
   if (planUsagePopover?.contains(event.target)) return;
   event.stopPropagation();
-  if (billingOpenButton && planUsage?.billingStatus === "past_due") {
+  if (billingActionsAvailable && planUsage?.billingStatus === "past_due") {
     setPlanUsageOpen(false);
     billingOpenButton.click();
     return;
@@ -1732,7 +1754,7 @@ planBadge?.addEventListener("keydown", (event) => {
   if (planUsagePopover?.contains(event.target)) return;
   if (event.key !== "Enter" && event.key !== " ") return;
   event.preventDefault();
-  if (billingOpenButton && planUsage?.billingStatus === "past_due") {
+  if (billingActionsAvailable && planUsage?.billingStatus === "past_due") {
     setPlanUsageOpen(false);
     billingOpenButton.click();
     return;

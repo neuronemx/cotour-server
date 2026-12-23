@@ -2,6 +2,7 @@
   const context = window.IMMERSA_ROLE_OPEN;
   const role = document.body.dataset.liveGuest ? "guest" : context?.role;
   if (!["guest", "stage", "screen", "speaker"].includes(role)) return;
+  const eventAudioIncluded = document.currentScript?.dataset.eventAudio === "included";
   const token = role === "guest" ? location.pathname.split("/").pop() : context.access_token;
   const socket = io("/live-guests", { auth: { role, token }, transports: ["websocket"], forceNew: true });
   const peers = new Map();
@@ -20,6 +21,7 @@
   let dialog;
   let overlay;
   let screenHost;
+  let eventAudioButton, eventAudioDialog;
   let message;
   let enter;
   let phaseLabel;
@@ -198,6 +200,8 @@
     }
     for (const peer of peers.values()) audioGain(peer);
     if (role === "screen") {
+      eventAudioButton.hidden = !(eventAudioIncluded || (socket.connected && state.streamActive === true));
+      if (eventAudioButton.hidden && eventAudioDialog.open) eventAudioDialog.close();
       if (audioUnlocked && state.phase !== "ended") screenMixer();
       const mediaOnScreen = document.querySelector(".audiovisual-screen-layer.is-video, .immersa-video-slide:not([hidden]), .immersa-youtube-slide:not([hidden])");
       const projecting = state.phase === "live" && Boolean(peers.get("program")?.ready) && !mediaOnScreen;
@@ -479,12 +483,13 @@
     screenHost.append(overlay);
     video = overlay.querySelector("video");
     video.addEventListener("resize", render);
-    const settings = document.createElement("button");
+    const settings = eventAudioButton = document.createElement("button");
     settings.className = "guest-event-audio";
     settings.textContent = "Audio del evento";
     settings.type = "button";
+    settings.hidden = true;
     screenHost.append(settings);
-    const audioDialog = document.createElement("dialog");
+    const audioDialog = eventAudioDialog = document.createElement("dialog");
     audioDialog.className = "guest-production";
     audioDialog.innerHTML = `<header><h2>Audio hacia el invitado</h2><button type="button" data-close>×</button></header>
       <p class="guest-note" data-source-note></p><label>Entrada del escenario<select data-input><option value="">Predeterminado</option></select></label>
@@ -492,18 +497,20 @@
       <p class="guest-note">La entrada de consola debe excluir la voz del invitado. Si ya incluye los medios de IMMERSA, desmarca la casilla para evitar duplicarlos. Los videos de YouTube requieren retorno de consola.</p>
       <button type="button" data-apply>Activar / actualizar entrada</button><p data-status aria-live="polite"></p>`;
     document.body.append(audioDialog);
-    settings.onclick = () => audioDialog.showModal();
+    settings.onclick = () => { if (!settings.hidden) audioDialog.showModal(); };
     audioDialog.querySelector("[data-close]").onclick = () => audioDialog.close();
     const eventInput = audioDialog.querySelector("[data-input]");
     screenInput = eventInput; screenApply = audioDialog.querySelector("[data-apply]"); screenSourceNote = audioDialog.querySelector("[data-source-note]");
     const includeMedia = audioDialog.querySelector("[data-media]");
     includeMedia.onchange = () => eventMixer?.setIncludeMedia(includeMedia.checked);
     audioDialog.querySelector("[data-apply]").onclick = async () => {
+      if (settings.hidden) return;
       const apply = audioDialog.querySelector("[data-apply]");
       const status = audioDialog.querySelector("[data-status]");
       apply.disabled = true;
       try {
         await initAudio();
+        if (settings.hidden) return;
         screenMixer();
         await eventMixer.setInput(eventInput.value);
         eventMixer.setIncludeMedia(includeMedia.checked);

@@ -2,7 +2,7 @@ const express = require("express");
 const multer = require("multer");
 const { constants: { MAX_LOGO_BYTES } } = require("../brand-mentions-api");
 const path = require("path");
-const { availableDemos, availableFullPlans, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
+const { availableDemos, availableFullPlans, catalogError, CONDITION_FIELDS, DEMO_FEATURES } = require("./catalog");
 const { validRoomProof } = require("./full-room");
 const { TEMPORARY_PERMISSION_FEATURES } = require("./temporary-permissions");
 
@@ -111,9 +111,12 @@ function createCommercialRouter({ repository, businessBenefits, temporaryPermiss
       return res.json({ decks: await Promise.all(ids.map(describeFullDeck)) });
     }));
     router.put(route + "/seat", ...admin, run(async (req, res) => {
+      if (req.body?.deckIds !== undefined) {
+        throw catalogError("Actualiza Comercial para asignar la licencia a la cuenta.");
+      }
       const { seat, changedDecks } = await businessBenefits.assignSeat({
         workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, assigneeWorkspaceId: req.body?.assigneeWorkspaceId,
-        deckIds: req.body?.deckIds, actor: req.accountContext.user.id
+        actor: req.accountContext.user.id
       });
       onBusinessSeatChange(changedDecks);
       return res.json({ seat });
@@ -130,22 +133,26 @@ function createCommercialRouter({ repository, businessBenefits, temporaryPermiss
       actor: req.accountContext.user.id
     }))));
     router.post(route + "/event", ...admin, run(async (req, res) => res.json(await businessBenefits.assign({
-      workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, deckId: req.body?.deckId, deckIds: req.body?.deckIds,
-      startsAt: req.body?.startsAt, endsAt: req.body?.endsAt, actor: req.accountContext.user.id, prepareDeck
+      workspaceId: req.params.workspaceId, startsOn: req.body?.startsOn, deckIds: req.body?.deckIds,
+      schedule: req.body || {}, actor: req.accountContext.user.id, prepareDeck
     }))));
     const fullPath = "/api/admin/commercial/full/:workspaceId";
     router.post(fullPath, ...admin, run(async (req, res) =>
       res.status(201).json(await businessBenefits.registerFullEvent({
         workspaceId: req.params.workspaceId, name: req.body?.name, planId: req.body?.planId, deckIds: req.body?.deckIds,
-        startsAt: req.body?.startsAt, endsAt: req.body?.endsAt, actor: req.accountContext.user.id, prepareDeck
+        schedule: req.body || {}, actor: req.accountContext.user.id, prepareDeck
       }))));
     router.put(fullPath + "/:id/schedule", ...admin, run(async (req, res) => {
-      const { startsAt, endsAt, expectedStartsAt, expectedEndsAt } = req.body || {};
+      const { startsAt, endsAt, eventDate, expectedStartsAt, expectedEndsAt } = req.body || {};
       const current = await businessBenefits.rescheduleFullRoom({
-        ...req.params, startsAt, endsAt, expectedStartsAt, expectedEndsAt
+        ...req.params, startsAt, endsAt, eventDate, expectedStartsAt, expectedEndsAt
       });
       publishFullSwitch(null, current);
-      return res.json({ startsAt: current.event_starts_at, endsAt: current.event_ends_at });
+      if (current.rehearsalUpdate) publishFullSwitch(current.previousRehearsal, current.rehearsalUpdate);
+      return res.json({
+        startsAt: current.event_starts_at, endsAt: current.event_ends_at,
+        ...(current.schedule ? { eventDate: current.schedule.event_date } : {})
+      });
     }));
     const preparationPath = "/api/account/commercial/full";
     router.get(preparationPath, requireAccount, run(async (req, res) => {
@@ -156,11 +163,12 @@ function createCommercialRouter({ repository, businessBenefits, temporaryPermiss
       return res.json({ events, decks: decks.filter((deck) => deck.ready) });
     }));
     router.put(preparationPath + "/:id/decks", requireAccount, run(async (req, res) => {
-      const { current, preparation } = await businessBenefits.prepareFullRoom({
+      const { current, preparation, rehearsal } = await businessBenefits.prepareFullRoom({
         workspaceId: req.accountContext.workspace.id, id: req.params.id, deckIds: req.body?.deckIds,
         initialDeckId: req.body?.initialDeckId, revision: req.body?.revision, prepareDeck
       });
       publishFullSwitch(null, current);
+      if (rehearsal) publishFullSwitch(null, rehearsal);
       return res.json(preparation);
     }));
     const roomPath = "/full/:id/:role/:proof";

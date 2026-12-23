@@ -18,6 +18,9 @@ test("a real event retains metrics and honors catalog overrides in frontend and 
   assert.equal(access.capabilities["polls.run"], false);
   assert.equal(access.capabilities.sponsors, false);
   assert.equal(access.features["floating-video"], true);
+  assert.equal(productFeatureAccess({ capabilities: {
+    "polls.run": false, "qna.run": false, "trivia.run": false, "raffles.run": false, "cards.ping": true
+  } }).features.interactions, true);
 });
 
 test("Beta MySQL issues a single annual event even when assignments race", {

@@ -1,5 +1,5 @@
 const { createHmac, randomBytes, timingSafeEqual } = require("node:crypto");
-const { baseCatalog, catalogError, demoSnapshot, validateCatalog } = require("./catalog");
+const { applyBusinessQuotaDefaults, baseCatalog, catalogError, demoSnapshot, validateCatalog } = require("./catalog");
 const { DEMO_PUBLISHED_DECK_ID } = require("../system-demo-deck");
 
 const DEMO_ACCESS_TOKEN = /^a_cd([a-f0-9]{32})([spba])([a-f0-9]{32})$/;
@@ -44,7 +44,8 @@ class CommercialRepository {
       if (revision !== null && revision !== 0) throw catalogError("No existe esa revisión.", 404);
       return { revision: 0, catalog: baseCatalog };
     }
-    return { revision: rows[0].revision, catalog: fromJson(rows[0].catalog) };
+    const catalog = fromJson(rows[0].catalog);
+    return { revision: rows[0].revision, catalog: revision === null ? applyBusinessQuotaDefaults(catalog) : catalog };
   }
 
   async revisions() {

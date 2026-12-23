@@ -12,4 +12,6 @@ iframe { position: absolute; inset: 0; border: 0; width: 100%; height: 100%; }
 #fullPresentation:fullscreen { width: 100%; height: 100%; background: #101124; }
 #fullPresentation:-webkit-full-screen { width: 100%; height: 100%; background: #101124; }
 #fullSwitchRetry { position: absolute; z-index: 1; right: 12px; bottom: 12px; padding: 8px 10px; border-radius: 8px; background: #101124; }
+#fullRehearsal { position: absolute; z-index: 1; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: none;
+  padding: 5px 12px; border-radius: 6px; background: #101124cc; color: white; font-weight: 600; }
 p { padding: 0 16px; }

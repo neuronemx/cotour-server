@@ -113,9 +113,9 @@ test('FREE can start and finish while its metrics capability remains disabled', 
   assert.deepEqual(h.commands, [['presentation:lifecycle:start'], ['presentation:lifecycle:finish']]);
 });
 
-test('FREE completion sends Público directly to the site and saves no completion or metrics record', () => {
+test('FREE completion shows the Público exit page without saving a completion or metrics record', () => {
   const completion = fs.readFileSync(path.join(root, 'public/shared/presentation-completion.js'), 'utf8');
-  for (const [role, destination] of Object.entries({ presenter: '/presentacion-finalizada', audience: 'https://www.immersalive.com/', screen: '/presentacion-finalizada' })) {
+  for (const [role, destination] of Object.entries({ presenter: '/presentacion-finalizada', audience: '/gracias-por-participar', screen: '/presentacion-finalizada' })) {
     const handlers = new Map(), removed = [], destinations = [], tasks = [];
     const ctx = vm.createContext({
       window: { sessionStorage: { setItem() { assert.fail('FREE must not store metrics'); }, removeItem: key => removed.push(key) }, location: { replace: value => destinations.push(value) }, setTimeout: fn => tasks.push(fn) },
