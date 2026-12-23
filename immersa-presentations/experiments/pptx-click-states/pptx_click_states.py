@@ -243,6 +243,80 @@ def write_package(parts, dest):
             z.writestr(key, data)
 
 
+def relpath_for(part):
+    return posixpath.join(posixpath.dirname(part), "_rels", posixpath.basename(part) + ".rels")
+
+
+def resolve_target(part, target):
+    return target.lstrip("/") if target.startswith("/") else posixpath.normpath(
+        posixpath.join(posixpath.dirname(part), target))
+
+
+def static_slide_numbers(root, number):
+    """Freeze text fields in the disposable render copy, not the source."""
+    fields = root.xpath(".//a:fld[@type='slidenum']", namespaces=NS)
+    for field in fields:
+        run = E.Element(q(A, "r"))
+        props = field.find("a:rPr", NS)
+        if props is not None:
+            run.append(copy.deepcopy(props))
+        E.SubElement(run, q(A, "t")).text = str(number)
+        field.getparent().replace(field, run)
+    return bool(fields)
+
+
+def freeze_layout_number(parts, types, slide_part, number, logical):
+    """Clone a numbered slide layout for one logical slide and reuse it for its states."""
+    slide_rel_name = relpath_for(slide_part)
+    if slide_rel_name not in parts:
+        return
+    slide_rels = parse(parts[slide_rel_name])
+    rel = next((r for r in slide_rels if r.get("Type", "").endswith("/slideLayout")), None)
+    if rel is None:
+        return
+    layout_part = resolve_target(slide_part, rel.get("Target"))
+    layout = parse(parts[layout_part])
+    if not static_slide_numbers(layout, number):
+        return
+    new_layout = posixpath.join(posixpath.dirname(layout_part), f"immersaLogicalLayout{logical}.xml")
+    if new_layout in parts:
+        raise ValueError("logical layout name collision")
+    layout_rel_name = relpath_for(layout_part)
+    layout_rels = parse(parts[layout_rel_name])
+    master_rel = next((r for r in layout_rels if r.get("Type", "").endswith("/slideMaster")), None)
+    if master_rel is None:
+        raise ValueError("numbered layout has no slide master")
+    master_part = resolve_target(layout_part, master_rel.get("Target"))
+    master = parse(parts[master_part])
+    master_rel_name = relpath_for(master_part)
+    master_rels = parse(parts[master_rel_name])
+    layout_list = master.find("p:sldLayoutIdLst", NS)
+    if layout_list is None:
+        raise ValueError("slide master has no layout list")
+    rid = f"rIdImmersaLogicalLayout{logical}"
+    if any(r.get("Id") == rid for r in master_rels):
+        raise ValueError("logical layout relationship collision")
+    # Slide layout IDs must be globally unique across slide masters.
+    layout_ids = []
+    for key, data in parts.items():
+        if key.startswith("ppt/slideMasters/") and key.endswith(".xml") and "/_rels/" not in key:
+            layout_ids.extend(int(i.get("id")) for i in parse(data).xpath(
+                "./p:sldLayoutIdLst/p:sldLayoutId", namespaces=NS))
+    E.SubElement(master_rels, q(REL, "Relationship"), Id=rid, Type=R + "/slideLayout",
+                 Target=posixpath.relpath(new_layout, posixpath.dirname(master_part)))
+    layout_id = E.SubElement(layout_list, q(P, "sldLayoutId"),
+                             id=str(max(layout_ids, default=2147483648) + 1))
+    layout_id.set(q(R, "id"), rid)
+    rel.set("Target", posixpath.relpath(new_layout, posixpath.dirname(slide_part)))
+    parts[slide_rel_name] = xml(slide_rels)
+    parts[new_layout] = xml(layout)
+    parts[relpath_for(new_layout)] = xml(layout_rels)
+    parts[master_part] = xml(master)
+    parts[master_rel_name] = xml(master_rels)
+    E.SubElement(types, q(CT, "Override"), PartName="/" + new_layout,
+                 ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml")
+
+
 def expand(source, dest):
     source, dest = Path(source), Path(dest)
     if source.resolve() == dest.resolve():
@@ -275,10 +349,17 @@ def expand(source, dest):
         output, warning = states(slide)
         if page + len(output) > MAX_STATES:
             raise ValueError("too many static states")
-        record = {"slide": len(manifest["slides"]) + 1, "states": [], "warning": warning}
-        if len(output) > 1:
+        logical = len(manifest["slides"]) + 1
+        record = {"slide": logical, "states": [], "warning": warning}
+        shifted = len(output) > 1 or page + 1 != logical
+        if shifted:
+            number = int(pres.get("firstSlideNum", "1")) + logical - 1
+            for state in output:
+                static_slide_numbers(state, number)
+            freeze_layout_number(parts, types, name, number, logical)
+        if len(output) > 1 or shifted:
             parts[name] = xml(output[0])
-        original_rel = posixpath.join(posixpath.dirname(name), "_rels", posixpath.basename(name) + ".rels")
+        original_rel = relpath_for(name)
         insert = slide_ids.index(item) + 1
         for step, state in enumerate(output):
             page += 1

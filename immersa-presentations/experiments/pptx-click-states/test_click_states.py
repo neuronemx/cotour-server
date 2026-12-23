@@ -1,11 +1,12 @@
 import hashlib
+import copy
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from pptx_click_states import NS, A, q, parse, states, expand, render
+from pptx_click_states import NS, A, q, parse, states, expand, render, xml, read_package, write_package
 from lxml import etree as E
 
 HERE = Path(__file__).parent
@@ -94,6 +95,36 @@ class ClickStatesTest(unittest.TestCase):
                 self.assertEqual(text(parse(z.read("ppt/slides/immersaState4.xml"))),["Nuestra estrategia","Conectar","Medir"])
             with self.assertRaises(ValueError):
                 expand(FIXTURE, FIXTURE)
+
+    def test_direct_and_layout_page_numbers_stay_logical(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            parts = read_package(FIXTURE)
+            source = parse(parts["ppt/slides/slide1.xml"])
+            number_shape = source.xpath(".//p:sp[p:nvSpPr/p:cNvPr[@id='2']]", namespaces=NS)[0]
+            run = number_shape.xpath(".//a:r", namespaces=NS)[0]
+            run.tag = q(A, "fld")
+            run.set("id", "{00000000-1234-1234-1234-123412341234}")
+            run.set("type", "slidenum")
+            parts["ppt/slides/slide1.xml"] = xml(source)
+            layout_name = "ppt/slideLayouts/slideLayout7.xml"
+            layout = parse(parts[layout_name])
+            layout.find("p:cSld/p:spTree", NS).append(copy.deepcopy(number_shape))
+            parts[layout_name] = xml(layout)
+            write_package(parts, tmp / "source.pptx")
+            m = expand(tmp / "source.pptx", tmp / "expanded.pptx")
+            self.assertEqual(m["pageCount"], 10)
+            with ZipFile(tmp / "expanded.pptx") as z:
+                for name in ("slide1.xml", "immersaState2.xml", "immersaState3.xml", "immersaState4.xml"):
+                    s = parse(z.read("ppt/slides/" + name))
+                    self.assertFalse(s.xpath(".//a:fld[@type='slidenum']", namespaces=NS))
+                    self.assertEqual(text(s)[0], "1")
+                    rel = z.read("ppt/slides/_rels/" + name + ".rels")
+                    self.assertIn(b"immersaLogicalLayout1.xml", rel)
+                for logical in range(1, 5):
+                    l = parse(z.read(f"ppt/slideLayouts/immersaLogicalLayout{logical}.xml"))
+                    self.assertFalse(l.xpath(".//a:fld[@type='slidenum']", namespaces=NS))
+                    self.assertIn(str(logical), text(l))
 
     @unittest.skipUnless((shutil.which("soffice") or shutil.which("libreoffice")) and shutil.which("pdftoppm"),"requires LibreOffice and pdftoppm")
     def test_real_rasterization(self):
