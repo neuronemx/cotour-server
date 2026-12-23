@@ -7,9 +7,10 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from pptx_click_states import NS, A, q, parse, states, expand, render, xml, read_package, write_package, optimize_gifs, prune_unused_layout_refs, R, REL
+from pptx_click_states import NS, A, P, q, parse, states, expand, render, xml, read_package, write_package, optimize_gifs, prune_unused_layout_refs, R, REL
 from lxml import etree as E
 from PIL import Image
+from mixed_fixture import build as build_mixed, variant
 
 HERE = Path(__file__).parent
 FIXTURE = HERE / "fixture.pptx"
@@ -47,6 +48,59 @@ class ClickStatesTest(unittest.TestCase):
         out, warning = states(s)
         self.assertEqual(out, [s])
         self.assertIn("entrance or exit", warning)
+
+    def test_varied_effects_have_same_visibility_endpoints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mixed = Path(tmp) / "mixed.pptx"
+            build_mixed(mixed)
+            with ZipFile(mixed) as z:
+                for i in (1, 2):
+                    s = parse(z.read(f"ppt/slides/slide{i}.xml"))
+                    out, warning = states(s)
+                    self.assertIsNone(warning)
+                    self.assertEqual([text(x) for x in out],
+                                     [text(x) for x in states(self.slide(i))[0]])
+                s = parse(z.read("ppt/slides/slide3.xml"))
+                out, warning = states(s, (12192000, 6858000))
+                self.assertIsNone(warning)
+                self.assertEqual(len(out), 2)
+                self.assertEqual(text(out[0]), text(out[1]))
+                coords = [int(x.xpath(".//p:sp[ p:nvSpPr/p:cNvPr/@id='2']/p:spPr/a:xfrm/a:off/@x", namespaces=NS)[0]) for x in out]
+                self.assertEqual(coords, [820000, 2039200])
+                self.assertEqual(states(s, (12192000, 6858000))[1], None)
+                s.xpath(".//p:animMotion", namespaces=NS)[0].set("path", "M 0 0 L (#ppt_x) 0 E")
+                self.assertIsNotNone(states(s, (12192000, 6858000))[1])
+            m = expand(mixed, Path(tmp) / "expanded.pptx")
+            self.assertEqual([len(x["states"]) for x in m["slides"]], [4,4,2,1])
+            self.assertEqual(m["pageCount"], 11)
+
+    def test_emphasis_only_clicks_ignored_and_simultaneous_reveals_kept(self):
+        s = self.slide(1)
+        effects = s.xpath(".//p:cTn[@presetClass]", namespaces=NS)
+        effects[1].set("presetClass", "emph")
+        variant(effects[1], "animRot", by="21600000")
+        out, warning = states(s)
+        self.assertIsNone(warning)
+        # The third shape is revealed on the emphasis click, the emphasized
+        # second shape remains visible until its exit.
+        self.assertEqual([text(x) for x in out], [
+            ["Nuestra estrategia","Interactuar"],
+            ["Nuestra estrategia","Conectar","Interactuar"],
+            ["Nuestra estrategia","Conectar","Interactuar","Medir"],
+            ["Nuestra estrategia","Conectar","Medir"]])
+        effects[3].set("presetClass", "emph")
+        variant(effects[3], "animScale")
+        out, warning = states(s)
+        self.assertIsNone(warning)
+        self.assertEqual(len(out), 3)
+
+    def test_nonvisual_behavior_is_not_normalized(self):
+        s = self.slide(1)
+        effect = s.xpath(".//p:cTn[@presetClass]", namespaces=NS)[0]
+        effect.find("p:childTnLst/p:set", NS).tag = q(P, "cmd")
+        out, warning = states(s)
+        self.assertEqual(out, [s])
+        self.assertIn("nonvisual", warning)
 
     def test_interactive_trigger_falls_back(self):
         s = self.slide(1)

@@ -1,7 +1,8 @@
 """Extract static per-click states from PPTX files.
 
-Standalone preprocessing script. Only simple main-sequence entrance/exit
-effects are supported. An unsupported slide is preserved as a static slide.
+Main-sequence entrances/exits are normalized to their visibility endpoints.
+Simple relative motion paths are normalized to their final position; emphasis
+is ignored. An unsupported slide is preserved as a static slide.
 """
 from __future__ import annotations
 
@@ -10,6 +11,8 @@ import copy
 import json
 import io
 import posixpath
+import re
+from decimal import Decimal, InvalidOperation
 import shutil
 import subprocess
 import tempfile
@@ -51,7 +54,8 @@ class Unsupported(ValueError):
 class Effect:
     shape: str
     paragraphs: tuple[int, int] | None
-    visible: bool
+    visible: bool | None
+    offset: tuple[int, int] | None = None
 
 
 def shapes(slide):
@@ -94,7 +98,126 @@ def effect_target(node):
     return next(iter(found))
 
 
-def click_groups(slide):
+VISUAL_BEHAVIORS = {"set", "anim", "animClr", "animEffect", "animMotion", "animRot", "animScale"}
+
+
+def visual_behaviors(node):
+    """Recognize visual OOXML primitives without executing animation formulas.
+
+    The enclosing preset class, not the individual primitive, determines
+    whether content enters or exits. A fly-in, for example, can use anim
+    position formulas rather than an animEffect visibility filter.
+    """
+    children = node.find("p:childTnLst", NS)
+    if children is None or not len(children):
+        raise Unsupported("missing animation behavior")
+    result = []
+    for child in children:
+        name = E.QName(child).localname
+        if child.tag == q(P, name) and name in VISUAL_BEHAVIORS and child.find("p:cBhvr", NS) is not None:
+            result.append(child)
+        elif child.tag in {q(P, "par"), q(P, "seq")}:
+            inner = child.find("p:cTn", NS)
+            if inner is None or inner.get("presetClass") or inner.get("nodeType") in {"clickEffect", "withEffect", "afterEffect"}:
+                raise Unsupported("nested independent animation")
+            result.extend(visual_behaviors(inner))
+        else:
+            raise Unsupported("unsupported nonvisual animation behavior")
+    return result
+
+
+def motion_offset(behavior, slide_size):
+    """Resolve bounded, numeric paths anchored at the shape's original position.
+
+    In a relative PowerPoint layout path beginning M 0 0, coordinates are
+    fractions of the slide dimensions. Closed paths return to the origin;
+    lowercase commands are successive offsets. Never evaluate PPT formulas,
+    guess locked/absolute paths, or pretend a path changes visibility.
+    """
+    path = behavior.get("path", "").strip()
+    if (not slide_size or behavior.get("pathEditMode", "relative") != "relative"
+            or behavior.get("origin", "parent") not in {"parent", "layout"}
+            or not path or len(path) > 16000
+            or behavior.get("rAng", "0") != "0"):
+        raise Unsupported("unrecognized relative motion path")
+    attrs = behavior.xpath("./p:cBhvr/p:attrNameLst/p:attrName/text()", namespaces=NS)
+    if attrs not in ([], ["ppt_x", "ppt_y"]):
+        raise Unsupported("unsupported motion attributes")
+    if any(child.tag != q(P, "cBhvr") for child in behavior):
+        raise Unsupported("additional motion properties")
+    token = r"[MLCZEmlcze]|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?"
+    tokens = []
+    pos = 0
+    for match in re.finditer(token, path):
+        if path[pos:match.start()].strip(" ,\t\r\n"):
+            raise Unsupported("unsupported motion path formula or command")
+        tokens.append(match.group())
+        pos = match.end()
+    if path[pos:].strip(" ,\t\r\n") or not tokens:
+        raise Unsupported("invalid motion path")
+    n = 0
+    x = y = Decimal(0)
+    started = False
+    try:
+        while n < len(tokens):
+            cmd = tokens[n]
+            n += 1
+            op = cmd.upper()
+            if op not in {"M", "L", "C", "Z", "E"}:
+                raise Unsupported("invalid motion command")
+            if op == "E":
+                if not started or n != len(tokens):
+                    raise Unsupported("invalid motion path end")
+                break
+            if op == "Z":
+                if not started:
+                    raise Unsupported("motion path must begin at the origin")
+                x = y = Decimal(0)
+                continue
+            count = 6 if op == "C" else 2
+            if n + count > len(tokens):
+                raise Unsupported("invalid motion path points")
+            raw = tokens[n:n + count]
+            if any(len(t) > 48 or re.search(r"[eE][+-]?[0-9]{4,}$", t) for t in raw):
+                raise Unsupported("motion coordinate precision out of range")
+            coords = [Decimal(t) for t in raw]
+            n += count
+            if any(not t.is_finite() or abs(t) > 100 for t in coords):
+                raise Unsupported("motion coordinates out of supported range")
+            if not started:
+                if op != "M" or coords != [0, 0]:
+                    raise Unsupported("motion path must begin at the shape origin")
+                started = True
+            elif op == "M":
+                raise Unsupported("multiple motion subpaths")
+            if cmd.islower():
+                x += coords[-2]
+                y += coords[-1]
+            else:
+                x, y = coords[-2:]
+            if abs(x) > 100 or abs(y) > 100:
+                raise Unsupported("motion endpoint out of supported range")
+    except (InvalidOperation, OverflowError) as exc:
+        raise Unsupported("invalid motion coordinates") from exc
+    if not started:
+        raise Unsupported("missing motion start")
+    return round(x * slide_size[0]), round(y * slide_size[1])
+
+
+def shape_offset(shape):
+    for path in ("p:spPr/a:xfrm/a:off", "p:grpSpPr/a:xfrm/a:off", "p:xfrm/a:off"):
+        off = shape.find(path, NS)
+        if off is not None:
+            try:
+                int(off.get("x"))
+                int(off.get("y"))
+            except (ValueError, TypeError) as exc:
+                raise Unsupported("invalid shape position") from exc
+            return off
+    raise Unsupported("motion requires a shape with explicit position")
+
+
+def click_groups(slide, slide_size=None):
     timing = slide.find("p:timing", NS)
     if timing is None:
         return []
@@ -112,33 +235,32 @@ def click_groups(slide):
     for node in nodes:
         kind = node.get("nodeType")
         preset = node.get("presetClass")
-        if preset not in {"entr", "exit"}:
-            raise Unsupported("effect is not entrance or exit")
-        # Require a concrete visibility/animation behavior and reject
-        # properties with persistent geometry or appearance changes.
-        lh = node.find("p:childTnLst", NS)
-        if lh is None or not list(lh):
-            raise Unsupported("missing animation behavior")
-        for behavior in lh:
-            name = E.QName(behavior).localname
-            if name not in {"set", "animEffect"}:
-                raise Unsupported("unsupported animation behavior")
-            if name == "set":
-                attrs = behavior.xpath("./p:cBhvr/p:attrNameLst/p:attrName/text()", namespaces=NS)
-                values = behavior.xpath("./p:to/p:strVal/@val", namespaces=NS)
-                if attrs != ["style.visibility"] or values != ["visible" if preset == "entr" else "hidden"]:
-                    raise Unsupported("unrecognized visibility change")
-            if name == "animEffect" and behavior.get("transition") != ("in" if preset == "entr" else "out"):
-                raise Unsupported("unrecognized animation transition")
-        # First release focuses on click-driven animations, not automatic
-        # on-load animations. With/After effects collapse to the same endpoint.
         if kind == "clickEffect":
             groups.append([])
         elif kind not in {"withEffect", "afterEffect"} or not groups:
             raise Unsupported("unsupported automatic animation before first click")
+        if preset not in {"entr", "exit", "emph", "path"}:
+            raise Unsupported("effect is not entrance or exit, emphasis or motion")
+        behaviors = visual_behaviors(node)
+        # Emphasis does not change what content is present. Keep any entrance
+        # or exit attached to that click, but drop emphasis-only clicks.
+        if preset == "emph":
+            continue
         sid, para = effect_target(node)
         if sid not in shape_map:
             raise Unsupported("target is not a top-level shape")
+        if preset == "path":
+            if para is not None or len(behaviors) != 1 or behaviors[0].tag != q(P, "animMotion"):
+                raise Unsupported("unsupported motion target or behavior")
+            shape_offset(shape_map[sid])
+            # Only held endpoints are supported. Auto-reversing paths end at
+            # the start, so they do not create a new visible state by default.
+            if (node.get("autoRev") in {"1", "true"} or
+                behaviors[0].xpath(".//p:cTn[@autoRev='1' or @autoRev='true' or @fill='remove']", namespaces=NS)
+                or node.get("fill") == "remove"):
+                continue
+            groups[-1].append(Effect(sid, None, None, motion_offset(behaviors[0], slide_size)))
+            continue
         if para:
             if para[0] < 0 or para[1] < para[0]:
                 raise Unsupported("invalid paragraph range")
@@ -158,12 +280,19 @@ def click_groups(slide):
         raise Unsupported("unrecognized timing behavior")
     if len(groups) >= MAX_STATES:
         raise Unsupported("too many clicks")
-    return groups
+    effective = [group for group in groups if group]
+    if not effective:
+        raise Unsupported("effect is not entrance or exit or a visible motion change")
+    return effective
 
 
-def snapshot(slide, visibility):
+def snapshot(slide, visibility, offsets=None):
     result = copy.deepcopy(slide)
     smap = shapes(result)
+    for sid, (dx, dy) in (offsets or {}).items():
+        off = shape_offset(smap[sid])
+        off.set("x", str(int(off.get("x")) + dx))
+        off.set("y", str(int(off.get("y")) + dy))
     for (sid, index), visible in visibility.items():
         if index is None and not visible:
             shape = smap[sid]
@@ -198,17 +327,21 @@ def snapshot(slide, visibility):
     return result
 
 
-def states(slide):
+def states(slide, slide_size=None):
     try:
-        groups = click_groups(slide)
+        groups = click_groups(slide, slide_size)
         if not groups:
             return [slide], None
         modes = {}
         visibility = {}
         expanded_groups = []
+        offsets = {}
         for group in groups:
             current = []
             for effect in group:
+                if effect.offset is not None:
+                    current.append(effect)
+                    continue
                 sid, para = effect.shape, effect.paragraphs
                 mode = para is not None
                 if sid in modes and modes[sid] != mode:
@@ -221,9 +354,13 @@ def states(slide):
             expanded_groups.append(current)
         output = [snapshot(slide, visibility)]
         for group in expanded_groups:
-            for key, visible in group:
-                visibility[key] = visible
-            output.append(snapshot(slide, visibility))
+            for change in group:
+                if isinstance(change, Effect):
+                    offsets[change.shape] = change.offset
+                else:
+                    key, visible = change
+                    visibility[key] = visible
+            output.append(snapshot(slide, visibility, offsets))
         return output, None
     except Unsupported as exc:
         return [slide], str(exc)
@@ -437,6 +574,8 @@ def expand(source, dest):
     manifest = {"schema": 1, "slides": []}
     page = 0
     original_order = list(slide_ids)
+    size = pres.find("p:sldSz", NS)
+    slide_size = (int(size.get("cx")), int(size.get("cy"))) if size is not None else None
     for item in original_order:
         rid = item.get(q(R, "id"))
         rel = refs[rid]
@@ -448,7 +587,7 @@ def expand(source, dest):
         # Hidden slide export is renderer-dependent; don't guess page offsets.
         if slide.get("show") in {"0", "false"}:
             raise ValueError("hidden slides not supported by this offline POC")
-        output, warning = states(slide)
+        output, warning = states(slide, slide_size)
         if page + len(output) > MAX_STATES:
             raise ValueError("too many static states")
         logical = len(manifest["slides"]) + 1
