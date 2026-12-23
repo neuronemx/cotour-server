@@ -1,4 +1,5 @@
 const { randomUUID } = require("node:crypto");
+const { officialSessionCondition } = require("../commercial/full-room");
 const { KnowledgeActivityError, TERMINAL_STATES } = require("../knowledge-activity-engine");
 
 function parseJson(value) {
@@ -408,6 +409,7 @@ class KnowledgeActivityRepository {
        FROM knowledge_activity_executions e
        INNER JOIN presentation_sessions ps ON ps.id = e.presentation_session_id
        WHERE ps.deck_id = ? AND ps.recording_started_at IS NOT NULL
+         AND ${officialSessionCondition("ps")}
        ORDER BY e.opened_at DESC, e.id DESC`,
       [String(deckId || "")]
     );

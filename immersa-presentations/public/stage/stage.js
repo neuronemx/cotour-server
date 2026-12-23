@@ -363,8 +363,10 @@ function updateSlideControls() {
   const displayIndex = slideCount ? currentSlideIndex + 1 : 0;
   current.textContent = displayIndex;
   total.textContent = slideCount || 0;
-  prevSlide.disabled = navigationLocked || !slideCount || currentSlideIndex <= 0;
-  nextSlide.disabled = navigationLocked || !slideCount || currentSlideIndex >= slideCount - 1;
+  const step = currentState?.presenterStepIndex || 0, count = currentState?.presenterStepCount || 1;
+  prevSlide.disabled = navigationLocked || !slideCount || (currentSlideIndex <= 0 && step <= 0);
+  nextSlide.disabled = navigationLocked || !slideCount || (currentSlideIndex >= slideCount - 1 && step >= count - 1);
+  current.title = count > 1 ? "Clic " + step + " / " + (count - 1) : "";
   stageThumbs?.querySelectorAll(".stage-thumb").forEach((button) => {
     button.disabled = navigationLocked;
   });
@@ -396,7 +398,9 @@ function render(state) {
   currentSlideIndex = index;
   renderedSlideIndex = index;
   const item = manifest.slides[index];
-  const src = stageAssetSrc(item);
+  const step = state.presenterStepIndex || 0;
+  const src = stageAssetSrc(window.ImmersaSlideSteps.asset(item, step));
+  if (step < (state.presenterStepCount || 1) - 1) window.ImmersaSlideTransitions?.preload([stageAssetSrc(window.ImmersaSlideSteps.asset(item, step + 1))]);
   if (changed && window.ImmersaSlideTransitions?.swap) window.ImmersaSlideTransitions.swap(slide, src, manifest.slideTransition, index - previousIndex);
   else slide.src = src;
   window.ImmersaSlideTransitions?.preload([index - 1, index + 1].filter((slideIndex) => manifest.slides[slideIndex]).map((slideIndex) => stageAssetSrc(manifest.slides[slideIndex])));
@@ -413,6 +417,14 @@ function updateOverlay(patch) {
   overlays = normalizeOverlayState({ ...overlays, ...patch });
   setToggles();
   socket.emit("overlay_update", { overlays });
+}
+
+function emitStageStep(direction) {
+  if (!manifest?.slides?.length || (currentState?.transmissionPaused && currentState?.transmissionPausedBy !== "stage")) return;
+  const now = Date.now();
+  if (now - lastStageCommandAt < STAGE_COMMAND_DEBOUNCE_MS) return;
+  lastStageCommandAt = now;
+  socket.emit(direction > 0 ? "slide_next" : "slide_prev", { visibleIndices: window.ImmersaVisibleSlideIndices?.() });
 }
 
 function emitStageSlide(targetIndex) {
@@ -706,8 +718,8 @@ function handleInteractionResults(results) {
   renderStageActionsPanel();
 }
 
-prevSlide.addEventListener("click", () => emitStageSlide(currentSlideIndex - 1));
-nextSlide.addEventListener("click", () => emitStageSlide(currentSlideIndex + 1));
+prevSlide.addEventListener("click", () => emitStageStep(-1));
+nextSlide.addEventListener("click", () => emitStageStep(1));
 reactionsToggle.addEventListener("change", () => updateOverlay({ reactionsOnScreen: reactionsToggle.checked, showReactions: reactionsToggle.checked }));
 qrToggle.addEventListener("change", () => {
   const audienceUrl = publicUrl();
@@ -742,8 +754,8 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (event.target.matches("input, textarea, select, button")) return;
-  if (event.key === "ArrowLeft") emitStageSlide(currentSlideIndex - 1);
-  if (event.key === "ArrowRight") emitStageSlide(currentSlideIndex + 1);
+  if (event.key === "ArrowLeft") emitStageStep(-1);
+  if (event.key === "ArrowRight") emitStageStep(1);
 });
 
 socket.on("presentation_state", (state) => { if (manifest) render(state); });
@@ -757,11 +769,18 @@ socket.on("interaction:show_results", () => { interactionResultsVisible = true; 
 socket.on("interaction:hide_results", () => { interactionResultsVisible = false; renderStageActionsPanel(); });
 socket.on("interaction:closed", () => { activeInteraction = null; interactionResults = null; interactionResultsVisible = false; clearSelectedInteraction(); renderStageActionsPanel(); returnInteractionsHome(); });
 
+socket.on("deck:commercial_access_changed", () => window.location.reload());
+socket.on("deck:slide_order_changed", () => window.location.reload());
+function getPresentationJoinPayload() {
+  if (!baseManifest) return {};
+  return { session: sessionId, deck: deckId, role: "stage", liveShopToken: roleOpenContext.access_token, slideRevision: baseManifest.slideRevision };
+}
+
 syncStageThumbsMode();
 loadDeck().then(async () => {
   const managedByEventHub = await loadEventStageControl();
   if (!managedByEventHub) syncPresentationLifecycleFeature(planAllows("metrics.basic"));
   initDrawingOverlay();
   updateDrawingMode();
-  socket.emit("join_presentation", { session: sessionId, deck: deckId, role: "stage" });
+  socket.emit("join_presentation", getPresentationJoinPayload());
 });

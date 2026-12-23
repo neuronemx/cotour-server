@@ -1,8 +1,12 @@
 import { betterAuth } from "better-auth";
+import { getOAuthState } from "better-auth/api";
+import referralConfig from "../referrals/config.js";
+import referralModule from "../referrals/repository.js";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import workspaceModule from "./workspace-repository.js";
 import profileModule from "./profile-repository.js";
 import accountActivationModule from "./account-activation-notifier.js";
+import liveShopConfig from "../live-shop-config.js";
 import downgradeNotifierModule from "./downgrade-notifier.js";
 
 const { WorkspaceRepository } = workspaceModule;
@@ -40,11 +44,16 @@ export function createBetterAuthOptions(options = {}) {
     throw new Error("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured together");
   }
 
-  const workspaces = options.workspaces || new WorkspaceRepository(database);
+  const workspaces = options.workspaces || new WorkspaceRepository(database, { env });
   const accountNotifier = options.accountNotifier || null;
+  const baseURL = readBaseUrl(env);
+  const referrals = options.referrals || (referralConfig.referralsEnabled(env) ? new referralModule.ReferralRepository(database) : null);
+  async function confirmReferral(user) {
+    await referrals.confirm(user.id).catch(error => console.error("[referrals] account confirmation", error.code || error.name));
+  }
   const authOptions = {
     appName: "IMMERSA",
-    baseURL: readBaseUrl(env),
+    baseURL,
     secret,
     database,
     advanced: {
@@ -54,6 +63,7 @@ export function createBetterAuthOptions(options = {}) {
     },
     emailAndPassword: {
       enabled: true,
+      ...(liveShopConfig.liveShopDemoEnabled(env) ? { disableSignUp: true } : {}),
       requireEmailVerification: true,
       ...(emailSender ? {
         sendResetPassword: async ({ user, url }) => emailSender({
@@ -69,6 +79,7 @@ export function createBetterAuthOptions(options = {}) {
         sendOnSignUp: true,
         sendOnSignIn: true,
         autoSignInAfterVerification: true,
+        ...(referrals ? { afterEmailVerification: confirmReferral } : {}),
         sendVerificationEmail: async ({ user, url }) => emailSender({
           kind: "email-verification",
           to: user.email,
@@ -85,7 +96,14 @@ export function createBetterAuthOptions(options = {}) {
     databaseHooks: {
       user: {
         create: {
-          after: async (user) => {
+          after: async (user, ctx) => {
+            if (referrals && ctx) {
+              const callbackURL = ctx.path === "/sign-up/email" ? ctx.body?.callbackURL
+                : ctx.path === "/callback/:id" ? (await getOAuthState())?.callbackURL : "";
+              const token = referralConfig.signupIntent(callbackURL, baseURL);
+              // Better Auth invokes this only for a user it actually created.
+              if (token) await referrals.attributeNewUser(user, token);
+            }
             await workspaces.ensurePersonalWorkspace(user);
           }
         }
@@ -108,7 +126,7 @@ export function createBetterAuthOptions(options = {}) {
 }
 
 export function createBetterAuthRuntime(options = {}) {
-  const workspaces = options.workspaces || new WorkspaceRepository(options.database);
+  const workspaces = options.workspaces || new WorkspaceRepository(options.database, { env: options.env, preserveImpact: options.preserveImpact });
   const profiles = options.profiles || new ProfileRepository(options.database);
   const accountNotifier = options.accountNotifier || new AccountActivationNotifier(options.database, {
     emailSender: options.emailSender,
@@ -129,7 +147,8 @@ export function createBetterAuthRuntime(options = {}) {
     accountNotifier,
     downgradeNotifier,
     capabilities: {
-      email: Boolean(options.emailSender),
+      email: Boolean(options.emailSender) || liveShopConfig.liveShopDemoEnabled(options.env),
+      ...(liveShopConfig.liveShopDemoEnabled(options.env) ? { passwordOnly: true } : {}),
       google: Boolean(String((options.env || process.env).GOOGLE_CLIENT_ID || "").trim())
     },
     handler: toNodeHandler(auth),

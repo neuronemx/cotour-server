@@ -1,8 +1,13 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { readDeckSlideOrder } = require('./deck-slide-order');
+const { DEMO_ACCESS_TOKEN, DEMO_PUBLIC_ID } = require('./commercial/repository');
+const { FULL_ACCESS_TOKEN, FULL_PUBLIC_ID } = require('./commercial/full-room');
+const { applyBusinessBrand } = require('./commercial/white-label');
 
 const ACCESS_TOKEN_PATTERN = /^a_[a-z0-9]{10}$/;
+const isAccessToken = (token) => ACCESS_TOKEN_PATTERN.test(token) || DEMO_ACCESS_TOKEN.test(token) || FULL_ACCESS_TOKEN.test(token);
 const PUBLIC_ID_PATTERN = /^p_[a-z0-9]+$/;
 const TOKEN_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const VALID_ROLES = new Set(['speaker', 'stage', 'audience', 'screen', 'viewer']);
@@ -85,7 +90,8 @@ async function findDeckManifestBySessionId(sessionId, deckDirs) {
       try {
         const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
         if (manifest.session_id !== sessionId) continue;
-        return { manifest, deck: publicDeckFromManifest(manifest, entry.name) };
+        const { manifest: ordered } = await readDeckSlideOrder(path.dirname(manifestPath), manifest);
+        return { manifest: ordered, deck: publicDeckFromManifest(ordered, entry.name) };
       } catch (error) {
         if (error.code !== 'ENOENT') console.warn('Skipping deck manifest', manifestPath, error.message);
       }
@@ -104,9 +110,8 @@ async function findDeckManifestByDeckId(deckId, deckDirs) {
   const normalizedDeckId = String(deckId || '').trim();
   if (!/^[a-z0-9][a-z0-9-]*$/i.test(normalizedDeckId)) return null;
   for (const rootDir of deckDirs) {
-    const manifestPath = path.join(rootDir, normalizedDeckId, 'manifest.json');
     try {
-      const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
+      const { manifest } = await readDeckSlideOrder(path.join(rootDir, normalizedDeckId));
       return { manifest, deck: publicDeckFromManifest(manifest, normalizedDeckId) };
     } catch (error) {
       if (error.code !== 'ENOENT') console.warn('Skipping deck manifest', manifestPath, error.message);
@@ -178,8 +183,9 @@ function presentationOpenResponse(accessLink, manifest, deck) {
   };
 }
 
-function findRelatedAccessLink(accessLinks, sessionId, role) {
-  return accessLinks.find((link) => link.session_id === sessionId && link.role === role && link.active !== false) || null;
+function findRelatedAccessLink(accessLinks, sessionId, role, privateRoleTokens) {
+  return accessLinks.find((link) => link.session_id === sessionId && link.role === role && link.active !== false
+    && !privateRoleTokens?.has(link.access_token)) || null;
 }
 
 function nextUniqueAccessToken(accessLinks) {
@@ -225,9 +231,11 @@ function absoluteUrl(req, pathname) {
 }
 
 function relatedRoleContext(req, accessLink, deck, relatedLinks = {}, featureAccess = {}) {
-  const publicPath = relatedLinks.audience?.public_id ? '/' + relatedLinks.audience.public_id : '';
-  const screenPath = relatedLinks.screen?.access_token ? '/screen/' + relatedLinks.screen.access_token : '';
-  const stagePath = relatedLinks.stage?.access_token ? '/stage/' + relatedLinks.stage.access_token : '';
+  const paths = accessLink.commercialFull?.roomPaths;
+  const publicPath = paths?.audience
+    || (relatedLinks.audience?.public_id ? '/' + relatedLinks.audience.public_id : '');
+  const screenPath = paths?.screen || (relatedLinks.screen?.access_token ? '/screen/' + relatedLinks.screen.access_token : '');
+  const stagePath = paths?.stage || (relatedLinks.stage?.access_token ? '/stage/' + relatedLinks.stage.access_token : '');
   return {
     access_token: accessLink.access_token,
     session: accessLink.session_id,
@@ -238,6 +246,16 @@ function relatedRoleContext(req, accessLink, deck, relatedLinks = {}, featureAcc
     demo_role: deck?.systemDemo?.role || "",
     plan: featureAccess.plan || "FREE",
     features: featureAccess.features || { interactions: false, metrics: false },
+    ...(accessLink.role === 'speaker' && featureAccess.temporaryMediaUntil
+      ? { temporaryMediaUntil: featureAccess.temporaryMediaUntil } : {}),
+    ...(accessLink.role === 'speaker' && featureAccess.temporaryFxUntil !== undefined
+      ? { temporaryFxUntil: featureAccess.temporaryFxUntil } : {}),
+    ...(featureAccess.commercialDemo ? { commercialDemo: featureAccess.commercialDemo } : {}),
+    ...(featureAccess.commercialEvent ? { commercialEvent: featureAccess.commercialEvent } : {}),
+    ...(featureAccess.commercialBusiness ? {
+      commercialBusiness: { plan: featureAccess.commercialBusiness.plan, connections: featureAccess.commercialBusiness.connections }
+    } : {}),
+    ...(accessLink.commercialFull ? { commercialFull: { roomId: accessLink.commercialFull.roomId } } : {}),
     presentation_session_id: accessLink.presentation_session_id || relatedLinks.screen?.presentation_session_id || '',
     public_id: relatedLinks.audience?.public_id || '',
     public_url: publicPath ? absoluteUrl(req, publicPath) : '',
@@ -256,6 +274,15 @@ function injectRoleContext(html, context) {
   const script = '<script>window.IMMERSA_ROLE_OPEN = ' + safeContext + ';</script>';
   if (html.includes('</head>')) return html.replace('</head>', '  ' + script + '\n</head>');
   return script + '\n' + html;
+}
+
+function preloadFullFirstSlide(res, accessLink, deckResult) {
+  if (!accessLink.commercialFull) return;
+  const source = deckResult.manifest.slides?.[0]?.src;
+  if (typeof source !== 'string' || !/^[a-z0-9][a-z0-9_./-]*\.(?:jpe?g|png|webp|svg)(?:\?[a-z0-9&=_.%+-]+)?$/i.test(source)
+    || source.split('/').includes('..')) return;
+  const deckPath = '/decks/' + encodeURIComponent(deckResult.deck.deckId) + '/';
+  res.append('Link', '<' + deckPath + source + '>; rel=preload; as=image');
 }
 
 function base64UrlEncode(value) {
@@ -334,18 +361,24 @@ function serializeCookie(name, value, req) {
   return parts.join('; ');
 }
 
-function injectPublicAudienceContext(html, accessLink, deck, presentationSessionId = '') {
+function injectPublicAudienceContext(html, accessLink, deck, presentationSessionId = '', welcome = false, registration = null) {
   const context = JSON.stringify({
     session: accessLink.session_id,
     deck: deck.deckId,
-    presentation_session_id: presentationSessionId
+    presentation_session_id: presentationSessionId,
+    ...(accessLink.commercialDemo ? { commercialDemo: { product: accessLink.commercialDemo.id, name: accessLink.commercialDemo.name } } : {}),
+    ...(accessLink.commercialFull ? {
+      public_url: accessLink.commercialFull.roomPaths.audience,
+      commercialFull: { welcomeKey: accessLink.commercialFull.welcomeKey }
+    } : {}),
+    ...(welcome ? { welcome: { title: deck.title, path: '/' + accessLink.public_id, registration } } : {})
   }).replace(/</g, '\\u003c');
   const script = '<script>window.IMMERSA_PUBLIC_OPEN = ' + context + ';</script>';
   if (html.includes('</head>')) return html.replace('</head>', '  ' + script + '\n</head>');
   return script + '\n' + html;
 }
 
-function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publicDir, startScreenExecution = null, resolveDeckFeatureAccess = null }) {
+function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publicDir, startScreenExecution = null, resolveDeckFeatureAccess = null, rolePageAssets = null, privateRoleTokens = null, audienceWelcome = false, audienceRegistration = null, decorateReferralPage = null, resolveCommercialDemo = null, resolveCommercialFull = null, resolveBusinessBrand = null }) {
   const storePath = path.join(dataDir, 'access-links.json');
   const deckDirs = [dataDecksDir, staticDecksDir];
   const audienceIndexPath = publicDir ? path.join(publicDir, 'audience', 'index.html') : null;
@@ -382,6 +415,12 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
   }
 
   async function findActiveAccessLink(accessToken) {
+    if (DEMO_ACCESS_TOKEN.test(accessToken)) {
+      return await resolveCommercialDemo?.(accessToken) || { status: 404, error: 'Demo link expired or not found' };
+    }
+    if (FULL_ACCESS_TOKEN.test(accessToken)) {
+      return await resolveCommercialFull?.(accessToken) || { status: 404, error: 'Full link expired or not found' };
+    }
     if (!ACCESS_TOKEN_PATTERN.test(accessToken)) return { status: 404, error: 'Access link not found' };
 
     const accessLinks = await loadAccessLinks(storePath);
@@ -391,8 +430,21 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     return { accessLink };
   }
 
+  async function resolveRoleLink(token, role) {
+    const { accessLink, error } = await findActiveAccessLink(token);
+    if (error || accessLink.role !== role) return null;
+    const deck = await findDeckForAccessLink(accessLink, deckDirs);
+    return deck ? { accessLink, deck } : null;
+  }
+
   async function findActivePublicAudienceLink(publicId) {
     if (!PUBLIC_ID_PATTERN.test(publicId)) return { status: 404, error: 'Public link not found' };
+    if (DEMO_PUBLIC_ID.test(publicId)) {
+      return await resolveCommercialDemo?.(publicId) || { status: 404, error: 'Demo link expired or not found' };
+    }
+    if (FULL_PUBLIC_ID.test(publicId)) {
+      return await resolveCommercialFull?.(publicId) || { status: 404, error: 'Full link expired or not found' };
+    }
 
     const accessLinks = await loadAccessLinks(storePath);
     const accessLink = accessLinks.find((link) => link.public_id === publicId);
@@ -401,6 +453,13 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     if (accessLink.role !== 'audience') return { status: 403, error: 'Public link role is not allowed' };
     if (accessLink.active === false) return { status: 403, error: 'Public link inactive' };
     return { accessLink };
+  }
+
+  async function resolvePublicAudienceLink(publicId) {
+    const { accessLink } = await findActivePublicAudienceLink(publicId);
+    if (!accessLink) return null;
+    const deck = await findDeckForAccessLink(accessLink, deckDirs);
+    return deck ? { accessLink, deck } : null;
   }
 
   async function createAccessLink(req, res) {
@@ -509,17 +568,18 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
   function openRole(requiredRole, route) {
     return async (req, res, next) => {
       const accessToken = String(req.params.access_token || '').trim();
-      if (!ACCESS_TOKEN_PATTERN.test(accessToken)) return next();
+      if (!isAccessToken(accessToken)) return next();
 
       try {
         const result = await findActiveAccessLink(accessToken);
         if (result.error) return res.status(result.status).json({ error: result.error });
         if (result.accessLink.role !== requiredRole) return res.status(403).json({ error: 'Role not allowed for this experience' });
 
-        const deck = await findDeckForAccessLink(result.accessLink, deckDirs);
+        const deckResult = await findDeckManifestForAccessLink(result.accessLink, deckDirs);
+        const deck = deckResult?.deck;
         if (!deck) return res.status(404).json({ error: 'Presentation not found' });
         const featureAccess = typeof resolveDeckFeatureAccess === 'function'
-          ? await resolveDeckFeatureAccess(deck.deckId)
+          ? await resolveDeckFeatureAccess(deck.deckId, result.accessLink)
           : { plan: 'DEMO', capabilities: { 'access.backstage': true }, features: { interactions: true, metrics: true } };
         if (requiredRole === 'stage' && featureAccess.capabilities?.['access.backstage'] !== true) {
           return res.status(403).json({
@@ -529,6 +589,24 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
           });
         }
 
+        if (result.accessLink.commercialDemo || result.accessLink.commercialFull) {
+          const html = await fs.promises.readFile(roleIndexPath(publicDir, route), 'utf8');
+          if (result.accessLink.commercialFull && requiredRole === 'screen' && startScreenExecution
+            && featureAccess.capabilities?.['metrics.basic'] === true) {
+            const execution = await startScreenExecution({
+              deckId: deck.deckId, sourceSessionId: result.accessLink.session_id, screenLinkId: result.accessLink.access_token
+            });
+            result.accessLink.presentation_session_id = execution?.presentationSessionId;
+          }
+          const context = relatedRoleContext(req, result.accessLink, deck, result.relatedLinks, featureAccess);
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Referrer-Policy', 'no-referrer');
+          preloadFullFirstSlide(res, result.accessLink, deckResult);
+          res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName(requiredRole), createRoleAccessValue({ accessLink: result.accessLink, deck, route }), req));
+          const assets = result.accessLink.commercialFull && rolePageAssets?.({ req, accessLink: result.accessLink, deck, featureAccess });
+          const page = injectRoleContext(html, context);
+          return res.type('html').send(assets ? page.replace('</body>', assets + '\n</body>') : page);
+        }
         const accessLinks = await loadAccessLinks(storePath);
         const activeAccessLink = await bindScreenExecution(result.accessLink, deck, accessLinks);
         const audienceResult = ensureAudienceAccessLink(accessLinks, result.accessLink.session_id);
@@ -539,21 +617,49 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
         if (audienceResult.changed) await saveAccessLinks(storePath, accessLinks);
         const relatedLinks = {
           audience: audienceResult.accessLink,
-          screen: findRelatedAccessLink(accessLinks, result.accessLink.session_id, 'screen'),
+          screen: findRelatedAccessLink(accessLinks, result.accessLink.session_id, 'screen', privateRoleTokens),
           stage: featureAccess.capabilities?.['access.backstage'] === true
-            ? findRelatedAccessLink(accessLinks, result.accessLink.session_id, 'stage')
+            ? findRelatedAccessLink(accessLinks, result.accessLink.session_id, 'stage', privateRoleTokens)
             : null
         };
         const html = await fs.promises.readFile(roleIndexPath(publicDir, route), 'utf8');
         const context = relatedRoleContext(req, activeAccessLink, deck, relatedLinks, featureAccess);
+        const assets = rolePageAssets?.({ req, accessLink: activeAccessLink, deck, featureAccess });
 
         res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName(requiredRole), createRoleAccessValue({ accessLink: activeAccessLink, deck, route }), req));
-        return res.type('html').send(injectRoleContext(html, context));
+        const decorated = ["speaker", "audience"].includes(requiredRole) && !featureAccess.eventHubStage
+          ? decorateReferralPage?.(html) || html : html;
+        const brand = await resolveBusinessBrand?.(featureAccess);
+        const page = applyBusinessBrand(injectRoleContext(decorated, context), brand);
+        if (assets || brand) {
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Referrer-Policy', 'no-referrer');
+        }
+        return res.type('html').send(assets ? page.replace('</body>', assets + '\n</body>') : page);
       } catch (error) {
         console.error('Unable to open role experience', error);
         return res.status(500).json({ error: 'Unable to open role experience' });
       }
     };
+  }
+
+  async function registerPublicAudience(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!audienceRegistration) return res.status(404).json({ error: 'Registro no disponible.' });
+    const publicId = String(req.params.public_id || '');
+    if (!PUBLIC_ID_PATTERN.test(publicId)) return res.status(404).json({ error: 'Enlace no encontrado.' });
+    try {
+      const result = await findActivePublicAudienceLink(publicId);
+      if (result.error) return res.status(result.status).json({ error: result.error });
+      if (result.accessLink.commercialDemo || (!audienceWelcome && !result.accessLink.commercialFull)) return res.sendStatus(404);
+      const deck = await findDeckForAccessLink(result.accessLink, deckDirs);
+      if (!deck) return res.status(404).json({ error: 'Presentación no encontrada.' });
+      const full = result.accessLink.commercialFull;
+      return res.json(await audienceRegistration.register(full?.registrationDeckId || deck.deckId, req.body || {}, full?.rehearsal ? full.roomId : undefined));
+    } catch (error) {
+      if (!error.statusCode) console.error('Unable to register audience', error);
+      return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'No se pudo guardar el registro.' });
+    }
   }
 
   async function openPublicAudience(req, res, next) {
@@ -564,15 +670,34 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
       const result = await findActivePublicAudienceLink(publicId);
       if (result.error) return res.status(result.status).json({ error: result.error });
 
-      const deck = await findDeckForAccessLink(result.accessLink, deckDirs);
+      const deckResult = await findDeckManifestForAccessLink(result.accessLink, deckDirs);
+      const deck = deckResult?.deck;
       if (!deck) return res.status(404).json({ error: 'Presentation not found' });
       if (!audienceIndexPath) return res.status(500).json({ error: 'Audience experience is not configured' });
 
+      if (result.accessLink.commercialDemo || result.accessLink.commercialFull) {
+        const html = await fs.promises.readFile(audienceIndexPath, 'utf8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        preloadFullFirstSlide(res, result.accessLink, deckResult);
+        res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName('audience'), createRoleAccessValue({ accessLink: result.accessLink, deck, route: 'audience' }), req));
+        const full = result.accessLink.commercialFull;
+        const registration = full && await audienceRegistration?.config(full.registrationDeckId);
+        return res.type('html').send(injectPublicAudienceContext(html, result.accessLink, deck, '', Boolean(full && (audienceWelcome || audienceRegistration)), registration));
+      }
       const accessLinks = await loadAccessLinks(storePath);
       const presentationSessionId = latestPresentationSessionId(accessLinks, result.accessLink.session_id);
+      const registration = audienceWelcome ? await audienceRegistration?.config(deck.deckId) : null;
       const html = await fs.promises.readFile(audienceIndexPath, 'utf8');
       res.setHeader('Set-Cookie', serializeCookie(roleAccessCookieName('audience'), createRoleAccessValue({ accessLink: result.accessLink, deck, route: 'audience' }), req));
-      return res.type('html').send(injectPublicAudienceContext(html, result.accessLink, deck, presentationSessionId));
+      res.setHeader('Cache-Control', 'no-store');
+      const featureAccess = decorateReferralPage || resolveBusinessBrand
+        ? await resolveDeckFeatureAccess?.(deck.deckId, result.accessLink) : null;
+      const page = !featureAccess?.eventHubStage ? decorateReferralPage?.(html) || html : html;
+      const brand = await resolveBusinessBrand?.(featureAccess);
+      if (brand) res.setHeader('Referrer-Policy', 'no-referrer');
+      const contextPage = injectPublicAudienceContext(page, result.accessLink, deck, presentationSessionId, audienceWelcome, registration);
+      return res.type('html').send(applyBusinessBrand(contextPage, brand));
     } catch (error) {
       console.error('Unable to open public audience link', error);
       return res.status(500).json({ error: 'Unable to open public audience link' });
@@ -613,7 +738,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     const roles = new Set(allowedRoles.map((role) => String(role || '').trim()).filter(Boolean));
     return async (req, res, next) => {
       const accessToken = String(req.params?.access_token || '').trim();
-      if (!ACCESS_TOKEN_PATTERN.test(accessToken)) return res.status(404).json({ error: 'Access link not found' });
+      if (!isAccessToken(accessToken)) return res.status(404).json({ error: 'Access link not found' });
 
       try {
         const result = await findActiveAccessLink(accessToken);
@@ -636,7 +761,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     return async (req, res, next) => {
       const deckId = String(req.params?.[deckParam] || '').trim();
       const headerToken = String(req.headers['x-immersa-access-token'] || '').trim();
-      if (ACCESS_TOKEN_PATTERN.test(headerToken)) {
+      if (isAccessToken(headerToken)) {
         try {
           const result = await findActiveAccessLink(headerToken);
           if (!result.error && roles.includes(result.accessLink.role)) {
@@ -682,7 +807,7 @@ function createAccessLinkHandlers({ dataDir, staticDecksDir, dataDecksDir, publi
     return link ? '/' + link.public_id : null;
   }
 
-  return { createAccessLink, createAccessLinkForDeck, resolveAccessLink, openPresentation, openRole, openPublicAudience, guardLegacyRoute, guardAccessRoles, guardDeckRoles, publicAudiencePathForDeck };
+  return { createAccessLink, createAccessLinkForDeck, resolveAccessLink, openPresentation, openRole, openPublicAudience, registerPublicAudience, guardLegacyRoute, guardAccessRoles, guardDeckRoles, publicAudiencePathForDeck, resolveRoleLink, resolvePublicAudienceLink };
 }
 
 module.exports = {

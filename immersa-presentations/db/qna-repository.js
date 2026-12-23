@@ -1,4 +1,5 @@
 const { randomUUID } = require("node:crypto");
+const { officialSessionCondition } = require("../commercial/full-room");
 
 const QNA_SUBMISSION_COOLDOWN_MS = 10_000;
 
@@ -48,6 +49,7 @@ class QnaRepository {
     if (!pool?.getConnection) throw new Error("A MySQL pool is required");
     this.pool = pool;
     this.createId = options.createId || randomUUID;
+    this.preserveImpact = options.preserveImpact;
     this.now = typeof options.now === "function" ? options.now : Date.now;
   }
 
@@ -393,6 +395,7 @@ class QnaRepository {
        LEFT JOIN qna_rounds r ON r.presentation_session_id = ps.id
        LEFT JOIN qna_questions q ON q.qna_round_id = r.id
        WHERE ps.deck_id = ? AND ps.recording_started_at IS NOT NULL
+         AND ${officialSessionCondition("ps")}
        GROUP BY ps.id, ps.recording_started_at, ps.ended_at
        ORDER BY ps.recording_started_at DESC, ps.id DESC`,
       [normalizedDeckId]
@@ -424,6 +427,7 @@ class QnaRepository {
        INNER JOIN qna_rounds r ON r.presentation_session_id = ps.id
        INNER JOIN qna_questions q ON q.qna_round_id = r.id
        WHERE ps.deck_id = ? AND ps.recording_started_at IS NOT NULL
+         AND ${officialSessionCondition("ps")}
        ORDER BY ps.recording_started_at, ps.id, r.round_number, q.created_at, q.id`,
       [normalizedDeckId]
     );
@@ -462,6 +466,7 @@ class QnaRepository {
         [normalizedDeckId]
       );
       const counts = countRows[0] || {};
+      await this.preserveImpact?.(connection, "sessionHistory", normalizedDeckId);
 
       if (!active) {
         await connection.execute("DELETE FROM presentation_sessions WHERE deck_id = ?", [normalizedDeckId]);

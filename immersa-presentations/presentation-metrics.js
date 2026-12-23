@@ -1,4 +1,5 @@
 const { createHash } = require("node:crypto");
+const { officialSessionCondition } = require("./commercial/full-room");
 
 function text(value) {
   return String(value || "").trim();
@@ -36,6 +37,16 @@ class PresentationMetricsRepository {
     return rows?.[0]?.id ? String(rows[0].id) : null;
   }
 
+  async hasLiveDeckSession(deckId) {
+    const [rows] = await this.pool.execute(
+      `SELECT id FROM presentation_sessions
+       WHERE deck_id = ? AND recording_started_at IS NOT NULL AND ended_at IS NULL
+       LIMIT 1`,
+      [text(deckId)]
+    );
+    return Boolean(rows?.length);
+  }
+
   async recordAudienceSnapshot({ presentationSessionId, audience = [], connectedCount = 0 }) {
     const sessionId = text(presentationSessionId);
     if (!sessionId) return;
@@ -49,9 +60,22 @@ class PresentationMetricsRepository {
         [...attendees].flatMap(([audienceId, locale]) => [sessionId, audienceId, locale])
       );
     }
+    for (const attendee of audience || []) {
+      if (!attendee?.audienceId || !attendee.name) continue;
+      await this.pool.execute(
+        `UPDATE presentation_session_attendance
+         SET display_name = ?, email = COALESCE(NULLIF(?, ''), email), phone = COALESCE(NULLIF(?, ''), phone),
+             company = COALESCE(NULLIF(?, ''), company), terms_url = COALESCE(?, terms_url),
+             terms_accepted_at = COALESCE(?, terms_accepted_at)
+         WHERE presentation_session_id = ? AND audience_id = ?`,
+        [String(attendee.name).slice(0, 120), attendee.email || "", attendee.phone || "", attendee.company || "",
+          attendee.termsUrl || null, attendee.termsAcceptedAt || null, sessionId, attendee.audienceId]
+      );
+    }
     await this.pool.execute(
       `UPDATE presentation_sessions
-       SET audience_peak_count = GREATEST(audience_peak_count, ?)
+       SET audience_peak_count = GREATEST(audience_peak_count, ?),
+           engagement_started_at = COALESCE(engagement_started_at, CURRENT_TIMESTAMP(3))
        WHERE id = ?`,
       [Math.max(Number(connectedCount) || 0, attendees.size), sessionId]
     );
@@ -85,6 +109,45 @@ class PresentationMetricsRepository {
        ON DUPLICATE KEY UPDATE reaction_count = GREATEST(reaction_count, VALUES(reaction_count))`,
       ["❤️", "👏", "🔥"].flatMap((emoji) => [text(presentationSessionId), text(collectorId), emoji, Math.max(0, Number(counts[emoji]) || 0)])
     );
+  }
+
+  async recordAudienceReactions({ presentationSessionId, collectorId, audience }) {
+    if (!audience.length) return;
+    const values = audience.flatMap(([audienceId, counts]) => Object.entries(counts).map(([emoji, count]) =>
+      [presentationSessionId, collectorId, audienceId, emoji, count]));
+    for (let offset = 0; offset < values.length; offset += 300) {
+      const batch = values.slice(offset, offset + 300);
+      await this.pool.execute(
+        `INSERT INTO presentation_audience_reactions
+           (presentation_session_id, collector_id, audience_id, emoji, reaction_count)
+         VALUES ${batch.map(() => "(?, ?, ?, ?, ?)").join(",")}
+         ON DUPLICATE KEY UPDATE reaction_count = GREATEST(reaction_count, VALUES(reaction_count))`, batch.flat()
+      );
+    }
+  }
+
+  async recordBannerEvent(context, mention, kind, eventId) {
+    const [sessions] = await this.pool.execute(
+      `SELECT id FROM presentation_sessions WHERE deck_id = ? AND source_session_id = ?
+       AND recording_started_at <= ? AND ended_at IS NULL ORDER BY recording_started_at DESC LIMIT 1`,
+      [context.deckId, context.sessionId, new Date(mention.shown_at)]
+    );
+    const id = sessions[0]?.id;
+    if (!id) return false;
+    await this.pool.execute(
+      `INSERT IGNORE INTO presentation_banner_views
+       (presentation_session_id, display_id, audience_id, brand_id, brand_name, target_url)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, mention.display_id, context.audienceId, mention.id, mention.name, mention.target_url]
+    );
+    if (kind === "click") {
+      await this.pool.execute(
+        `INSERT IGNORE INTO presentation_banner_clicks
+         (presentation_session_id, event_id, display_id, audience_id) VALUES (?, ?, ?, ?)`,
+        [id, eventId, mention.display_id, context.audienceId]
+      );
+    }
+    return true;
   }
 
   async recordPollSnapshot({ presentationSessionId, snapshot, closedAt = null }) {
@@ -128,7 +191,7 @@ class PresentationMetricsRepository {
     return this.recordPollSnapshot({ presentationSessionId, snapshot, closedAt });
   }
 
-  async listDeckSessions(deckId) {
+  async listDeckSessions(deckId, { includePulse = false, includeRehearsals = false } = {}) {
     const [sessionRows] = await this.pool.execute(
       `SELECT ps.id, ps.source_session_id, ps.recording_started_at, ps.ended_at,
               TIMESTAMPDIFF(SECOND, ps.recording_started_at, COALESCE(ps.ended_at, CURRENT_TIMESTAMP(3))) AS duration_seconds,
@@ -140,8 +203,12 @@ class PresentationMetricsRepository {
                WHERE psa.presentation_session_id = ps.id AND psa.locale = 'es') AS participant_count_es,
               (SELECT COUNT(*) FROM presentation_session_attendance psa
                WHERE psa.presentation_session_id = ps.id AND psa.locale = 'en') AS participant_count_en
+              ${includePulse ? `, EXISTS (
+                SELECT 1 FROM presentation_pulse_checkpoints pc WHERE pc.presentation_session_id = ps.id
+              ) AS has_pulse` : ""}
        FROM presentation_sessions ps
        WHERE ps.deck_id = ? AND ps.recording_started_at IS NOT NULL
+       ${includeRehearsals ? "" : "AND " + officialSessionCondition("ps")}
        ORDER BY ps.recording_started_at DESC, ps.id DESC
        LIMIT 100`,
       [text(deckId)]
@@ -149,6 +216,13 @@ class PresentationMetricsRepository {
     if (!sessionRows.length) return [];
     const sessionIds = sessionRows.map((row) => String(row.id));
     const placeholders = sessionIds.map(() => "?").join(",");
+    const [supplementRows] = await this.pool.execute(
+      `SELECT presentation_session_id, details FROM presentation_session_supplements
+       WHERE presentation_session_id IN (${placeholders})`, sessionIds
+    );
+    const supplements = new Map((supplementRows || []).map(row => [
+      String(row.presentation_session_id), typeof row.details === "string" ? JSON.parse(row.details) : row.details
+    ]));
     const [pollRows] = await this.pool.execute(
       `SELECT pe.id, pe.presentation_session_id, pe.interaction_id, pe.title, pe.prompt,
               pe.launched_at, pe.closed_at, po.option_id, po.label, po.sort_order,
@@ -218,7 +292,10 @@ class PresentationMetricsRepository {
       sourceSessionId: String(row.source_session_id),
       startedAt: row.recording_started_at,
       endedAt: row.ended_at,
-      durationSeconds: Number(row.duration_seconds || 0),
+      ...(includePulse ? { hasPulse: Number(row.has_pulse) === 1 } : {}),
+      durationSeconds: Number(supplements.get(String(row.id))?.durationSeconds || row.duration_seconds || 0),
+      recordedDurationSeconds: Number(row.duration_seconds || 0),
+      supplement: supplements.get(String(row.id)) || null,
       participants: {
         connected: Number(row.participant_count || 0),
         peak: Number(row.audience_peak_count || 0),
@@ -237,12 +314,12 @@ class PresentationMetricsRepository {
   }
 }
 
-function createPresentationMetricsHandlers(repository) {
+function createPresentationMetricsHandlers(repository, { includePulse = false } = {}) {
   return {
     async listDeckSessions(req, res) {
       try {
         res.set("Cache-Control", "no-store");
-        res.json({ sessions: await repository.listDeckSessions(req.params.deckId) });
+        res.json({ sessions: await repository.listDeckSessions(req.params.deckId, { includePulse }) });
       } catch (error) {
         console.error("Unable to load presentation metrics", error);
         res.status(500).json({ error: "No se pudieron cargar las métricas" });
