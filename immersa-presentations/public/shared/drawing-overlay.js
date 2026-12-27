@@ -46,6 +46,7 @@
     const root = options.root;
     const slide = options.slide;
     const getSlideIndex = options.getSlideIndex || (() => 0);
+    const getClipRect = options.getClipRect || (() => null);
     const emitStroke = options.emitStroke || (() => {});
     const color = options.color || DEFAULT_COLOR;
     const width = options.width || DEFAULT_WIDTH;
@@ -90,9 +91,14 @@
 
     function pointFromEvent(event) {
       const rect = getSlideRect(root, slide);
+      const rootRect = root.getBoundingClientRect();
+      const localX = event.clientX - rootRect.left;
+      const localY = event.clientY - rootRect.top;
+      const clip = getClipRect();
+      if (clip && (localX < clip.x || localX > clip.x + clip.width || localY < clip.y || localY > clip.y + clip.height)) return null;
       const point = {
-        x: (event.clientX - root.getBoundingClientRect().left - rect.left) / Math.max(1, rect.width),
-        y: (event.clientY - root.getBoundingClientRect().top - rect.top) / Math.max(1, rect.height)
+        x: (localX - rect.left) / Math.max(1, rect.width),
+        y: (localY - rect.top) / Math.max(1, rect.height)
       };
       if (point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) return null;
       return normalizePoint(point);
@@ -174,6 +180,12 @@
       const rect = getSlideRect(root, slide);
       const ratio = window.devicePixelRatio || 1;
       context.save();
+      const clip = getClipRect();
+      if (clip) {
+        const clipPath = new Path2D();
+        clipPath.rect(clip.x * ratio, clip.y * ratio, clip.width * ratio, clip.height * ratio);
+        context.clip(clipPath);
+      }
       context.globalAlpha = alpha * (typeof stroke.opacity === "number" ? stroke.opacity : opacity);
       context.lineCap = "round";
       context.lineJoin = "round";

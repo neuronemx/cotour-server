@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/shared/demo-plan-badge.css?v=4">
   <link rel="stylesheet" href="/shared/live-text-control.css?v=3">
   <link rel="stylesheet" href="/presenter/mobile-controls-tuning.css?v=1">
+  <link rel="stylesheet" href="/presenter/speaker-minimal.css?v=1">
   <link rel="stylesheet" href="/shared/interactions.css?v=6">
   <link rel="stylesheet" href="/shared/raffle-controller.css">
   <link rel="stylesheet" href="/shared/qna-controls.css?v=3">
@@ -45,6 +46,7 @@
         </div>
       </div>
       <div class="top-actions" aria-label="Estado y vista">
+        <button id="speakerMinimalToggle" class="speaker-mode-button" type="button">Modo mínimo</button>
         <button id="liveShopSpeakerToggle" class="live-shop-speaker-toggle" type="button" aria-expanded="false" aria-controls="liveShopSpeakerPanel" hidden>
           <span class="live-shop-speaker-dot" aria-hidden="true"></span><span class="live-shop-speaker-label">SHOP</span>
         </button>
@@ -88,6 +90,7 @@
           <button id="drawToggle" class="control-button muted-button drawing-button fx-btn" type="button" aria-pressed="false" title="Trazo vivo" aria-label="Trazo vivo">
             <span class="drawing-icon" aria-hidden="true"></span>
           </button>
+          <button id="speakerZoom" class="control-button muted-button fx-btn speaker-zoom-button" type="button" aria-pressed="false" title="Zoom en vivo. Arrastra la diapositiva para mover el encuadre." disabled>Zoom</button>
           <button id="timeToggle" class="control-button muted-button fx-btn time-toggle" type="button" aria-pressed="false" aria-expanded="false" title="Tiempo" aria-label="Tiempo"><img src="/presenter/timer.svg" alt=""></button>
           <button id="audiovisualToggle" class="control-button muted-button fx-btn audiovisual-toggle" type="button" aria-pressed="false" aria-expanded="false" title="Librería Immersa" aria-label="Librería Immersa">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 8 6-8 6Z"></path></svg>
@@ -164,7 +167,7 @@
   <script src="/shared/slide-confirm.js?v=2026122201"></script>
   <script src="/shared/interactions-shell.js?v=2026110701"></script>
   <script src="/shared/raffle-controller.js?v=3"></script>
-  <script src="/shared/drawing-overlay.js?v=2"></script>
+  <script src="/shared/drawing-overlay.js?v=3"></script>
   <script src="/shared/slide-loading.js?v=2"></script><script src="/shared/slide-transitions.js?v=4"></script>
   <script src="/shared/live-text-control.js?v=1"></script>
   <script src="/shared/qna-controls.js?v=4"></script>
@@ -173,6 +176,6 @@
   <script src="/shared/immersa-time.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <script src="/live-shop/speaker.js?v=7"></script>
-  <script src="/shared/slide-steps.js?v=1"></script><script src="/presenter/presenter.js?v=2026122302"></script>
+  <script src="/shared/slide-steps.js?v=1"></script><script src="/shared/slide-viewport.js?v=1"></script><script src="/presenter/presenter.js?v=2026122701"></script>
 </body>
 </html>

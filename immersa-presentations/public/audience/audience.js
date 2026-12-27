@@ -103,7 +103,21 @@ const raffleViewportRuntime = createRaffleViewportRuntime({ viewer, window, docu
 
 const viewport = document.getElementById("slideViewport");
 const slide = document.getElementById("slide");
-const resetZoom = attachImageZoom(viewport, slide, { onChange: () => drawingOverlay?.refresh() });
+let wasFollowingZoom = false;
+const slideViewport = window.ImmersaSlideViewport?.create({
+  socket, image: slide, getSlideIndex: () => currentSlideIndex,
+  onRemote: payload => { if (latestPresentationState) latestPresentationState.slideViewport = payload; },
+  onChange: ({ scale }) => {
+    const following = scale > 1;
+    if (following && !wasFollowingZoom) resetZoom();
+    wasFollowingZoom = following;
+    drawingOverlay?.refresh();
+  }
+});
+const resetZoom = attachImageZoom(viewport, slide, {
+  onChange: () => drawingOverlay?.refresh(),
+  isBlocked: () => Boolean(slideViewport?.view.scale > 1)
+});
 window.ImmersaSelfieAudience?.create({
   socket, viewport, download: document.getElementById("cardDownload"), attachImageZoom
 });
@@ -316,7 +330,7 @@ function applyLiveMessage(overlays = {}) {
   }
   liveMessage.classList.toggle("hidden", !visible);
 }
-function render(state) { const index = state.liveSlideIndex ?? state.slideIndex; const nextIndex = Math.max(0, Math.min(index, manifest.slides.length - 1)); const previousIndex = currentSlideIndex; const changed = nextIndex !== previousIndex; if (changed) resetZoom(); currentSlideIndex = nextIndex; currentStepIndex = state.liveStepIndex || 0; const item = manifest.slides[currentSlideIndex]; const src = slideUrl(currentSlideIndex, currentStepIndex); if (changed && window.ImmersaSlideTransitions?.swap) window.ImmersaSlideTransitions.swap(slide, src, manifest.slideTransition, nextIndex - previousIndex); else slide.src = src; window.ImmersaSlideTransitions?.preload([currentSlideIndex - 1, currentSlideIndex + 1].filter((slideIndex) => manifest.slides[slideIndex]).map(i => slideUrl(i))); applySlideOrientation(item, src); window.ImmersaDemoPlanBadge?.update(viewport, item, manifest); applyLiveMessage(state.overlays || {}); drawingOverlay?.refresh(); }
+function render(state) { const index = state.liveSlideIndex ?? state.slideIndex; const nextIndex = Math.max(0, Math.min(index, manifest.slides.length - 1)); const previousIndex = currentSlideIndex; const changed = nextIndex !== previousIndex; if (changed) resetZoom(); currentSlideIndex = nextIndex; currentStepIndex = state.liveStepIndex || 0; slideViewport?.sync(state.slideViewport); const item = manifest.slides[currentSlideIndex]; const src = slideUrl(currentSlideIndex, currentStepIndex); if (changed && window.ImmersaSlideTransitions?.swap) window.ImmersaSlideTransitions.swap(slide, src, manifest.slideTransition, nextIndex - previousIndex); else slide.src = src; window.ImmersaSlideTransitions?.preload([currentSlideIndex - 1, currentSlideIndex + 1].filter((slideIndex) => manifest.slides[slideIndex]).map(i => slideUrl(i))); applySlideOrientation(item, src); window.ImmersaDemoPlanBadge?.update(viewport, item, manifest); applyLiveMessage(state.overlays || {}); drawingOverlay?.refresh(); }
 function popReaction(emoji) { const node = document.createElement("span"); node.className = "reaction"; node.textContent = emoji; node.style.left = Math.round(15 + Math.random() * 70) + "vw"; document.getElementById("reactions").appendChild(node); setTimeout(() => node.remove(), 2700); }
 function takeSnapshot() {
   const slideIndex = currentSlideIndex;
@@ -338,7 +352,7 @@ function takeSnapshot() {
 }
 function distance(a, b) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
 function center(a, b) { return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }; }
-function attachImageZoom(surface, image, { onChange, doubleTapScale = 1 } = {}) {
+function attachImageZoom(surface, image, { onChange, doubleTapScale = 1, isBlocked = () => false } = {}) {
   const pointers = new Map();
   let zoom = 1;
   let panX = 0;
@@ -363,7 +377,7 @@ function attachImageZoom(surface, image, { onChange, doubleTapScale = 1 } = {}) 
   }
 
   surface.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || image.hidden) return;
+    if (event.button !== 0 || image.hidden || isBlocked()) return;
     event.stopPropagation();
     surface.setPointerCapture(event.pointerId);
     tapStart = pointers.size ? null : event;
@@ -528,7 +542,7 @@ function joinAudience() {
   const payload = getPresentationJoinPayload();
   if (payload.role && socket.connected) socket.emit("join_presentation", payload);
 }
-function initDrawingOverlay() { if (drawingOverlay || !window.ImmersaDrawingOverlay) return; drawingOverlay = window.ImmersaDrawingOverlay.create({ root: viewport, slide, getSlideIndex: () => currentSlideIndex, zIndex: 2 }); }
+function initDrawingOverlay() { if (drawingOverlay || !window.ImmersaDrawingOverlay) return; drawingOverlay = window.ImmersaDrawingOverlay.create({ root: viewport, slide, getSlideIndex: () => currentSlideIndex, getClipRect: () => slideViewport?.clipRect(), zIndex: 2 }); }
 function ensureInteractionCard() { if (interactionCard) return interactionCard; interactionCard = document.createElement("section"); interactionCard.className = "interaction-card interaction-hidden"; interactionCard.setAttribute("aria-label", "Interacción activa"); viewer.appendChild(interactionCard); return interactionCard; }
 function pollForAudience(interaction) {
   return window.ImmersaPollLocale?.resolve(interaction, currentLocale) || interaction;

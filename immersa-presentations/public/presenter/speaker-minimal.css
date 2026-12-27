@@ -1,0 +1,71 @@
+.speaker-mode-button {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid rgba(255,255,255,.22);
+  border-radius: 999px;
+  background: #121824;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.speaker-zoom-button {
+  width: auto !important;
+  min-width: 44px !important;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+.speaker-zoom-button[aria-pressed="true"] {
+  color: #9bf5e6;
+  border-color: #68d8cc;
+}
+
+.stream-area.is-live-zoom:not(.is-drawing) { touch-action: none; cursor: grab; }
+.stream-area.is-live-zoom:not(.is-drawing):active { cursor: grabbing; }
+
+.presenter-shell.is-speaker-minimal :is(
+  .speaker-brand-row, #speakerPulse, .slide-status, .links-panel, .interaction-panel,
+  .interaction-slide-scrim, .audiovisual-panel, .time-panel
+),
+.presenter-shell.is-speaker-minimal .top-actions > :not(#speakerMinimalToggle),
+.presenter-shell.is-speaker-minimal .fx-module > :not(#drawToggle, #speakerZoom) {
+  display: none !important;
+}
+
+.presenter-shell.is-speaker-minimal .thumbs {
+  position: static;
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 0;
+  padding: 3px;
+  grid-auto-columns: 174px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.presenter-shell.is-speaker-minimal .nav-button {
+  min-width: 56px;
+  min-height: 52px;
+}
+.presenter-shell.is-speaker-minimal .nav-cluster { bottom: 12px; }
+
+@media (max-width: 760px) {
+  .presenter-shell.is-speaker-minimal .thumbs { grid-auto-columns: max(114px, 39vw); }
+}
+@media (max-width: 390px), (max-height: 640px) {
+  .presenter-shell.is-speaker-minimal .thumbs { grid-auto-columns: 147px; }
+}
+@media (orientation: portrait) and (max-width: 760px) {
+  .presenter-shell.is-speaker-minimal .thumbs { grid-auto-columns: max(192px, 57vw); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .presenter-shell.is-speaker-minimal .thumbs { grid-auto-columns: 186px; }
+}

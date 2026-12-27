@@ -81,6 +81,36 @@ const presenterQrPattern = document.getElementById("presenterQrPattern");
 const presenterQrUrl = document.getElementById("presenterQrUrl");
 let renderedPresenterQrUrl = "";
 const drawToggle = document.getElementById("drawToggle");
+const speakerMinimalToggle = document.getElementById("speakerMinimalToggle");
+const zoomButton = document.getElementById("speakerZoom");
+const slideViewport = window.ImmersaSlideViewport?.create({
+  socket, image: slide, getSlideIndex: () => currentSlideIndex,
+  onRemote: payload => { if (currentState) currentState.slideViewport = payload; },
+  onChange: ({ scale }) => {
+    const active = scale > 1;
+    streamArea.classList.toggle("is-live-zoom", active);
+    zoomButton?.setAttribute("aria-pressed", String(active));
+    if (zoomButton) zoomButton.textContent = active ? "Volver a 1×" : "Zoom";
+    drawingOverlay?.refresh();
+  }
+});
+const canShareSlideViewport = () => socket.connected && Boolean(currentState && manifest?.slides?.[currentSlideIndex])
+  && Boolean(roleOpenContext.access_token) && !currentState.transmissionPaused && currentState.liveSlideIndex === currentSlideIndex;
+const slideViewportControls = zoomButton && slideViewport && window.ImmersaSlideViewport.attachControls({
+  surface: streamArea, image: slide, button: zoomButton, viewport: slideViewport,
+  canShare: canShareSlideViewport, isDrawing: () => drawingMode,
+  publish: (view) => {
+    if (!canShareSlideViewport()) return;
+    const payload = { ...view, slideIndex: currentSlideIndex };
+    currentState.slideViewport = payload;
+    socket.emit("slide:viewport", payload);
+  },
+  beforeZoom: () => {
+    if (!drawingMode) return;
+    drawingMode = false;
+    updateDrawingMode();
+  }
+});
 const liveTextToggle = document.getElementById("liveTextToggle");
 const interactionToggle = document.getElementById("interactionToggle");
 const audiovisualToggle = document.getElementById("audiovisualToggle");
@@ -210,6 +240,16 @@ function setThumbsPanelOpen(open) {
   thumbsToggle.setAttribute("aria-label", thumbsToggle.title);
 }
 function closeThumbsPanel() { setThumbsPanelOpen(false); }
+function setSpeakerMinimal(enabled) {
+  presenterShell.classList.toggle("is-speaker-minimal", enabled);
+  speakerMinimalToggle.textContent = enabled ? "Vista completa" : "Modo mínimo";
+  if (!enabled) return;
+  closeThumbsPanel();
+  hidePrompter();
+  closeImmersaTimePanel();
+  audiovisualPanel?.classList.remove("is-open");
+  syncAudiovisualToggle();
+}
 function toggleThumbsPanel() { setThumbsPanelOpen(!presenterShell?.classList.contains("thumbs-panel-open")); }
 function syncThumbsPanelMode() { if (!isCompactLandscape()) closeThumbsPanel(); }
 async function toggleFullscreen() {
@@ -868,9 +908,9 @@ function videoThumbMark(index) { const gradientId = "immersa-video-gradient-" + 
 function applySlideOrientation(container, item, src) { const portrait = item?.orientation === "portrait"; container.classList.toggle("portrait-slide", portrait); if (portrait) container.style.setProperty("--slide-bg", "url('" + src.replace(/'/g, "%27") + "')"); else container.style.removeProperty("--slide-bg"); }
 function presenterNavigationLocked(state = currentState) { return Boolean(state?.transmissionPaused && state?.transmissionPausedBy !== "presenter"); }
 function renderThumbs() { thumbs.innerHTML = ""; manifest.slides.forEach((item, index) => { const slideNumber = index + 1; const hasVideo = videoSlideIds.has(slideIdentity(item, index)); const button = document.createElement("button"); button.type = "button"; button.className = "thumb" + (hasVideo ? " has-video" : ""); button.setAttribute("aria-label", "Ir a lámina " + slideNumber + (item.title ? ": " + item.title : "") + (hasVideo ? " · contiene video" : "")); button.title = (item.title ? "Lámina " + slideNumber + " · " + item.title : "Lámina " + slideNumber) + (hasVideo ? " · Video" : ""); button.innerHTML = '<span class="thumb-number">' + slideNumber + '</span><img alt="" src="' + assetSrc(item, "thumb") + '">' + (hasVideo ? videoThumbMark(index) : ""); button.addEventListener("click", () => { if (presenterNavigationLocked()) return; socket.emit("slide_go", { slideIndex: index }); closeThumbsPanel(); }); thumbs.appendChild(button); }); }
-function render(state) { currentState = state; const nextLocale = state.operationalLocale === 'en' && englishManifest ? 'en' : 'es'; if (nextLocale !== operationalLocale) { operationalLocale = nextLocale; window.ImmersaI18n?.setLocale(operationalLocale); manifest = operationalLocale === 'en' ? { ...baseManifest, slides: englishManifest.slides } : baseManifest; renderThumbs(); hidePrompter(); } const index = state.presenterSlideIndex ?? state.slideIndex; const previousIndex = currentSlideIndex; const changed = index !== previousIndex; currentSlideIndex = index; const item = manifest.slides[index]; const step = state.presenterStepIndex || 0; const stepCount = state.presenterStepCount || window.ImmersaSlideSteps.count(item); const src = slideSrc(index, step); if (changed && window.ImmersaSlideTransitions?.swap) window.ImmersaSlideTransitions.swap(slide, src, manifest.slideTransition, index - previousIndex); else slide.src = src; window.ImmersaSlideTransitions?.preload([index - 1, index + 1].filter((slideIndex) => manifest.slides[slideIndex]).map(i => slideSrc(i))); applySlideOrientation(streamArea, item, src); window.ImmersaDemoPlanBadge?.update(streamArea, item, manifest); drawingOverlay?.refresh(); current.textContent = index + 1; audience.textContent = state.audienceCount || 0; playPause.innerHTML = state.transmissionPaused ? playIcon : pauseIcon; playPause.classList.toggle("is-paused", state.transmissionPaused); playPause.title = window.ImmersaI18n?.t(state.transmissionPaused ? 'live.resume' : 'live.pause') || (state.transmissionPaused ? 'Reanudar transmisión' : 'Pausar transmisión'); playPause.setAttribute("aria-label", playPause.title); const navigationLocked = presenterNavigationLocked(state); prevSlide.disabled = navigationLocked || (index <= 0 && step <= 0); nextSlide.disabled = navigationLocked || (index >= manifest.slides.length - 1 && step >= stepCount - 1); current.title = stepCount > 1 ? "Clic " + step + " / " + (stepCount - 1) : ""; if (step < stepCount - 1) window.ImmersaSlideTransitions?.preload([slideSrc(index, step + 1)]); updateAudienceQrButton(state); renderPresenterQr(state); updateReactionToggle(state); liveTextControl?.sync(state.overlays || {}); document.querySelectorAll(".thumb").forEach((node, i) => { node.disabled = navigationLocked; node.classList.toggle("active", i === index); node.classList.toggle("live", i === state.liveSlideIndex); }); }
+function render(state) { currentState = state; const nextLocale = state.operationalLocale === 'en' && englishManifest ? 'en' : 'es'; if (nextLocale !== operationalLocale) { operationalLocale = nextLocale; window.ImmersaI18n?.setLocale(operationalLocale); manifest = operationalLocale === 'en' ? { ...baseManifest, slides: englishManifest.slides } : baseManifest; renderThumbs(); hidePrompter(); } const index = state.presenterSlideIndex ?? state.slideIndex; const previousIndex = currentSlideIndex; const changed = index !== previousIndex; currentSlideIndex = index; if (changed || state.transmissionPaused) slideViewportControls?.clear(); slideViewport?.sync(state.slideViewport); if (zoomButton) zoomButton.disabled = !canShareSlideViewport(); const item = manifest.slides[index]; const step = state.presenterStepIndex || 0; const stepCount = state.presenterStepCount || window.ImmersaSlideSteps.count(item); const src = slideSrc(index, step); if (changed && window.ImmersaSlideTransitions?.swap) window.ImmersaSlideTransitions.swap(slide, src, manifest.slideTransition, index - previousIndex); else slide.src = src; window.ImmersaSlideTransitions?.preload([index - 1, index + 1].filter((slideIndex) => manifest.slides[slideIndex]).map(i => slideSrc(i))); applySlideOrientation(streamArea, item, src); window.ImmersaDemoPlanBadge?.update(streamArea, item, manifest); drawingOverlay?.refresh(); current.textContent = index + 1; audience.textContent = state.audienceCount || 0; playPause.innerHTML = state.transmissionPaused ? playIcon : pauseIcon; playPause.classList.toggle("is-paused", state.transmissionPaused); playPause.title = window.ImmersaI18n?.t(state.transmissionPaused ? 'live.resume' : 'live.pause') || (state.transmissionPaused ? 'Reanudar transmisión' : 'Pausar transmisión'); playPause.setAttribute("aria-label", playPause.title); const navigationLocked = presenterNavigationLocked(state); prevSlide.disabled = navigationLocked || (index <= 0 && step <= 0); nextSlide.disabled = navigationLocked || (index >= manifest.slides.length - 1 && step >= stepCount - 1); current.title = stepCount > 1 ? "Clic " + step + " / " + (stepCount - 1) : ""; if (step < stepCount - 1) window.ImmersaSlideTransitions?.preload([slideSrc(index, step + 1)]); updateAudienceQrButton(state); renderPresenterQr(state); updateReactionToggle(state); liveTextControl?.sync(state.overlays || {}); document.querySelectorAll(".thumb").forEach((node, i) => { node.disabled = navigationLocked; node.classList.toggle("active", i === index); node.classList.toggle("live", i === state.liveSlideIndex); }); }
 function updateDrawingMode() { if (!drawToggle) return; drawToggle.classList.toggle("is-active", drawingMode); drawToggle.classList.toggle("active", drawingMode); drawToggle.setAttribute("aria-pressed", String(drawingMode)); drawToggle.title = drawingMode ? "Desactivar dibujo" : "Dibujar sobre slide"; streamArea.classList.toggle("is-drawing", drawingMode); drawingOverlay?.setInteractive(drawingMode); }
-function initDrawingOverlay() { if (drawingOverlay || !window.ImmersaDrawingOverlay) return; drawingOverlay = window.ImmersaDrawingOverlay.create({ root: streamArea, slide, getSlideIndex: () => currentSlideIndex, emitStroke: (stroke) => socket.emit("drawing_stroke", stroke), zIndex: 2 }); drawingOverlay.setInteractive(drawingMode); }
+function initDrawingOverlay() { if (drawingOverlay || !window.ImmersaDrawingOverlay) return; drawingOverlay = window.ImmersaDrawingOverlay.create({ root: streamArea, slide, getSlideIndex: () => currentSlideIndex, getClipRect: () => slideViewport?.clipRect(), emitStroke: (stroke) => socket.emit("drawing_stroke", stroke), zIndex: 2 }); drawingOverlay.setInteractive(drawingMode); }
 function ensureInteractionPanel() {
   if (interactionPanel) return interactionPanel;
   interactionPanel = document.createElement("section");
@@ -1119,9 +1159,17 @@ function renderInteractionPanel() {
 }
 prevSlide.addEventListener("click", () => { if (!presenterNavigationLocked()) socket.emit("slide_prev"); });
 nextSlide.addEventListener("click", () => { if (!presenterNavigationLocked()) socket.emit("slide_next"); });
+if (speakerMinimalToggle) {
+  try { setSpeakerMinimal(sessionStorage.getItem("immersa:speaker-minimal") === "true"); } catch (_error) {}
+  speakerMinimalToggle.addEventListener("click", () => {
+    const enabled = !presenterShell.classList.contains("is-speaker-minimal");
+    setSpeakerMinimal(enabled);
+    try { sessionStorage.setItem("immersa:speaker-minimal", String(enabled)); } catch (_error) {}
+  });
+}
 playPause.addEventListener("click", () => socket.emit(currentState?.transmissionPaused ? "transmission_play" : "transmission_pause"));
 audienceQr.addEventListener("click", () => publishAudienceQr(!audienceQrVisible(currentState)));
-if (drawToggle) drawToggle.addEventListener("click", () => { drawingMode = !drawingMode; if(drawingMode)hidePrompter(); updateDrawingMode(); });
+if (drawToggle) drawToggle.addEventListener("click", () => { drawingMode = !drawingMode; if(drawingMode) { hidePrompter(); slideViewportControls?.clear(); } updateDrawingMode(); });
 if (audiovisualToggle) audiovisualToggle.addEventListener("click", toggleAudiovisualPanel);
 if (timeToggle) timeToggle.addEventListener("click", toggleImmersaTimePanel);
 if (speakerTimer) speakerTimer.addEventListener("click", toggleSpeakerTimer);

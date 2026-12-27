@@ -1,4 +1,5 @@
 const slideSteps = require('./public/shared/slide-steps');
+const slideViewport = require('./public/shared/slide-viewport');
 const { SessionDataRepository } = require("./session-data");
 const { createSessionDataHandlers } = require("./session-export");
 const { AudienceRegistrationRepository, registrationHandlers } = require("./audience-registration");
@@ -394,6 +395,8 @@ const presentationLifecycleRuntime = lifecyclePool
         return { ok: true };
       },
       afterFinish: async (context, state) => {
+        const liveSession = getSessionByRoomKey(context.roomKey);
+        if (liveSession) liveSession.slideViewport = null;
         finishPulse(context.roomKey);
         liveShopRuntime.resetSession(context);
         await liveGuests?.endSession(context);
@@ -488,6 +491,8 @@ const nonRecordingLifecycleRuntime = createNonRecordingLifecycle({
   io, getRoleRoomKey,
   getSession: ({ deckId, sourceSessionId }) => getSessionByRoomKey(getRoomKey(sourceSessionId, deckId)),
   onFinish: async context => {
+    const liveSession = getSessionByRoomKey(context.roomKey);
+    if (liveSession) liveSession.slideViewport = null;
     finishPulse(context.roomKey);
     brandMentionRuntime.stop(context.roomKey);
     selfieRuntime.resetSession(context);
@@ -1328,7 +1333,10 @@ function clampSlide(session, slideIndex) {
 }
 
 async function refreshSessionDeck(session, deckId = session.deckId) {
-  if (deckId && session.deckId !== deckId) session.deckId = normalizeDeckId(deckId);
+  if (deckId && session.deckId !== deckId) {
+    session.deckId = normalizeDeckId(deckId);
+    session.slideViewport = null;
+  }
   let slideCount;
   try {
     const deckDir = await findDeckDir(session.deckId);
@@ -1346,10 +1354,15 @@ async function refreshSessionDeck(session, deckId = session.deckId) {
   session.slideCount = slideCount;
   session.presenterSlideIndex = clampSlide(session, session.presenterSlideIndex);
   session.slideIndex = session.presenterSlideIndex;
-  session.liveSlideIndex = clampSlide(session, session.liveSlideIndex);
+  setLiveSlideIndex(session, clampSlide(session, session.liveSlideIndex));
   session.presenterStepIndex = slideSteps.clamp(session.presenterStepIndex, session.slideStepCounts[session.presenterSlideIndex] || 1);
   session.liveStepIndex = slideSteps.clamp(session.liveStepIndex, session.slideStepCounts[session.liveSlideIndex] || 1);
   return slideCount;
+}
+
+function setLiveSlideIndex(session, index) {
+  if (session.liveSlideIndex !== index) session.slideViewport = null;
+  session.liveSlideIndex = index;
 }
 
 function publicState(session) {
@@ -1358,6 +1371,7 @@ function publicState(session) {
     slideIndex: session.slideIndex,
     presenterSlideIndex: session.presenterSlideIndex,
     liveSlideIndex: session.liveSlideIndex,
+    slideViewport: session.slideViewport || null,
     presenterStepIndex: session.presenterStepIndex || 0,
     liveStepIndex: session.liveStepIndex || 0,
     presenterStepCount: session.slideStepCounts?.[session.presenterSlideIndex] || 1,
@@ -1453,6 +1467,7 @@ async function shutdownInactiveSession(roomKey, session, now = Date.now()) {
     session.slideIndex = 0;
     session.presenterSlideIndex = 0;
     session.liveSlideIndex = 0;
+    session.slideViewport = null;
     session.presenterStepIndex = session.liveStepIndex = 0;
     session.transmissionPaused = false;
     session.transmissionPausedBy = null;
@@ -1513,7 +1528,7 @@ async function setPresenterSlide(roomKey, session, nextIndex, options = {}) {
     session.presenterStepIndex = target.step;
     session.slideIndex = target.index;
     if (!session.transmissionPaused) {
-      session.liveSlideIndex = target.index;
+      setLiveSlideIndex(session, target.index);
       session.liveStepIndex = target.step;
     }
     return true;
@@ -3112,6 +3127,7 @@ io.on("connection", (socket) => {
   let currentSessionId = null;
   let currentDeckId = null;
   let currentRoleToken = "";
+  let viewportAuthorization;
   let currentAudienceId = null;
   let currentFeatureAccess = featureAccessForPlan("FREE");
   let currentBusinessAccessVersion;
@@ -3321,6 +3337,7 @@ io.on("connection", (socket) => {
       session.presenterSlideIndex = 0;
       session.slideIndex = 0;
       session.liveSlideIndex = 0;
+      session.slideViewport = null;
       session.presenterStepIndex = session.liveStepIndex = 0;
     }
     touchSession(currentRoomKey);
@@ -3786,10 +3803,34 @@ io.on("connection", (socket) => {
     if (!session) return;
     session.transmissionPaused = false;
     session.transmissionPausedBy = null;
-    session.liveSlideIndex = session.presenterSlideIndex;
+    setLiveSlideIndex(session, session.presenterSlideIndex);
     session.liveStepIndex = session.presenterStepIndex;
     session.slideIndex = session.presenterSlideIndex;
     emitState(currentRoomKey, session);
+  });
+
+  socket.on("slide:viewport", async (payload) => {
+    if (currentRole !== "presenter" || !currentRoomKey || !currentRoleToken) return;
+    const roomKey = currentRoomKey;
+    const token = currentRoleToken;
+    const session = getSessionByRoomKey(roomKey);
+    const view = slideViewport.normalize(payload);
+    if (!view || !session || session.transmissionPaused || payload.slideIndex !== session.liveSlideIndex) return;
+    try {
+      if (viewportAuthorization?.token !== token) {
+        viewportAuthorization = { token, link: accessLinkHandlers.resolveRoleLink(token, "speaker") };
+      }
+      const resolved = await viewportAuthorization.link;
+      if (!socket.connected || currentRoomKey !== roomKey || currentRole !== "presenter" || currentRoleToken !== token
+        || resolved?.deck.deckId !== session.deckId || resolved?.accessLink.session_id !== session.sessionId
+        || session.transmissionPaused || payload.slideIndex !== session.liveSlideIndex) return;
+      const viewport = { ...view, slideIndex: session.liveSlideIndex };
+      session.slideViewport = view.scale > 1 ? viewport : null;
+      socket.to(roomKey).emit("slide:viewport", viewport);
+    } catch (error) {
+      viewportAuthorization = null;
+      console.error("Unable to authorize live slide viewport", error);
+    }
   });
 
   socket.on("slide_next", async (payload) => {

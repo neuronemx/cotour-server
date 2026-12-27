@@ -41,6 +41,11 @@ let activeAudienceUrl = audienceUrl;
 let overlays = normalizeOverlayState();
 let currentSlideIndex = 0;
 let drawingOverlay = null;
+const slideViewport = window.ImmersaSlideViewport?.create({
+  socket, image: slide, getSlideIndex: () => currentSlideIndex,
+  onRemote: payload => { if (pendingPresentationState) pendingPresentationState.slideViewport = payload; },
+  onChange: () => drawingOverlay?.refresh()
+});
 let interactionOverlay = null;
 let lastInteractionResults = null;
 let audiovisualState = { audio: { resource: null, status: "stopped" }, video: { resource: null, status: "stopped" } };
@@ -697,6 +702,7 @@ function render(state) {
   const previousIndex = currentSlideIndex;
   const changed = index !== previousIndex;
   currentSlideIndex = index;
+  slideViewport?.sync(state.slideViewport);
   const src = "/decks/" + encodeURIComponent(deckId) + "/" + (operationalLocale === 'en' ? 'locales/en/' : '') + String(window.ImmersaSlideSteps.asset(item, state.liveStepIndex).src).replace(/^\/+/, "");
   slide.dataset.presentationSlideIndex = String(index);
   slide.dataset.presentationSlideSource = src;
@@ -718,7 +724,7 @@ function popReaction(emoji) {
   reactions.appendChild(node);
   setTimeout(() => node.remove(), 3100);
 }
-function initDrawingOverlay() { if (drawingOverlay || !window.ImmersaDrawingOverlay) return; drawingOverlay = window.ImmersaDrawingOverlay.create({ root: screenRoot, slide, getSlideIndex: () => currentSlideIndex, zIndex: 2 }); }
+function initDrawingOverlay() { if (drawingOverlay || !window.ImmersaDrawingOverlay) return; drawingOverlay = window.ImmersaDrawingOverlay.create({ root: screenRoot, slide, getSlideIndex: () => currentSlideIndex, getClipRect: () => slideViewport?.clipRect(), zIndex: 2 }); }
 function ensureInteractionOverlay() { if (interactionOverlay) return interactionOverlay; interactionOverlay = document.createElement("section"); interactionOverlay.className = "interaction-results-overlay interaction-hidden"; interactionOverlay.setAttribute("aria-label", "Resultados de interacción"); screenRoot.appendChild(interactionOverlay); return interactionOverlay; }
 function renderResultRows(results) { return '<div class="interaction-results-list">' + results.options.map((option) => '<div class="interaction-result-row"><div class="interaction-result-label"><span>' + option.label + '</span><strong>' + option.percentage + '%</strong></div><div class="interaction-result-bar"><span style="width:' + option.percentage + '%"></span></div></div>').join("") + '</div>'; }
 function showInteractionResults(results) { if (!results) return; lastInteractionResults = results; const labels = results.en?.options || {}; const translated = operationalLocale === 'en' && results.en?.prompt?.trim() && results.options?.every((option) => String(labels[option.id] || '').trim()); const display = translated ? { ...results, title: 'Poll', prompt: results.en.prompt, options: results.options.map((option) => ({ ...option, label: labels[option.id] })) } : results; const overlay = ensureInteractionOverlay(); overlay.classList.remove("interaction-hidden"); overlay.innerHTML = '<h2>' + (display.title || 'Resultados') + '</h2><p>' + (display.prompt || '') + '</p>' + renderResultRows(display); syncScreenFocus(); }
