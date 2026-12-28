@@ -90,4 +90,5 @@ window.ImmersaLiveShopSpeaker = function (socket) {
     toggle.hidden = true;
     setOpen(false);
   });
+  return () => setOpen(false);
 };

@@ -71,6 +71,8 @@
   width: 22px;
   height: 22px;
   color: #fff;
+  fill: currentColor;
+  stroke: none;
 }
 
 .top-actions .referral-speaker:not([hidden]) {
@@ -227,9 +229,9 @@
 
 .presenter-shell.is-speaker-minimal :is(
   .speaker-brand-row, .slide-status, .links-panel, .interaction-panel,
-  .interaction-slide-scrim, .audiovisual-panel, .time-panel
+  .interaction-slide-scrim, .audiovisual-panel, .time-panel, .live-shop-speaker-panel
 ),
-.presenter-shell.is-speaker-minimal .top-actions > :not(.speaker-mode-button, .fullscreen-button, .referral-speaker, .referral-speaker-status, #liveShopSpeakerToggle),
+.presenter-shell.is-speaker-minimal .top-actions > :not(.speaker-mode-button, .fullscreen-button, .audience-stat),
 .presenter-shell.is-speaker-minimal .speaker-tools-toggle,
 .presenter-shell.is-speaker-minimal .speaker-tools-panel > :not(#drawToggle, #speakerZoom) {
   display: none !important;

@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/shared/demo-plan-badge.css?v=4">
   <link rel="stylesheet" href="/shared/live-text-control.css?v=3">
   <link rel="stylesheet" href="/presenter/mobile-controls-tuning.css?v=1">
-  <link rel="stylesheet" href="/presenter/speaker-minimal.css?v=7">
+  <link rel="stylesheet" href="/presenter/speaker-minimal.css?v=8">
   <link rel="stylesheet" href="/shared/interactions.css?v=6">
   <link rel="stylesheet" href="/shared/raffle-controller.css">
   <link rel="stylesheet" href="/shared/qna-controls.css?v=3">
@@ -51,8 +51,17 @@
             <span class="live-shop-speaker-dot" aria-hidden="true"></span><span class="live-shop-speaker-label">SHOP</span>
           </button>
           <button id="speakerMinimalToggle" class="floating-action speaker-mode-button" type="button" aria-pressed="false" aria-label="Modo mínimo" title="Modo mínimo">
-            <svg class="speaker-mode-ppt" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 4h20M4 4h16v13H4zM11 8l2.5 2.5L11 13M8 21l4-4 4 4"></path></svg>
-            <svg class="speaker-mode-controls" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="1"></rect><path d="M9 7v5m0 4v1m6-10v1m0 4v5"></path><circle cx="9" cy="14" r="2"></circle><circle cx="15" cy="10" r="2"></circle></svg>
+            <svg class="speaker-mode-ppt" viewBox="0 0 512 512" aria-hidden="true" focusable="false">
+              <g transform="translate(1 1)">
+                <path d="M511,33.133H263.533v-25.6C263.533,2.413,260.12-1,255-1s-8.533,3.413-8.533,8.533v25.6H-1v358.4h235.52l-104.96,104.96 c-3.413,3.413-3.413,8.533,0,11.947c1.707,1.707,3.413,2.56,5.973,2.56s4.267-0.853,5.973-2.56l104.96-104.96v81.92 c0,5.12,3.413,8.533,8.533,8.533s8.533-3.413,8.533-8.533v-81.92l104.96,104.96c1.707,1.707,3.413,2.56,5.973,2.56 s4.267-0.853,5.973-2.56c3.413-3.413,3.413-8.533,0-11.947l-104.96-104.96H511V33.133z M493.933,374.467H16.067V50.2h477.867 V374.467z"></path>
+                <path d="M165.4,102.253c-2.56,1.707-4.267,4.267-4.267,7.68v204.8c0,3.413,1.707,5.973,4.267,7.68 c1.707,0.853,2.56,0.853,4.267,0.853s3.413,0,4.267-0.853l170.667-102.4c2.56-1.707,4.267-4.267,4.267-7.68 s-1.707-5.973-4.267-7.68l-170.667-102.4C171.373,100.547,167.96,100.547,165.4,102.253z M178.2,125.293l145.92,87.04 L178.2,300.227V125.293z"></path>
+              </g>
+            </svg>
+            <svg class="speaker-mode-controls" viewBox="0 0 255.511 255.511" aria-hidden="true" focusable="false">
+              <path d="M34.674,185.63V20.717c0-3.008-2.431-5.439-5.439-5.439s-5.439,2.431-5.439,5.439v164.907 C10.274,188.186,0,200.049,0,214.31c0,16.116,13.114,29.235,29.235,29.235S58.47,230.426,58.47,214.31 C58.47,200.054,48.196,188.186,34.674,185.63z M29.235,232.672c-10.122,0-18.357-8.24-18.357-18.357 c0-10.122,8.235-18.357,18.357-18.357s18.357,8.235,18.357,18.357S39.357,232.672,29.235,232.672z"></path>
+              <path d="M226.276,11.966c-16.116,0-29.235,13.114-29.235,29.235c0,14.256,10.274,26.124,23.796,28.68 v164.912c0,3.002,2.437,5.439,5.439,5.439c3.008,0,5.439-2.437,5.439-5.439V69.881c13.522-2.562,23.796-14.424,23.796-28.68 C255.511,25.08,242.403,11.966,226.276,11.966z M226.276,59.558c-10.117,0-18.357-8.235-18.357-18.357s8.24-18.357,18.357-18.357 c10.122,0,18.357,8.235,18.357,18.357S236.398,59.558,226.276,59.558z"></path>
+              <path d="M132.12,97.419V20.717c0-3.008-2.431-5.439-5.439-5.439c-3.002,0-5.439,2.431-5.439,5.439v76.702 c-13.522,2.562-23.796,14.424-23.796,28.68s10.274,26.124,23.796,28.68v76.702c0,3.008,2.437,5.439,5.439,5.439 c3.008,0,5.439-2.431,5.439-5.439v-76.696c13.522-2.562,23.796-14.424,23.796-28.68S145.647,99.981,132.12,97.419z M132.12,143.542c-1.724,0.544-3.525,0.914-5.439,0.914c-1.904,0-3.709-0.37-5.439-0.914c-7.452-2.339-12.918-9.23-12.918-17.443 s5.466-15.104,12.918-17.443c1.73-0.544,3.535-0.914,5.439-0.914c1.915,0,3.715,0.37,5.439,0.914 c7.457,2.339,12.918,9.23,12.918,17.443S139.577,141.209,132.12,143.542z"></path>
+            </svg>
           </button>
           <div class="audience-stat" aria-label="Audiencia conectada"><span class="live-dot" aria-hidden="true"></span><span id="audience">0</span><img class="audience-people-icon" src="/presenter/people.svg" alt=""></div>
           <button id="fullscreenToggle" class="floating-action fullscreen-button" type="button" aria-pressed="false" title="Pantalla completa" aria-label="Pantalla completa">
@@ -188,7 +197,7 @@
   <script src="/shared/demo-plan-badge.js?v=3"></script>
   <script src="/shared/immersa-time.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-  <script src="/live-shop/speaker.js?v=7"></script>
-  <script src="/shared/slide-steps.js?v=1"></script><script src="/shared/slide-viewport.js?v=1"></script><script src="/presenter/presenter.js?v=2026122801"></script>
+  <script src="/live-shop/speaker.js?v=8"></script>
+  <script src="/shared/slide-steps.js?v=1"></script><script src="/shared/slide-viewport.js?v=1"></script><script src="/presenter/presenter.js?v=2026122802"></script>
 </body>
 </html>

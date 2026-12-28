@@ -35,7 +35,7 @@ socket.on("pulse:unavailable", () => {
   updateSpeakerPulse(null);
 });
 socket.on("disconnect", () => updateSpeakerPulse(null));
-window.ImmersaLiveShopSpeaker?.(socket);
+const closeLiveShopPanel = window.ImmersaLiveShopSpeaker?.(socket);
 window.ImmersaReferrals?.speaker(socket);
 window.ImmersaPresentationCompletion?.create({ socket, role: "presenter", context: roleOpenContext });
 const overlaySocket = io();
@@ -91,6 +91,7 @@ const slideViewport = window.ImmersaSlideViewport?.create({
   onChange: ({ scale }) => {
     const active = scale > 1;
     streamArea.classList.toggle("is-live-zoom", active);
+    if (active) hidePrompter();
     if (zoomButton) {
       const label = active ? "Volver a 1×" : "Acercar";
       zoomButton.setAttribute("aria-pressed", String(active));
@@ -261,6 +262,7 @@ function setSpeakerMinimal(enabled) {
   speakerMinimalToggle.title = label;
   setSpeakerToolsOpen(false);
   if (!enabled) return;
+  closeLiveShopPanel?.();
   closeThumbsPanel();
   hidePrompter();
   closeImmersaTimePanel();
@@ -927,7 +929,61 @@ function selectedInteraction() { return selectedInteractionId ? interactions.fin
 function assetSrc(item, kind = "src") { return "/decks/" + deckId + "/" + (operationalLocale === 'en' ? 'locales/en/' : '') + (kind === "thumb" && item.thumb ? item.thumb : item.src); }
 function slideSrc(index, step = 0) { return assetSrc(window.ImmersaSlideSteps.asset(manifest.slides[index], step)); }
 function slideIdentity(item, index) { return String(item?.id || "slide-" + String(index + 1).padStart(3, "0")); }
-function prompterText(index=currentSlideIndex){const value=prompterScripts[slideIdentity(manifest?.slides?.[index],index)];if(!value)return '';if(operationalLocale==='en')return typeof value==='object'&&value.en?String(value.en):'Apuntador no disponible en English';return typeof value==='object'&&value?String(value.es||''):String(value||'')}function showPrompter(){const currentText=prompterText(),nextText=prompterText(currentSlideIndex+1);if(drawingMode||!currentText)return false;if(!prompterOverlay){prompterOverlay=document.createElement('section');prompterOverlay.innerHTML='<div class="prompter-overlay-current"><div></div></div><div class="prompter-overlay-next"></div>';presenterShell.appendChild(prompterOverlay)}const main=prompterOverlay.firstElementChild,next=prompterOverlay.lastElementChild;main.firstElementChild.textContent=currentText;main.scrollTop=0;next.textContent=nextText;prompterOverlay.className='prompter-overlay is-visible'+(nextText?' has-preview':'');return true}function hidePrompter(){prompterOverlay?.classList.remove('is-visible','has-preview')}function bindPrompterGesture(){slide.draggable=false;slide.addEventListener('dragstart',e=>e.preventDefault());slide.addEventListener('pointerdown',e=>{if(showPrompter()){prompterPointerId=e.pointerId;prompterLastY=e.clientY;slide.setPointerCapture?.(e.pointerId);e.preventDefault()}});slide.addEventListener('pointermove',e=>{if(e.pointerId===prompterPointerId){const main=prompterOverlay?.firstElementChild;if(main)main.scrollTop+=prompterLastY-e.clientY;prompterLastY=e.clientY;e.preventDefault()}});slide.addEventListener('contextmenu',e=>e.preventDefault());slide.addEventListener('pointerup',e=>{if(prompterPointerId===null||e.pointerId===prompterPointerId){prompterPointerId=null;hidePrompter()}})}
+function prompterText(index = currentSlideIndex) {
+  const value = prompterScripts[slideIdentity(manifest?.slides?.[index], index)];
+  if (!value) return "";
+  if (operationalLocale === "en") {
+    return typeof value === "object" && value.en ? String(value.en) : "Apuntador no disponible en English";
+  }
+  return typeof value === "object" ? String(value.es || "") : String(value || "");
+}
+function showPrompter() {
+  if (drawingMode || slideViewport?.view.scale > 1) return false;
+  const currentText = prompterText();
+  if (!currentText) return false;
+  const nextText = prompterText(currentSlideIndex + 1);
+  if (!prompterOverlay) {
+    prompterOverlay = document.createElement("section");
+    prompterOverlay.innerHTML = '<div class="prompter-overlay-current"><div></div></div><div class="prompter-overlay-next"></div>';
+    presenterShell.appendChild(prompterOverlay);
+  }
+  const main = prompterOverlay.firstElementChild;
+  main.firstElementChild.textContent = currentText;
+  main.scrollTop = 0;
+  prompterOverlay.lastElementChild.textContent = nextText;
+  prompterOverlay.className = "prompter-overlay is-visible" + (nextText ? " has-preview" : "");
+  return true;
+}
+function hidePrompter() {
+  const pointerId = prompterPointerId;
+  prompterPointerId = null;
+  prompterOverlay?.classList.remove("is-visible", "has-preview");
+  if (pointerId !== null && slide.hasPointerCapture?.(pointerId)) slide.releasePointerCapture(pointerId);
+}
+function bindPrompterGesture() {
+  slide.draggable = false;
+  slide.addEventListener("dragstart", event => event.preventDefault());
+  slide.addEventListener("pointerdown", event => {
+    if (!showPrompter()) return;
+    prompterPointerId = event.pointerId;
+    prompterLastY = event.clientY;
+    slide.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  });
+  slide.addEventListener("pointermove", event => {
+    if (event.pointerId !== prompterPointerId) return;
+    const main = prompterOverlay.firstElementChild;
+    main.scrollTop += prompterLastY - event.clientY;
+    prompterLastY = event.clientY;
+    event.preventDefault();
+  });
+  slide.addEventListener("contextmenu", event => event.preventDefault());
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    slide.addEventListener(type, event => {
+      if (event.pointerId === prompterPointerId) hidePrompter();
+    });
+  }
+}
 function videoThumbMark(index) { const gradientId = "immersa-video-gradient-" + (index + 1); return '<span class="thumb-video-mark" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><defs><linearGradient id="' + gradientId + '" x1="4" y1="20" x2="20" y2="4" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#68d8cc"/><stop offset=".52" stop-color="#4368f6"/><stop offset="1" stop-color="#9b4cff"/></linearGradient></defs><path d="M6.5 4.75 19 12 6.5 19.25Z" fill="none" stroke="url(#' + gradientId + ')" stroke-width="3.1" stroke-linejoin="round"/></svg></span>'; }
 function applySlideOrientation(container, item, src) { const portrait = item?.orientation === "portrait"; container.classList.toggle("portrait-slide", portrait); if (portrait) container.style.setProperty("--slide-bg", "url('" + src.replace(/'/g, "%27") + "')"); else container.style.removeProperty("--slide-bg"); }
 function presenterNavigationLocked(state = currentState) { return Boolean(state?.transmissionPaused && state?.transmissionPausedBy !== "presenter"); }
