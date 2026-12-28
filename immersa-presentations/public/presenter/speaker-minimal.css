@@ -10,41 +10,23 @@
   right: 0;
 }
 
-.speaker-view-actions .speaker-mode-button,
-.fx-module .speaker-zoom-button {
-  background: var(--brand-control, #151d25);
-  color: var(--brand-ink, #eafbf8);
-  border-color: rgba(255,255,255,.24);
-}
-
-.speaker-mode-button svg,
 .speaker-zoom-button svg {
-  width: 20px;
-  height: 20px;
+  display: block;
+  width: 21px;
+  height: 21px;
   flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-
-.speaker-mode-button .speaker-mode-ppt { fill: none; stroke: currentColor; }
-.speaker-mode-button .speaker-mode-controls,
-.speaker-zoom-button svg { fill: currentColor; stroke: none; }
 
 .speaker-mode-button[aria-pressed="false"] .speaker-mode-controls,
 .speaker-mode-button[aria-pressed="true"] .speaker-mode-ppt,
 .speaker-zoom-button[aria-pressed="false"] .speaker-zoom-out,
 .speaker-zoom-button[aria-pressed="true"] .speaker-zoom-in {
   display: none;
-}
-
-.speaker-view-actions .speaker-mode-button[aria-pressed="true"],
-.fx-module .speaker-zoom-button[aria-pressed="true"] {
-  color: var(--brand-ink, #9bf5e6);
-  border-color: var(--brand-light, #68d8cc);
-}
-
-.speaker-mode-button:focus-visible,
-.speaker-zoom-button:focus-visible {
-  outline: 2px solid #9bf5e6;
-  outline-offset: 2px;
 }
 
 .stream-area.is-live-zoom:not(.is-drawing) { touch-action: none; cursor: grab; }
@@ -54,7 +36,7 @@
   .speaker-brand-row, #speakerPulse, .slide-status, .links-panel, .interaction-panel,
   .interaction-slide-scrim, .audiovisual-panel, .time-panel
 ),
-.presenter-shell.is-speaker-minimal .top-actions > :not(.speaker-view-actions),
+.presenter-shell.is-speaker-minimal .top-actions > :not(.speaker-view-actions, .referral-speaker, .referral-speaker-status, #liveShopSpeakerToggle),
 .presenter-shell.is-speaker-minimal .fx-module > :not(#drawToggle, #speakerZoom) {
   display: none !important;
 }
