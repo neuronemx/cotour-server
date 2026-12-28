@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/shared/demo-plan-badge.css?v=4">
   <link rel="stylesheet" href="/shared/live-text-control.css?v=3">
   <link rel="stylesheet" href="/presenter/mobile-controls-tuning.css?v=1">
-  <link rel="stylesheet" href="/presenter/speaker-minimal.css?v=6">
+  <link rel="stylesheet" href="/presenter/speaker-minimal.css?v=7">
   <link rel="stylesheet" href="/shared/interactions.css?v=6">
   <link rel="stylesheet" href="/shared/raffle-controller.css">
   <link rel="stylesheet" href="/shared/qna-controls.css?v=3">
@@ -33,34 +33,36 @@
     <p id="deckNotice" class="deck-notice" hidden data-i18n="live.notReady">Esta presentación aún no ha sido convertida. Verás una pantalla provisional.</p>
 
     <section class="stream-area">
-      <div class="speaker-brand-row">
-        <a id="deckHomeLink" class="brand-lockup" href="/home" aria-label="Ir al Home de esta presentación" title="Ir al Home de esta presentación">
-          <img data-business-brand-mark class="brand-mark" src="/presenter/immersa-mark.png" alt="Immersa">
-        </a>
-        <div class="speaker-timer-stack">
-          <button id="speakerTimer" class="speaker-timer" type="button" title="Iniciar sesión" aria-label="Iniciar sesión"><img src="/presenter/timer.svg" alt=""><span id="speakerTimerValue">Iniciar</span></button>
-          <div id="speakerTimerActions" class="speaker-timer-actions" hidden>
-            <button id="speakerTimerResume" type="button">Continuar</button>
-            <button id="speakerTimerFinish" class="speaker-timer-finish" type="button">Finalizar</button>
+      <div class="speaker-header">
+        <div class="speaker-brand-row">
+          <a id="deckHomeLink" class="brand-lockup" href="/home" aria-label="Ir al Home de esta presentación" title="Ir al Home de esta presentación">
+            <img data-business-brand-mark class="brand-mark" src="/presenter/immersa-mark.png" alt="Immersa">
+          </a>
+          <div class="speaker-timer-stack">
+            <button id="speakerTimer" class="speaker-timer" type="button" title="Iniciar sesión" aria-label="Iniciar sesión"><img src="/presenter/timer.svg" alt=""><span id="speakerTimerValue">Iniciar</span></button>
+            <div id="speakerTimerActions" class="speaker-timer-actions" hidden>
+              <button id="speakerTimerResume" type="button">Continuar</button>
+              <button id="speakerTimerFinish" class="speaker-timer-finish" type="button">Finalizar</button>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="top-actions" aria-label="Estado y vista">
-        <button id="liveShopSpeakerToggle" class="live-shop-speaker-toggle" type="button" aria-expanded="false" aria-controls="liveShopSpeakerPanel" hidden>
-          <span class="live-shop-speaker-dot" aria-hidden="true"></span><span class="live-shop-speaker-label">SHOP</span>
-        </button>
-        <button id="speakerMinimalToggle" class="floating-action speaker-mode-button" type="button" aria-pressed="false" aria-label="Modo mínimo" title="Modo mínimo">
-          <svg class="speaker-mode-ppt" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 4h20M4 4h16v13H4zM11 8l2.5 2.5L11 13M8 21l4-4 4 4"></path></svg>
-          <svg class="speaker-mode-controls" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="1"></rect><path d="M9 7v5m0 4v1m6-10v1m0 4v5"></path><circle cx="9" cy="14" r="2"></circle><circle cx="15" cy="10" r="2"></circle></svg>
-        </button>
-        <div class="audience-stat" aria-label="Audiencia conectada"><span class="live-dot" aria-hidden="true"></span><span id="audience">0</span><img class="audience-people-icon" src="/presenter/people.svg" alt=""></div>
-        <button id="fullscreenToggle" class="floating-action fullscreen-button" type="button" aria-pressed="false" title="Pantalla completa" aria-label="Pantalla completa">
-          <svg class="fullscreen-expand-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4"></path><path d="M4 4l5 5"></path><path d="M16 4h4v4"></path><path d="M20 4l-5 5"></path><path d="M8 20H4v-4"></path><path d="M4 20l5-5"></path><path d="M16 20h4v-4"></path><path d="M20 20l-5-5"></path></svg>
-          <svg class="fullscreen-collapse-icon" viewBox="0 0 48 48" aria-hidden="true">
-            <path d="M8,26a2,2,0,0,0-2,2.3A2.1,2.1,0,0,0,8.1,30h7.1L4.7,40.5a2,2,0,0,0-.2,2.8A1.8,1.8,0,0,0,6,44a2,2,0,0,0,1.4-.6L18,32.8v7.1A2.1,2.1,0,0,0,19.7,42,2,2,0,0,0,22,40V28a2,2,0,0,0-2-2Z"></path>
-            <path d="M43.7,4.8a2,2,0,0,0-3.1-.2L30,15.2V8.1A2.1,2.1,0,0,0,28.3,6,2,2,0,0,0,26,8V20a2,2,0,0,0,2,2H39.9A2.1,2.1,0,0,0,42,20.3,2,2,0,0,0,40,18H32.8L43.4,7.5A2.3,2.3,0,0,0,43.7,4.8Z"></path>
-          </svg>
-        </button>
+        <div class="top-actions" aria-label="Estado y vista">
+          <button id="liveShopSpeakerToggle" class="live-shop-speaker-toggle" type="button" aria-expanded="false" aria-controls="liveShopSpeakerPanel" hidden>
+            <span class="live-shop-speaker-dot" aria-hidden="true"></span><span class="live-shop-speaker-label">SHOP</span>
+          </button>
+          <button id="speakerMinimalToggle" class="floating-action speaker-mode-button" type="button" aria-pressed="false" aria-label="Modo mínimo" title="Modo mínimo">
+            <svg class="speaker-mode-ppt" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 4h20M4 4h16v13H4zM11 8l2.5 2.5L11 13M8 21l4-4 4 4"></path></svg>
+            <svg class="speaker-mode-controls" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="1"></rect><path d="M9 7v5m0 4v1m6-10v1m0 4v5"></path><circle cx="9" cy="14" r="2"></circle><circle cx="15" cy="10" r="2"></circle></svg>
+          </button>
+          <div class="audience-stat" aria-label="Audiencia conectada"><span class="live-dot" aria-hidden="true"></span><span id="audience">0</span><img class="audience-people-icon" src="/presenter/people.svg" alt=""></div>
+          <button id="fullscreenToggle" class="floating-action fullscreen-button" type="button" aria-pressed="false" title="Pantalla completa" aria-label="Pantalla completa">
+            <svg class="fullscreen-expand-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4"></path><path d="M4 4l5 5"></path><path d="M16 4h4v4"></path><path d="M20 4l-5 5"></path><path d="M8 20H4v-4"></path><path d="M4 20l5-5"></path><path d="M16 20h4v-4"></path><path d="M20 20l-5-5"></path></svg>
+            <svg class="fullscreen-collapse-icon" viewBox="0 0 48 48" aria-hidden="true">
+              <path d="M8,26a2,2,0,0,0-2,2.3A2.1,2.1,0,0,0,8.1,30h7.1L4.7,40.5a2,2,0,0,0-.2,2.8A1.8,1.8,0,0,0,6,44a2,2,0,0,0,1.4-.6L18,32.8v7.1A2.1,2.1,0,0,0,19.7,42,2,2,0,0,0,22,40V28a2,2,0,0,0-2-2Z"></path>
+              <path d="M43.7,4.8a2,2,0,0,0-3.1-.2L30,15.2V8.1A2.1,2.1,0,0,0,28.3,6,2,2,0,0,0,26,8V20a2,2,0,0,0,2,2H39.9A2.1,2.1,0,0,0,42,20.3,2,2,0,0,0,40,18H32.8L43.4,7.5A2.3,2.3,0,0,0,43.7,4.8Z"></path>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <img id="slide" class="slide-initial-pending" aria-busy="true" alt="Lámina actual"><div id="slideLoading" class="slide-loading" role="status" aria-live="polite"><span class="slide-loading-spinner" aria-hidden="true"></span><span id="slideLoadingMessage">Cargando presentación…</span><button id="slideLoadingRetry" type="button" hidden>Reintentar</button></div>

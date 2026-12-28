@@ -1,25 +1,101 @@
+.speaker-header {
+  position: absolute;
+  z-index: 9;
+  inset: var(--speaker-header-top) var(--speaker-header-inset) auto;
+  pointer-events: none;
+}
+
+.stream-area :is(.speaker-header, .live-camera-speaker-header) {
+  display: flex;
+  align-items: center;
+  align-content: flex-start;
+  flex-wrap: wrap;
+  gap: var(--live-camera-gap, 6px);
+}
+
+.stream-area .speaker-header > .speaker-brand-row {
+  position: static;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.stream-area .speaker-header .speaker-brand-row > :is(.brand-lockup, .speaker-timer-stack) {
+  position: relative;
+  inset: auto;
+}
+
+.speaker-header .speaker-timer-actions {
+  position: absolute;
+  inset: calc(100% + 6px) auto auto 0;
+}
+
+.presenter-shell .stream-area :is(.speaker-header, .live-camera-speaker-header) > .top-actions {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+  margin-inline-start: auto;
+  pointer-events: auto;
+}
+
+@media (max-width: 480px) {
+  .speaker-header .brand-lockup {
+    width: 34px;
+    height: 34px;
+    padding: 3px;
+  }
+
+  .speaker-header .brand-mark {
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  .speaker-header .speaker-timer {
+    min-height: 32px;
+    padding-inline: 6px;
+    gap: 4px;
+    font-size: 12px;
+  }
+}
+
 .top-actions .speaker-mode-button {
   flex: 0 0 auto;
 }
 
-.top-actions .referral-speaker {
+.top-actions .speaker-mode-button svg {
+  width: 22px;
+  height: 22px;
+  color: #fff;
+}
+
+.top-actions .referral-speaker:not([hidden]) {
   position: relative;
+  display: inline-grid;
+  place-items: center;
   flex: 0 0 var(--speaker-referral-control-height, 34px);
   width: var(--speaker-referral-control-height, 34px);
   min-width: 0;
-  color: #ff9d3d;
+  color: #f9d95b;
 }
 
 .top-actions .referral-speaker[aria-pressed="true"] {
-  background: #50311d;
-  border-color: #ff9d3d;
-  color: #ff9d3d;
-  box-shadow: 0 0 12px rgba(255, 157, 61, .38);
+  background: #453619;
+  border-color: #f9d95b;
+  color: #f9d95b;
+  box-shadow: 0 0 12px rgba(249, 217, 91, .3);
 }
 
 .referral-speaker > [aria-hidden="true"] {
-  font-size: 19px;
-  line-height: 1;
+  width: 14px;
+  height: 14px;
+  font-size: 0;
+  background: currentColor;
+  clip-path: polygon(50% 0, 65% 33%, 100% 38%, 74% 63%, 81% 99%, 50% 82%, 19% 99%, 26% 63%, 0 38%, 35% 33%);
 }
 
 .referral-speaker > span:not([aria-hidden]) {
@@ -31,15 +107,27 @@
   white-space: nowrap;
 }
 
-@media (orientation: portrait) and (max-width: 360px) {
-  .top-actions:has(> #liveShopSpeakerToggle:not([hidden])) {
-    display: grid;
-    grid-template-columns: repeat(4, max-content);
-  }
+.presenter-shell:not(.is-speaker-minimal) .main-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: center;
+}
 
-  .top-actions > #liveShopSpeakerToggle {
-    grid-column: 1;
-  }
+.presenter-shell:not(.is-speaker-minimal) .slide-status {
+  grid-area: 2 / 2;
+  position: static;
+  transform: none;
+}
+
+.presenter-shell:not(.is-speaker-minimal) .fx-module {
+  grid-area: 2 / 3;
+  justify-self: end;
+  padding-block: 0;
+}
+
+.presenter-shell:not(.is-speaker-minimal) .fx-module::before {
+  inset-block: -4px;
 }
 
 .speaker-tools-toggle svg {
@@ -59,8 +147,9 @@
 
 .speaker-tools-panel {
   position: absolute;
-  inset-inline-end: 0;
+  left: 50%;
   bottom: calc(100% + 6px);
+  translate: -50% 0;
   display: flex;
   flex-direction: column-reverse;
   align-items: center;
@@ -99,6 +188,9 @@
 
 @media (orientation: landscape) and (max-height: 520px) {
   .speaker-tools-panel {
+    left: auto;
+    right: -1px;
+    translate: none;
     flex-direction: row-reverse;
     flex-wrap: wrap;
     width: max-content;
@@ -134,7 +226,7 @@
 .stream-area.is-live-zoom:not(.is-drawing):active { cursor: grabbing; }
 
 .presenter-shell.is-speaker-minimal :is(
-  .speaker-brand-row, #speakerPulse, .slide-status, .links-panel, .interaction-panel,
+  .speaker-brand-row, .slide-status, .links-panel, .interaction-panel,
   .interaction-slide-scrim, .audiovisual-panel, .time-panel
 ),
 .presenter-shell.is-speaker-minimal .top-actions > :not(.speaker-mode-button, .fullscreen-button, .referral-speaker, .referral-speaker-status, #liveShopSpeakerToggle),
