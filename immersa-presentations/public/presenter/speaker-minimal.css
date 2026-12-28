@@ -68,8 +68,8 @@
 }
 
 .top-actions .speaker-mode-button svg {
-  width: 22px;
-  height: 22px;
+  width: 19px;
+  height: 19px;
   color: #fff;
   fill: currentColor;
   stroke: none;
@@ -162,18 +162,15 @@
   padding: 8px;
   border-radius: 28px;
   border: 1px solid rgba(234, 255, 251, .15);
-  background: linear-gradient(180deg, rgba(38, 43, 47, .78), rgba(7, 9, 12, .9));
+  background: linear-gradient(180deg, rgba(38, 43, 47, .95), rgba(7, 9, 12, .97));
   box-shadow: 0 12px 32px rgba(0, 0, 0, .35);
-  backdrop-filter: blur(24px) saturate(1.32);
-  opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translateY(14px);
-  transition: opacity .2s ease, transform .2s ease, visibility 0s linear .2s;
+  transform: translateY(6px);
+  transition: transform 100ms ease-out, visibility 0s linear 100ms;
 }
 
 .speaker-tools-toggle[aria-expanded="true"] + .speaker-tools-panel {
-  opacity: 1;
   visibility: visible;
   pointer-events: auto;
   transform: translateY(0);
@@ -240,18 +237,25 @@
 .presenter-shell.is-speaker-minimal .speaker-tools-panel {
   display: contents;
   visibility: visible;
-  opacity: 1;
   pointer-events: auto;
   transition: none;
 }
 
+.presenter-shell {
+  --speaker-large-thumb-width: 174px;
+  --speaker-thumbs-height: calc(var(--speaker-large-thumb-width) * 9 / 16 + 14px);
+}
+
+/* Reserve the same space for the slide in both views. */
+.presenter-shell > .thumbs:not(:empty) {
+  block-size: var(--speaker-thumbs-height);
+  align-content: center;
+}
+
 .presenter-shell.is-speaker-minimal .thumbs {
-  position: static;
-  flex: 0 0 auto;
-  width: 100%;
   margin: 0;
   padding: 3px;
-  grid-auto-columns: 174px;
+  grid-auto-columns: var(--speaker-large-thumb-width);
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -269,14 +273,23 @@
 .presenter-shell.is-speaker-minimal .nav-cluster { bottom: 12px; }
 
 @media (max-width: 760px) {
-  .presenter-shell.is-speaker-minimal .thumbs { grid-auto-columns: max(114px, 39vw); }
+  .presenter-shell { --speaker-large-thumb-width: max(114px, 39vw); }
 }
 @media (max-width: 390px), (max-height: 640px) {
-  .presenter-shell.is-speaker-minimal .thumbs { grid-auto-columns: 147px; }
+  .presenter-shell { --speaker-large-thumb-width: 147px; }
 }
 @media (orientation: portrait) and (max-width: 760px) {
-  .presenter-shell.is-speaker-minimal .thumbs { grid-auto-columns: max(192px, 57vw); }
+  .presenter-shell { --speaker-large-thumb-width: max(192px, 57vw); }
 }
 @media (orientation: landscape) and (max-height: 520px) {
-  .presenter-shell.is-speaker-minimal .thumbs { grid-auto-columns: 186px; }
+  .presenter-shell { --speaker-large-thumb-width: 186px; }
+  .presenter-shell > .thumbs:not(:empty) { block-size: auto; }
+
+  .presenter-shell.is-speaker-minimal .thumbs {
+    bottom: calc(6px + env(safe-area-inset-bottom));
+  }
+
+  .presenter-shell.is-speaker-minimal:has(> .thumbs:not(:empty)) .main-controls {
+    bottom: calc(var(--speaker-thumbs-height) + 6px + env(safe-area-inset-bottom));
+  }
 }
