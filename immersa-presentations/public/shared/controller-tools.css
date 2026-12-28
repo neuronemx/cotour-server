@@ -82,7 +82,8 @@
 .thumbs-toggle.is-active,
 .thumbs-toggle[aria-expanded="true"],
 .drawing-button.active,
-.drawing-button[aria-pressed="true"] {
+.drawing-button[aria-pressed="true"],
+.speaker-zoom-button[aria-pressed="true"] {
   color: #fff;
   background:
     radial-gradient(circle at 34% 24%, rgba(196,150,255,.98) 0%, rgba(139,63,255,.98) 36%, transparent 62%),
