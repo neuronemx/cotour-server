@@ -89,8 +89,12 @@ const slideViewport = window.ImmersaSlideViewport?.create({
   onChange: ({ scale }) => {
     const active = scale > 1;
     streamArea.classList.toggle("is-live-zoom", active);
-    zoomButton?.setAttribute("aria-pressed", String(active));
-    if (zoomButton) zoomButton.textContent = active ? "Volver a 1×" : "Zoom";
+    if (zoomButton) {
+      const label = active ? "Volver a 1×" : "Acercar";
+      zoomButton.setAttribute("aria-pressed", String(active));
+      zoomButton.setAttribute("aria-label", label);
+      zoomButton.title = active ? label : "Acercar. Arrastra la diapositiva para mover el encuadre.";
+    }
     drawingOverlay?.refresh();
   }
 });
@@ -242,7 +246,10 @@ function setThumbsPanelOpen(open) {
 function closeThumbsPanel() { setThumbsPanelOpen(false); }
 function setSpeakerMinimal(enabled) {
   presenterShell.classList.toggle("is-speaker-minimal", enabled);
-  speakerMinimalToggle.textContent = enabled ? "Vista completa" : "Modo mínimo";
+  const label = enabled ? "Vista completa" : "Modo mínimo";
+  speakerMinimalToggle.setAttribute("aria-pressed", String(enabled));
+  speakerMinimalToggle.setAttribute("aria-label", label);
+  speakerMinimalToggle.title = label;
   if (!enabled) return;
   closeThumbsPanel();
   hidePrompter();
