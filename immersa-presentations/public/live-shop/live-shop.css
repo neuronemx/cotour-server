@@ -551,7 +551,7 @@
     gap: 4px;
   }
   .live-camera-speaker-header .audience-people-icon { width: 14px; height: 14px; }
-  .live-camera-speaker-header .top-actions .fullscreen-button { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
+  .live-camera-speaker-header .top-actions :is(.fullscreen-button, .speaker-mode-button) { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
 }
 @media (max-width: 360px) {
   .presenter-shell .live-camera-speaker-header { --live-camera-gap: 3px; --live-camera-header-inset: 4px; }

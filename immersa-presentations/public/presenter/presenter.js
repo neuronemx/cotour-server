@@ -82,6 +82,8 @@ const presenterQrUrl = document.getElementById("presenterQrUrl");
 let renderedPresenterQrUrl = "";
 const drawToggle = document.getElementById("drawToggle");
 const speakerMinimalToggle = document.getElementById("speakerMinimalToggle");
+const speakerToolsToggle = document.getElementById("speakerToolsToggle");
+const speakerToolsPanel = document.getElementById("speakerToolsPanel");
 const zoomButton = document.getElementById("speakerZoom");
 const slideViewport = window.ImmersaSlideViewport?.create({
   socket, image: slide, getSlideIndex: () => currentSlideIndex,
@@ -244,12 +246,20 @@ function setThumbsPanelOpen(open) {
   thumbsToggle.setAttribute("aria-label", thumbsToggle.title);
 }
 function closeThumbsPanel() { setThumbsPanelOpen(false); }
+function setSpeakerToolsOpen(open) {
+  const label = open ? "Ocultar herramientas" : "Mostrar herramientas";
+  speakerToolsToggle.setAttribute("aria-expanded", String(open));
+  speakerToolsToggle.setAttribute("aria-label", label);
+  speakerToolsToggle.title = label;
+  speakerToolsPanel.inert = !open && !presenterShell.classList.contains("is-speaker-minimal");
+}
 function setSpeakerMinimal(enabled) {
   presenterShell.classList.toggle("is-speaker-minimal", enabled);
   const label = enabled ? "Vista completa" : "Modo mínimo";
   speakerMinimalToggle.setAttribute("aria-pressed", String(enabled));
   speakerMinimalToggle.setAttribute("aria-label", label);
   speakerMinimalToggle.title = label;
+  setSpeakerToolsOpen(false);
   if (!enabled) return;
   closeThumbsPanel();
   hidePrompter();
@@ -257,7 +267,14 @@ function setSpeakerMinimal(enabled) {
   audiovisualPanel?.classList.remove("is-open");
   syncAudiovisualToggle();
 }
-function toggleThumbsPanel() { setThumbsPanelOpen(!presenterShell?.classList.contains("thumbs-panel-open")); }
+function toggleThumbsPanel() {
+  const open = !presenterShell.classList.contains("thumbs-panel-open");
+  if (open) {
+    setSpeakerToolsOpen(false);
+    speakerToolsToggle.focus({ preventScroll: true });
+  }
+  setThumbsPanelOpen(open);
+}
 function syncThumbsPanelMode() { if (!isCompactLandscape()) closeThumbsPanel(); }
 async function toggleFullscreen() {
   if (!fullscreenToggle) return;
@@ -1174,6 +1191,17 @@ if (speakerMinimalToggle) {
     try { sessionStorage.setItem("immersa:speaker-minimal", String(enabled)); } catch (_error) {}
   });
 }
+speakerToolsToggle.addEventListener("click", () => {
+  const open = speakerToolsToggle.getAttribute("aria-expanded") === "false";
+  if (open) closeThumbsPanel();
+  setSpeakerToolsOpen(open);
+});
+speakerToolsToggle.parentElement.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || speakerToolsToggle.getAttribute("aria-expanded") !== "true") return;
+  event.stopPropagation();
+  setSpeakerToolsOpen(false);
+  speakerToolsToggle.focus({ preventScroll: true });
+});
 playPause.addEventListener("click", () => socket.emit(currentState?.transmissionPaused ? "transmission_play" : "transmission_pause"));
 audienceQr.addEventListener("click", () => publishAudienceQr(!audienceQrVisible(currentState)));
 if (drawToggle) drawToggle.addEventListener("click", () => { drawingMode = !drawingMode; if(drawingMode) { hidePrompter(); slideViewportControls?.clear(); } updateDrawingMode(); });
