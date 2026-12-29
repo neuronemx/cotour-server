@@ -27,6 +27,13 @@ function setup(){
   const tick=ms=>{ts+=ms;for(const fn of [...ticks])fn();};
   return {runtime,coordinator,socket,steer,state,tick,messages,pulse,members,ticks,timeouts,screen:v=>screen=v,other:v=>other=v};
 }
+test("Speaker availability returns a real boolean for authorized session IDs",()=>{
+  const h=setup(),speaker=h.socket("presenter"),locked=h.socket("presenter",null,false),audience=h.socket("audience","p");
+  for(const client of [speaker,locked,audience])h.runtime.sendCurrentState(client.sock,client.context);
+  assert.deepEqual(speaker.direct.find(m=>m.event==="crowd:availability").payload,{enabled:true});
+  assert.deepEqual(locked.direct.find(m=>m.event==="crowd:availability").payload,{enabled:false});
+  assert.equal(audience.direct.some(m=>m.event==="crowd:availability"),false);
+});
 test("only authorized Speaker starts a race; conflicts and missing Screen rejected",async()=>{
   const h=setup(),audience=h.socket("audience","a"),wrong=h.socket("presenter",null,false),speaker=h.socket("presenter");
   await audience.fire("crowd:start");await wrong.fire("crowd:start");

@@ -4,7 +4,7 @@ const TICK_MS=50,INPUT_TTL_MS=2500,RATE=24,COUNTDOWN_MS=3000,GOAL=10;
 const interactive=s=>["training","countdown","running"].includes(s);
 function createCrowdLabRuntime({io,coordinator,getRoleRoomKey,getAudienceCount,isCurrentAudience,hasScreen,loadSponsors=async()=>({}),capturePulseAction,pulseMarker,now=Date.now,setIntervalFn=setInterval,clearIntervalFn=clearInterval}){
   const games=new Map();
-  const controller=c=>c?.role==="presenter"&&c.allowed===true&&c.roomKey&&c.sessionId;
+  const controller=c=>Boolean(c?.role==="presenter"&&c.allowed===true&&c.roomKey&&c.sessionId);
   const find=c=>{const g=games.get(c?.sessionId);return g?.roomKey===c?.roomKey?g:null;};
   const snapshot=g=>g?{id:g.id,status:g.status,ready:!!g.primary,hit:g.hit,miss:g.miss,level:1,countdownMs:g.status==="countdown"?Math.max(0,g.startAt-now()):0,notice:g.notice||""}:{id:null,status:"idle"};
   const screenRoom=g=>getRoleRoomKey(g.roomKey,"screen");

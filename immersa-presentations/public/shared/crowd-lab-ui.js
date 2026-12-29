@@ -30,7 +30,7 @@
   }
 
   function audience(socket){
-    let state=idle(),node=null,pads=[],held=new Map(),current=0,seq=0,renewal=null;
+    let state=idle(),node=null,pads=[],held=new Map(),current=0,seq=0,renewal=null,feedbackTimer=null;
     function send(value,renew=false){
       if(!socket.connected||!interactive(state))return;
       const msg={id:state.id,value,seq:++seq};
@@ -52,7 +52,21 @@
       root.addEventListener("blur",clear);root.addEventListener("pagehide",clear);
       document.addEventListener("visibilitychange",()=>{if(document.hidden)clear();});
     }
+    function clearFeedback(){
+      clearTimeout(feedbackTimer);feedbackTimer=null;if(node)delete node.dataset.feedback;
+    }
+    function feedback(kind){
+      if(!node||document.hidden)return;
+      clearFeedback();node.dataset.feedback=kind;
+      if(kind==="miss")try{root.navigator?.vibrate?.([120,65,120]);}catch{}
+      feedbackTimer=setTimeout(clearFeedback,kind==="win"?1100:550);
+    }
     function receive(next){
+      const sameRound=Boolean(state.id)&&next?.id===state.id;
+      const wasPlaying=state.status==="running"||state.status==="paused";
+      const missed=sameRound&&wasPlaying&&Number(next.miss)>Number(state.miss||0);
+      const won=sameRound&&wasPlaying&&next.status==="finished";
+      if(!sameRound||!active(next))clearFeedback();
       // Release old input before switching rounds; old messages cannot act on a new round.
       if(next?.id!==state.id||!interactive(next))clear();
       if(next?.id!==state.id)seq=0;
@@ -61,6 +75,7 @@
       ensure();node.hidden=false;
       node.querySelector("[data-crowd-message]").textContent=state.status==="training"?"Entrenamiento · Prueba los controles":state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Mantén presionada la dirección":state.status==="paused"?"Misión pausada":"¡Nivel 1 superado!";
       pads.forEach(b=>b.disabled=!interactive(state));
+      if(won)feedback("win");else if(missed)feedback("miss");
       clearInterval(renewal);renewal=null;
       if(interactive(state))renewal=setInterval(()=>{if(current!==0)send(current,true);},750);
     }
