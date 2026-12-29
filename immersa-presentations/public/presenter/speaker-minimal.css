@@ -43,7 +43,18 @@
   pointer-events: auto;
 }
 
+#speakerTimerValue {
+  min-inline-size: 6ch;
+  text-align: center;
+  white-space: nowrap;
+}
+
 @media (max-width: 480px) {
+  #speakerTimerValue {
+    font-size: 10px;
+    min-inline-size: 5.75ch;
+  }
+
   .speaker-header .brand-lockup {
     width: 34px;
     height: 34px;
@@ -63,13 +74,19 @@
   }
 }
 
+@media (max-width: 360px) {
+  .presenter-shell .stream-area .live-camera-speaker-header > .top-actions {
+    column-gap: 2px;
+  }
+}
+
 .top-actions .speaker-mode-button {
   flex: 0 0 auto;
 }
 
 .top-actions .speaker-mode-button svg {
-  width: 19px;
-  height: 19px;
+  width: 16px;
+  height: 16px;
   color: #fff;
   fill: currentColor;
   stroke: none;

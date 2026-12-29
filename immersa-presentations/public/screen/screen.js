@@ -43,6 +43,7 @@ let currentSlideIndex = 0;
 let drawingOverlay = null;
 const slideViewport = window.ImmersaSlideViewport?.create({
   socket, image: slide, getSlideIndex: () => currentSlideIndex,
+  fillPortraitOnZoom: true,
   onRemote: payload => { if (pendingPresentationState) pendingPresentationState.slideViewport = payload; },
   onChange: () => drawingOverlay?.refresh()
 });

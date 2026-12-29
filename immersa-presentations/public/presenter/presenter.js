@@ -703,7 +703,8 @@ function currentImmersaTimeState() {
   return immersaTimeState || defaultImmersaTimeState();
 }
 function speakerTimeValue() {
-  return window.ImmersaTime ? window.ImmersaTime.duration(speakerElapsedMs()) : "00:00:00";
+  const value = window.ImmersaTime?.duration(speakerElapsedMs()) ?? "00:00:00";
+  return value.replace(/^0(?=\d:)/, "");
 }
 function speakerElapsedMs() {
   const active = speakerTimerState.running ? Math.max(0, Date.now() - speakerTimerState.startedAt) : 0;

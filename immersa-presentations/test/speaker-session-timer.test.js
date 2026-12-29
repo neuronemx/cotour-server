@@ -50,17 +50,28 @@ test('Speaker starts one real session then exposes Continuar/Finalizar when its 
   assert.equal(c.speakerTimer.disabled, true);
   assert.equal(c.speakerTimerState.running, false); // Wait for server acknowledgement.
   h.acknowledgeLive(); h.advance(5000); h.tick();
-  assert.equal(c.speakerTimerValue.textContent, '00:00:05');
+  assert.equal(c.speakerTimerValue.textContent, '0:00:05');
   c.toggleSpeakerTimer();
   assert.equal(c.speakerTimerActions.hidden, false);
   assert.equal(c.speakerTimerFinish.textContent, 'Finalizar');
   c.applyPresentationLifecycle(c.presentationLifecycleState); // Repeated live state must not resume a paused timer.
   h.advance(4000);
-  assert.equal(c.speakerTimeValue(), '00:00:05');
+  assert.equal(c.speakerTimeValue(), '0:00:05');
   c.resumeSpeakerTimer(); h.advance(2000); h.tick();
-  assert.equal(c.speakerTimerValue.textContent, '00:00:07');
+  assert.equal(c.speakerTimerValue.textContent, '0:00:07');
   assert.equal(c.speakerTimerActions.hidden, true);
   assert.deepEqual(h.commands, [['presentation:lifecycle:start']]);
+});
+
+test('Speaker uses one hour digit until the timer reaches ten hours', () => {
+  const h = harness();
+  h.acknowledgeLive();
+  h.advance(9 * 3600000 + 59 * 60000 + 59000);
+  h.tick();
+  assert.equal(h.c.speakerTimerValue.textContent, '9:59:59');
+  h.advance(1000);
+  h.tick();
+  assert.equal(h.c.speakerTimerValue.textContent, '10:00:00');
 });
 
 test('Finishing requires confirmation, is not duplicated while pending and resets after server acknowledgement', () => {
@@ -87,7 +98,7 @@ test('Rejected start and finish unlock controls and preserve an ongoing session'
   assert.equal(c.presentationIsLive(), true);
   assert.equal(c.speakerTimerFinish.disabled, false);
   assert.equal(c.speakerTimerActions.hidden, false);
-  assert.equal(c.speakerTimeValue(), '00:00:03');
+  assert.equal(c.speakerTimeValue(), '0:00:03');
   c.resumeSpeakerTimer(); assert.equal(c.speakerTimerState.running, true);
   assert.equal(h.errors.length, 2);
 });
@@ -96,10 +107,10 @@ test('Clients without the lifecycle capability retain their local timer', () => 
   const h = harness(false), c = h.c;
   c.applyPresentationLifecycleFeature({ capabilities: { 'presentation.lifecycle': false } });
   c.toggleSpeakerTimer(); h.advance(3000); c.toggleSpeakerTimer();
-  assert.equal(c.speakerTimeValue(), '00:00:03');
+  assert.equal(c.speakerTimeValue(), '0:00:03');
   assert.equal(c.speakerTimerFinish.textContent, 'Restablecer');
   c.finishPresentationFromSpeaker();
-  assert.equal(c.speakerTimeValue(), '00:00:00');
+  assert.equal(c.speakerTimeValue(), '0:00:00');
   assert.deepEqual(h.commands, []);
 });
 
@@ -134,7 +145,7 @@ test('Pausing the Speaker timer never stops or resets the independently running 
   c.immersaTimeState = c.window.ImmersaTime.normalize({ serverNow: 100000, screen: { mode: 'countdown', visible: true, running: true, remainingMs: 60000 } });
   const before = JSON.stringify(c.immersaTimeState);
   h.advance(5000); c.toggleSpeakerTimer(); h.advance(3000); h.tick();
-  assert.equal(c.speakerTimeValue(), '00:00:05');
+  assert.equal(c.speakerTimeValue(), '0:00:05');
   assert.equal(c.screenTimeValue(), '00:00:52');
   assert.equal(JSON.stringify(c.immersaTimeState), before);
   assert.deepEqual(h.commands, []);

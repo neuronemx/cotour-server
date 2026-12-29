@@ -13,38 +13,45 @@
     return { scale, x: clamp(value.x, half, 1 - half), y: clamp(value.y, half, 1 - half) };
   }
 
-  function geometry(view, boxWidth, boxHeight, naturalWidth, naturalHeight) {
+  function geometry(view, boxWidth, boxHeight, naturalWidth, naturalHeight, fillPortraitOnZoom = false) {
     const fit = Math.min(boxWidth / naturalWidth, boxHeight / naturalHeight);
     const width = fit * naturalWidth;
     const height = fit * naturalHeight;
     const left = (boxWidth - width) / 2;
     const top = (boxHeight - height) / 2;
-    const half = 0.5 / view.scale;
+    const fill = fillPortraitOnZoom && view.scale > 1 && naturalWidth < naturalHeight && left > 0;
+    const scale = fill ? view.scale * boxWidth / width : view.scale;
+    const halfX = 0.5 / view.scale;
+    const halfY = fill ? boxHeight / (2 * height * scale) : halfX;
+    // Keep the full vertical pan range when the output shows a shorter crop.
+    const y = fill ? halfY + (view.y - halfX) * (1 - 2 * halfY) / (1 - 2 * halfX) : view.y;
     return {
       width, height, left, top,
-      dx: (0.5 - view.x) * width * view.scale,
-      dy: (0.5 - view.y) * height * view.scale,
+      scale,
+      clip: fill ? { x: 0, y: 0, width: boxWidth, height: boxHeight } : { x: left, y: top, width, height },
+      dx: (0.5 - view.x) * width * scale,
+      dy: (0.5 - y) * height * scale,
       insets: [
-        top + (view.y - half) * height,
-        left + (1 - view.x - half) * width,
-        top + (1 - view.y - half) * height,
-        left + (view.x - half) * width
+        top + (y - halfY) * height,
+        left + (1 - view.x - halfX) * width,
+        top + (1 - y - halfY) * height,
+        left + (view.x - halfX) * width
       ]
     };
   }
 
-  function create({ socket, image, getSlideIndex, onChange, onRemote } = {}) {
+  function create({ socket, image, getSlideIndex, onChange, onRemote, fillPortraitOnZoom = false } = {}) {
     let view = normal;
     let index;
     function frame() {
       const { clientWidth, clientHeight, naturalWidth, naturalHeight } = image;
       if (!clientWidth || !clientHeight || !naturalWidth || !naturalHeight) return null;
-      return geometry(view, clientWidth, clientHeight, naturalWidth, naturalHeight);
+      return geometry(view, clientWidth, clientHeight, naturalWidth, naturalHeight, fillPortraitOnZoom);
     }
     function refresh() {
       const box = frame();
       if (view.scale > 1 && box) {
-        image.style.transform = `translate(${box.dx}px, ${box.dy}px) scale(${view.scale})`;
+        image.style.transform = `translate(${box.dx}px, ${box.dy}px) scale(${box.scale})`;
         image.style.clipPath = `inset(${box.insets.map(inset => inset + "px").join(" ")})`;
       } else {
         image.style.removeProperty("transform");
@@ -75,8 +82,8 @@
       sync: showIfCurrent,
       clipRect() {
         if (view.scale <= 1) return null;
-        const box = frame();
-        return box && { x: image.offsetLeft + box.left, y: image.offsetTop + box.top, width: box.width, height: box.height };
+        const clip = frame()?.clip;
+        return clip && { ...clip, x: image.offsetLeft + clip.x, y: image.offsetTop + clip.y };
       }
     };
   }
