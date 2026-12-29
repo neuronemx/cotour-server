@@ -33,6 +33,7 @@ const { InteractionStore, createInteractionSocketHandlers } = require("./interac
 const { RaffleStore, createRaffleSocketHandlers } = require("./raffle-store");
 const { ActiveInteractionCoordinator } = require("./active-interaction-coordinator");
 const { GameQueueStore } = require("./game-queue-store");
+const { createCrowdLabRuntime } = require("./crowd-lab-runtime");
 const { createGameQueueSocketHandlers } = require("./game-queue-sockets");
 const { businessAudienceInOtherRooms, canRegisterAudience, registerAudience, unregisterAudience } = require("./audience-registry");
 const { getPlanLimits } = require("./auth/plan-limits");
@@ -184,6 +185,16 @@ const liveShopRuntime = createLiveShopRuntime({
   }
 });
 const gameQueueStore = new GameQueueStore();
+// Pilot is intentionally restricted to the Railway Beta environment; no plan is changed.
+const crowdLab = process.env.RAILWAY_ENVIRONMENT_NAME === "beta" &&
+  process.env.IMMERSA_CROWD_LAB_ENABLED !== "false" ? createCrowdLabRuntime({
+    io, coordinator: activeInteractionCoordinator, getRoleRoomKey,
+    getAudienceCount: roomKey => getSessionByRoomKey(roomKey)?.audience.size || 0,
+    isCurrentAudience: (context, socketId) => getSessionByRoomKey(context.roomKey)?.audience.get(context.audienceId)?.socketId === socketId,
+    hasScreen: roomKey => Boolean(io.sockets.adapter.rooms.get(getRoleRoomKey(roomKey, "screen"))?.size),
+    capturePulseAction, pulseMarker
+  }) : null;
+if (crowdLab) activeInteractionCoordinator.registerGame("crowd-lab", crowdLab);
 const preserveImpact = commercialEnabled() ? (connection, kind, id) => globalImpact?.preserve(connection, kind, id) : undefined;
 const betterAuthCompatibilityBridge = createBetterAuthCompatibilityBridge({ preserveImpact });
 let presentationMetricsRepository = null;
@@ -496,6 +507,7 @@ const nonRecordingLifecycleRuntime = createNonRecordingLifecycle({
     finishPulse(context.roomKey);
     brandMentionRuntime.stop(context.roomKey);
     selfieRuntime.resetSession(context);
+    crowdLab?.resetSession(context);
     liveShopRuntime.resetSession(context);
     await liveGuests?.endSession(context);
     await finishReferralInvitation(context);
@@ -3165,7 +3177,7 @@ io.on("connection", (socket) => {
   });
 
   socket.use(([eventName], next) => {
-    if (currentRoomKey && eventName !== "reaction" && isMeaningfulSessionEvent(eventName)) touchSession(currentRoomKey);
+    if (currentRoomKey && eventName !== "reaction" && eventName !== "crowd:dir" && isMeaningfulSessionEvent(eventName)) touchSession(currentRoomKey);
     next();
   });
 
@@ -3176,6 +3188,11 @@ io.on("connection", (socket) => {
     deckId: currentDeckId,
     audienceId: currentAudienceId
   }));
+  const crowdContext = () => socket.rooms.has(getRoleRoomKey(currentRoomKey, currentRole)) ? {
+    roomKey:currentRoomKey, role:currentRole, sessionId:currentSessionId, deckId:currentDeckId,
+    audienceId:currentAudienceId, allowed:canUseFeature(currentFeatureAccess, CAPABILITIES.GAMES_RUN)
+  } : null;
+  crowdLab?.attach(socket, crowdContext);
   gameQueueSockets.attach(socket, () => ({
     roomKey: currentRoomKey,
     role: currentRole,
@@ -3525,6 +3542,7 @@ io.on("connection", (socket) => {
 
     const snapshotJobs = [
       ["game queue", () => gameQueueSockets.sendCurrentState(socket, joinedContext)],
+      ["crowd lab", () => crowdLab?.sendCurrentState(socket, crowdContext())],
       ["poll", () => interactionSockets.sendCurrentState(socket, joinedContext)],
       ["raffle", () => raffleSockets.sendCurrentState(socket, joinedContext)],
       ["selfie", () => selfieRuntime.sendCurrentState(socket, joinedContext)],

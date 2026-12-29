@@ -15,6 +15,10 @@ let temporaryMediaTimer;
 const planAllows = (capability) => planCapabilities[capability] === true;
 const usesCommercialCapabilities = Boolean(roleOpenContext.commercialDemo || roleOpenContext.commercialEvent || roleOpenContext.commercialBusiness);
 const socket = io();
+const crowdLabUi = window.ImmersaCrowdLab?.presenter(socket, () => {
+  if (interactionShell || crowdLabUi.isActive()) syncInteractionShellState();
+});
+let crowdLabRenderer = null;
 const speakerPulse = document.getElementById("speakerPulse");
 function updateSpeakerPulse(value) {
   if (!speakerPulse) return;
@@ -1008,21 +1012,25 @@ function ensureInteractionsShell() {
   if (interactionShell || !window.ImmersaInteractionsShell) return interactionShell;
   interactionShell = window.ImmersaInteractionsShell.create({
     root: interactionShellMount,
+    includeGames: true,
     categoryEnabled: {
       selfie: usesCommercialCapabilities ? planAllows("cards.ping") : planAllows("polls.run"),
       polls: planAllows("polls.run"),
       qna: planAllows("qna.run"),
       assessments: planAllows("assessments.run"),
       raffles: planAllows("raffles.run"),
-      contests: planAllows("trivia.run")
+      contests: planAllows("trivia.run"),
+      games: crowdLabUi?.available() === true
     },
     categoryVisibility: {
       selfie: true,
       qna: qnaAvailable,
       assessments: knowledgeActivitiesAvailable,
-      contests: knowledgeActivitiesAvailable
+      contests: knowledgeActivitiesAvailable,
+      games: crowdLabUi?.available() === true
     },
     onSelectCategory: (view) => {
+      if (crowdLabUi?.isActive() && view !== "games") { interactionShell.setView("games"); return; }
       if (view === "qna") {
         interactionShell.setView("home");
         syncRendererVisibility();
@@ -1032,6 +1040,7 @@ function ensureInteractionsShell() {
       }
       if (view === "selfie") renderSelfiePanel();
       if (view === "polls") renderInteractionPanel();
+      if (view === "games") { crowdLabUi?.render(); syncRendererVisibility(); }
       if (view === "raffles") renderRafflePanel();
       if (view === "assessments" || view === "contests") syncRendererVisibility();
       if (view === "home") syncInteractionShellState();
@@ -1050,7 +1059,12 @@ function ensureInteractionsShell() {
   contestRenderer.dataset.interactionsView = "contests";
   selfieRenderer = document.createElement('div');
   selfieRenderer.dataset.interactionsView = 'selfie';
-  interactionShell.getContentRoot().append(pollsRenderer, raffleRenderer, assessmentRenderer, contestRenderer, selfieRenderer);
+  crowdLabRenderer = document.createElement("div");
+  crowdLabRenderer.className = "crowd-lab-panel";
+  crowdLabRenderer.dataset.interactionsView = "games";
+  crowdLabRenderer.hidden = true;
+  interactionShell.getContentRoot().append(pollsRenderer, raffleRenderer, assessmentRenderer, contestRenderer, selfieRenderer, crowdLabRenderer);
+  crowdLabUi?.mount(crowdLabRenderer);
   renderSelfiePanel();
   if (raffleController?.mountHost) {
     raffleHostRegistration = raffleController.mountHost({ role: "presenter", root: raffleRenderer, isActive: () => interactionShell.getView() === "raffles" });
@@ -1064,8 +1078,8 @@ function knowledgeActivityView() {
   const category = knowledgeActivityController?.getState?.().category;
   return category === "contest" ? "contests" : category === "assessment" ? "assessments" : "";
 }
-function activeInteractionView() { return activeInteraction ? "polls" : (raffleController?.getState?.().active ? "raffles" : knowledgeActivityView() || (selfieActive ? "selfie" : "home")); }
-function hasActiveInteractionShellLock() { return Boolean(activeInteraction || raffleController?.getState?.().active || knowledgeActivityView()); }
+function activeInteractionView() { return crowdLabUi?.isActive() ? "games" : activeInteraction ? "polls" : (raffleController?.getState?.().active ? "raffles" : knowledgeActivityView() || (selfieActive ? "selfie" : "home")); }
+function hasActiveInteractionShellLock() { return Boolean(crowdLabUi?.isActive() || activeInteraction || raffleController?.getState?.().active || knowledgeActivityView()); }
 function resetInactiveRaffleDraft() { if (hasActiveInteractionShellLock()) return false; return raffleController?.resetLocalSetup?.() || false; }
 function syncRendererVisibility() {
   if (!interactionShell) return;
@@ -1074,6 +1088,7 @@ function syncRendererVisibility() {
   if (assessmentRenderer) assessmentRenderer.hidden = interactionShell.getView() !== "assessments";
   if (selfieRenderer) selfieRenderer.hidden = interactionShell.getView() !== "selfie";
   if (contestRenderer) contestRenderer.hidden = interactionShell.getView() !== "contests";
+  if (crowdLabRenderer) crowdLabRenderer.hidden = interactionShell.getView() !== "games";
 }
 function returnInteractionsHome() {
   const shell = ensureInteractionsShell();
@@ -1090,12 +1105,15 @@ function syncInteractionShellState() {
   const activeRaffle = Boolean(raffleController?.getState?.().active);
   const activePoll = Boolean(activeInteraction);
   const activeKnowledge = knowledgeActivityView();
-  const locked = activePoll || activeRaffle || Boolean(activeKnowledge);
+  const activeCrowd = crowdLabUi?.isActive() === true;
+  shell.setCategoryVisible("games", crowdLabUi?.available() === true);
+  shell.setCategoryEnabled("games", crowdLabUi?.available() === true);
+  const locked = activeCrowd || activePoll || activeRaffle || Boolean(activeKnowledge);
   const view = activePoll ? "polls" : activeRaffle ? "raffles" : activeKnowledge || shell.getView();
   shell.setLocked(locked);
   shell.setCloseVisible(!locked);
-  shell.setLiveView?.(activePoll ? "polls" : activeRaffle ? "raffles" : activeKnowledge || (selfieActive ? "selfie" : (qnaQuestionsOpen ? "qna" : "")));
-  if (activePoll || activeRaffle || selfieActive || shell.getView() === "home") shell.setView(activeInteractionView());
+  shell.setLiveView?.(activeCrowd ? "games" : activePoll ? "polls" : activeRaffle ? "raffles" : activeKnowledge || (selfieActive ? "selfie" : (qnaQuestionsOpen ? "qna" : "")));
+  if (activeCrowd || activePoll || activeRaffle || selfieActive || shell.getView() === "home") shell.setView(activeInteractionView());
   shell.setTitleVisible?.(true);
   syncRendererVisibility();
   if (locked && !interactionPanelOpen) setInteractionPanelOpen(true);
@@ -1216,6 +1234,7 @@ function renderInteractionPanel() {
   ensureInteractionsShell();
   syncInteractionShellState();
   const shell = interactionShell;
+  if (crowdLabUi?.isActive() || shell.getView() === "games") { crowdLabUi?.render(); return; }
   if (selfieActive || shell.getView() === "selfie") { renderSelfiePanel(); return; }
   const panel = pollsRenderer;
   const active = activeInteraction || null;

@@ -111,7 +111,7 @@
 
   function create(options = {}) {
     const showCards = options.categoryVisibility?.selfie === true;
-    const categories = CATEGORIES.filter(({ id }) => id === "selfie" ? showCards : id !== "games" || !showCards);
+    const categories = CATEGORIES.filter(({ id }) => id === "selfie" ? showCards : id !== "games" || !showCards || options.includeGames === true);
     const modalTitle = () => showCards ? tr('shell.activities', 'Actividades') : tr('live.interactions', 'Interacciones');
     const closeLabel = () => showCards ? tr('shell.closeActivities', 'Cerrar actividades') : tr('shell.close', 'Cerrar interacciones');
     const root = options.root;

@@ -4,6 +4,7 @@ const eventLiveReturnKey = "immersa:event-live-return";
 const sessionId = params.get("session") || publicOpenContext.session || "demo01";
 const deckId = params.get("deck") || publicOpenContext.deck || "demo";
 const socket = io();
+window.ImmersaCrowdLab?.audience(socket);
 const audiencePulse = window.ImmersaPulseAudience?.(socket);
 window.ImmersaLiveShopAudience?.({ socket, deckId, sessionId });
 const referralInvitation = window.ImmersaReferrals?.audience(socket);

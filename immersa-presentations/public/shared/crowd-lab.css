@@ -1,0 +1,29 @@
+/* Beta Crowd Lab; no styles outside this feature's mounts. */
+.crowd-lab-panel {display:grid;gap:12px;padding:8px 0;color:inherit}
+.crowd-lab-panel[hidden],.crowd-lab-audience[hidden],.crowd-lab-screen[hidden]{display:none!important}
+.crowd-lab-panel h3,.crowd-lab-panel p {margin:0}
+.crowd-lab-panel p{font-size:13px;line-height:1.5;opacity:.8}
+.crowd-lab-actions {display:flex;flex-wrap:wrap;gap:8px}
+.crowd-lab-actions button{padding:12px 16px;border:1px solid #62647b;border-radius:12px;color:#fff;background:#252338;font-weight:700}
+.crowd-lab-actions button:first-child{background:#9514c9;border-color:#b20de9}.crowd-lab-actions button:disabled{opacity:.5}
+.crowd-lab-audience{position:fixed;z-index:35;inset:0;box-sizing:border-box;padding:max(80px,calc(env(safe-area-inset-top) + 62px)) max(16px,env(safe-area-inset-right)) max(88px,calc(env(safe-area-inset-bottom) + 76px)) max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:12px;background:#0c0e19;color:#f7f4ff;text-align:center;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none}
+.crowd-lab-audience h2{margin:0;font-size:clamp(20px,5vw,32px);letter-spacing:-.035em}
+.crowd-lab-audience p{margin:0;font-size:14px;color:#c8c4dd}
+.crowd-lab-pads{flex:1;min-height:70px;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.crowd-lab-pad{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border-radius:20px;border:1px solid #3a405e;background:linear-gradient(150deg,#273351,#171b30);color:#f9f6ff;touch-action:none;-webkit-touch-callout:none;font:inherit;font-size:clamp(13px,3.5vw,22px);font-weight:700}
+.crowd-lab-pad span{font-size:clamp(42px,13vw,105px);line-height:.8}
+.crowd-lab-pad[aria-pressed="true"]{background:#9514c9;border-color:#f3a9ff}
+.crowd-lab-pad:disabled{opacity:.45}
+.crowd-lab-screen{position:absolute;z-index:14;inset:0;overflow:hidden;background:#0b1026;color:#fff;pointer-events:none}
+.crowd-lab-screen canvas{position:absolute;inset:0;width:100%;height:100%}
+.crowd-lab-screen-hud{position:absolute;inset:0;padding:clamp(20px,4vw,60px);display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.crowd-lab-screen-hud div{display:flex;flex-direction:column;gap:5px}
+.crowd-lab-screen-hud strong{font-size:clamp(28px,5vw,72px);line-height:1;font-variant-numeric:tabular-nums}
+.crowd-lab-screen-hud small{letter-spacing:.1em;text-transform:uppercase;color:#c7c8e0;font-size:clamp(12px,1.5vw,24px)}
+.crowd-lab-message{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#101124ed;border-radius:20px;padding:24px 34px;font-size:clamp(24px,5vw,70px);font-weight:800;text-align:center;white-space:nowrap}
+.crowd-lab-message[hidden]{display:none}
+.crowd-lab-screen-footer{position:absolute;bottom:clamp(18px,3vh,46px);left:10%;right:10%;display:grid;gap:10px}
+.crowd-lab-meter{height:12px;position:relative;background:#3b4059;border-radius:10px;overflow:hidden}
+.crowd-lab-meter:after{content:"";position:absolute;left:50%;top:0;height:100%;width:2px;background:#fff7}
+.crowd-lab-meter i{position:absolute;height:100%;background:#c536f1;border-radius:10px}
+.crowd-lab-counts{display:flex;justify-content:space-between;color:#d9dcf5;font-size:clamp(14px,2vw,26px)}

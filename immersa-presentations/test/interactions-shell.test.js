@@ -356,3 +356,15 @@ test("Cards replace Games in the expanded and compact Speaker activity menus", (
   shell.setLiveView('selfie'); assert.equal(shell.getLiveView(), 'selfie');
   shell.setView('polls'); assert.equal(renderer.hidden, true);
 });
+
+test("Beta pilot explicitly opts into Games without removing Cards", () => {
+  const {root,document}=setup();
+  const shell=Shell.create({root,includeGames:true,categoryVisibility:{selfie:true,games:false},categoryEnabled:{games:false}});
+  assert.equal(category(root,"games").hidden,true);
+  assert.equal(category(root,"selfie").hidden,false);
+  assert.equal(shell.setView("games"),false);
+  shell.setCategoryVisible("games",true);shell.setCategoryEnabled("games",true);
+  const renderer=document.createElement("div");renderer.dataset.interactionsView="games";shell.getContentRoot().appendChild(renderer);
+  assert.equal(shell.setView("games"),true);assert.equal(renderer.hidden,false);
+  shell.setView("selfie");assert.equal(renderer.hidden,true);
+});
