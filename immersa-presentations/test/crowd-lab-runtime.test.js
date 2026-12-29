@@ -83,6 +83,20 @@ test("training has no time limit; only Speaker starts after Screen ready; countd
   assert.equal(h.state().status,"finished");assert.equal(h.ticks.size,0);
   await speaker.fire("crowd:close");assert.equal(h.state().status,"idle");
 });
+test("race clock excludes training, countdown and pauses; finish time is frozen and replay resets",async()=>{
+  const h=setup(),speaker=h.socket("presenter"),screen=h.socket("screen"),player=h.socket("audience","p");
+  await speaker.fire("crowd:start");const id=h.state().id;
+  screen.fire("crowd:ready",{id});h.tick(45000);assert.equal(h.state().elapsedMs,0);
+  speaker.fire("crowd:begin");h.tick(2000);assert.equal(h.state().elapsedMs,0);h.tick(1000);assert.equal(h.state().elapsedMs,0);
+  h.tick(3200);screen.fire("crowd:progress",{id,hit:0,miss:1});assert.equal(h.state().elapsedMs,3200);
+  h.tick(800);speaker.fire("crowd:pause");assert.equal(h.state().elapsedMs,4000);
+  h.tick(30000);speaker.fire("crowd:resume");assert.equal(h.state().elapsedMs,4000);
+  for(let hit=1;hit<=10;hit++){h.tick(3200);screen.fire("crowd:progress",{id,hit,miss:1});}
+  assert.equal(h.state().status,"finished");assert.equal(h.state().elapsedMs,36000);
+  h.tick(10000);h.runtime.sendCurrentState(player.sock,player.context);assert.equal(player.direct.at(-1).payload.elapsedMs,36000);
+  player.fire("crowd:retry");assert.equal(h.state().id,id);
+  speaker.fire("crowd:retry");assert.equal(h.state().status,"training");assert.notEqual(h.state().id,id);assert.equal(h.state().elapsedMs,0);assert.equal(h.state().hit,0);
+});
 test("primary Screen reconnect resets to training, old input and checkpoints rejected",async()=>{
   const h=setup(),speaker=h.socket("presenter"),screen=h.socket("screen"),player=h.socket("audience","p");
   await speaker.fire("crowd:start");const id=h.state().id;screen.fire("crowd:ready",{id});speaker.fire("crowd:begin");h.tick(3000);

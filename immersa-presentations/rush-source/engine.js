@@ -13430,7 +13430,7 @@ void main() {
       };
     }
     var Oc = () => {
-      He("progress").textContent = String(qe.hit).padStart(2, "0") + " / 10", He("accuracy").textContent = qe.attempts ? Math.round(qe.hit / qe.attempts * 100) + "%" : "\u2014", C_.forEach((i, e) => i.classList.toggle("on", e < qe.hit));
+      He("progress").textContent = String(qe.hit).padStart(2, "0") + " / 10", C_.forEach((i, e) => i.classList.toggle("on", e < qe.hit));
     };
     function Wo(i) {
       He("sponsor-select").disabled = i, He("pause").disabled = !i && bt !== "paused", He("pause").textContent = bt === "paused" ? "Continuar" : "Pausa", He("keys").hidden = !i, He("touch").hidden = !i, He("steermeter").hidden = !i;
@@ -14002,7 +14002,8 @@ normal=normalize(abs(det)*normal-sign(det)*(dFdx(detail)*r1+dFdy(detail)*r2));`)
         let t = document.createElement("span");
         t.style.left = e * 67 % 101 + "%", t.style.background = e % 3 === 0 ? "#b20de9" : e % 3 === 1 ? "#62ffd0" : "#f2f3ff", t.style.animationDelay = e % 13 * 0.035 + "s", i.appendChild(t);
       }
-      Hc("\xA1Nivel 1 superado!", '<strong id="finish-stats">10 arcos \xB7 ' + Math.round(qe.hit / qe.attempts * 100) + "% de precisi\xF3n</strong><br>Han completado la misi\xF3n de coordinaci\xF3n.", "Volver a jugar", jc), He("panel").classList.add("finished");
+      freezeRaceClock();
+      Hc("\xA1Nivel 1 superado!", '<strong id="finish-stats">Tiempo: <span id="finish-time">'+formatRaceTime(raceElapsed())+'</span></strong><br>10 arcos completados.\xA1Superen su tiempo!', "Volver a jugar", jc), He("panel").classList.add("finished");
     }
     function Hr() {
       jo = Ko = false, Ur.clear(), Ts = 0, He("left").classList.remove("held"), He("right").classList.remove("held");
@@ -14376,6 +14377,18 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
     })();
     let roundId=null,netStatus="ready",lastSteerPacket=-Infinity,remoteValue=0,reported=false,configured=false,assetsConfigured=false,screenReady=false,countdown=0,lastNetState=null;
     const parentSend=(rush,extra={})=>parent.postMessage({rush,id:roundId,...extra},location.origin);
+    let raceBase=0,raceAt=0,raceRunning=false;
+    const raceElapsed=()=>Math.max(0,raceBase+(raceRunning?performance.now()-raceAt:0));
+    function formatRaceTime(ms){const seconds=Math.floor(Math.max(0,ms)/1000);return String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");}
+    function renderRaceClock(){const t=formatRaceTime(raceElapsed());const hud=He("race-time"),finish=He("finish-time");if(hud.textContent!==t)hud.textContent=t;if(finish&&finish.textContent!==t)finish.textContent=t;}
+    function freezeRaceClock(){raceBase=raceElapsed();raceRunning=false;renderRaceClock();}
+    function syncRaceClock(s){
+      if(!Number.isFinite(s.elapsedMs))return;
+      const authoritative=Math.max(0,s.elapsedMs);
+      // Checkpoints correct drift without adding any network traffic.
+      raceBase=s.status==="running"&&raceRunning?Math.max(raceElapsed(),authoritative):authoritative;
+      raceAt=performance.now();raceRunning=s.status==="running"&&bt!=="complete";renderRaceClock();
+    }
     const phaseLabel=He("rush-phase");
     function label(text,large=false){phaseLabel.textContent=text;phaseLabel.hidden=!text;phaseLabel.classList.toggle("countdown",large);}
     function unlock(){Bc();Es(["training","countdown","running"].includes(bt));setTimeout(()=>{He("rush-audio-unlock").hidden=window.__audio?.state?.()==="running";},300);}
@@ -14384,6 +14397,7 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
     function setNet(s){
       lastNetState=s;
       if(s.id!==roundId)return;
+      syncRaceClock(s);
       const prev=netStatus;netStatus=s.status;
       if(prev===netStatus)return;
       if(netStatus==="training"){
@@ -14425,6 +14439,7 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
         if(!qe.complete)Jc();
         if(wr&&i-wr>700){He("message").className="";He("flash").className="";wr=0;}
       }
+      renderRaceClock();
       He("needle").style.left=50+qe.steer*48+"%";
       Ud(e,i/1000);Rs.update(qe.distance,bt);
       FX.render(i/1000);

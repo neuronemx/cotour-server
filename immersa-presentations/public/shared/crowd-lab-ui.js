@@ -1,5 +1,6 @@
 (function(root){
   "use strict";
+  const timeLabel=ms=>{const seconds=Math.floor(Math.max(0,Number(ms)||0)/1000);return String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");};
   const idle=()=>({id:null,status:"idle"});
   const interactive=s=>["training","countdown","running"].includes(s?.status);
   const active=s=>Boolean(s?.id)&&["training","countdown","running","paused","finished"].includes(s.status);
@@ -11,13 +12,14 @@
       host.innerHTML='<h3>IMMERSA RUSH</h3><p data-crowd-message></p><div class="crowd-lab-actions"></div>';
       const msg=host.querySelector("[data-crowd-message]"),actions=host.querySelector(".crowd-lab-actions");
       const score=(state.hit||0)+" / 10 arcos";
-      msg.textContent=error||state.notice||(state.status==="training"?(state.ready?"Entrenamiento activo. Público ya puede mover la nave.":"Cargando el juego en Pantalla…"):state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Nivel 1 · "+score:state.status==="paused"?"Misión pausada.":state.status==="finished"?"¡Nivel 1 superado! · "+score:"Todo el público controla una sola nave.");
+      msg.textContent=error||state.notice||(state.status==="training"?(state.ready?"Entrenamiento activo. Público ya puede mover la nave.":"Cargando el juego en Pantalla…"):state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Nivel 1 · "+score:state.status==="paused"?"Misión pausada.":state.status==="finished"?"¡Nivel 1 superado! · "+timeLabel(state.elapsedMs):"Todo el público controla una sola nave.");
       const button=(label,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.textContent=label;b.disabled=disabled||!available||!socket.connected;b.onclick=()=>{error="";socket.emit("crowd:"+action);};actions.appendChild(b);};
       if(!active(state))button("Activar RUSH","start");
       else{
         if(state.status==="training")button("Iniciar misión","begin",!state.ready);
         if(state.status==="running"||state.status==="countdown")button("Pausar","pause");
         if(state.status==="paused")button("Continuar","resume",!state.ready);
+        if(state.status==="finished")button("Volver a jugar","retry");
         button(state.status==="finished"?"Cerrar juego":"Terminar","close");
       }
     }
@@ -73,7 +75,7 @@
       state=next||idle();
       if(!active(state)){if(node)node.hidden=true;clearInterval(renewal);renewal=null;return;}
       ensure();node.hidden=false;
-      node.querySelector("[data-crowd-message]").textContent=state.status==="training"?"Entrenamiento · Prueba los controles":state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Mantén presionada la dirección":state.status==="paused"?"Misión pausada":"¡Nivel 1 superado!";
+      node.querySelector("[data-crowd-message]").textContent=state.status==="training"?"Entrenamiento · Prueba los controles":state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Mantén presionada la dirección":state.status==="paused"?"Misión pausada":"¡Nivel 1 superado! · "+timeLabel(state.elapsedMs);
       pads.forEach(b=>b.disabled=!interactive(state));
       if(won)feedback("win");else if(missed)feedback("miss");
       clearInterval(renewal);renewal=null;
@@ -91,7 +93,7 @@
     function destroy(){clearTimeout(loadTimer);loaded=false;provenReady=false;if(frame){frame.remove();frame=null;}if(node)node.hidden=true;}
     function mount(){
       if(!node){node=document.createElement("section");node.className="crowd-lab-screen";node.hidden=true;container.appendChild(node);}
-      node.hidden=false;frame=document.createElement("iframe");frame.title="Immersa RUSH";frame.src="/shared/rush/index.html?v=07-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
+      node.hidden=false;frame=document.createElement("iframe");frame.title="Immersa RUSH";frame.src="/shared/rush/index.html?v=07-2";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
       loadTimer=setTimeout(()=>{if(!provenReady&&state.id)socket.emit("crowd:screen-error",{id:state.id});},40000);
     }
     function receive(next){
