@@ -76,6 +76,18 @@
     header.append(copy, total);
     article.appendChild(header);
 
+    if (poll.responseFormat === "text") {
+      const responses = document.createElement("ul");
+      responses.className = "open-poll-history";
+      for (const answer of poll.answers || []) {
+        const item = document.createElement("li");
+        item.textContent = answer;
+        responses.appendChild(item);
+      }
+      article.appendChild(responses);
+      return article;
+    }
+
     const options = document.createElement("div");
     options.className = "basic-metrics-options";
     (poll.options || []).forEach((option) => {

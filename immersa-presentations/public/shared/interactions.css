@@ -1966,3 +1966,55 @@ body.stage-actions-open .interaction-slide-scrim {
     min-height: 54px;
   }
 }
+.open-poll-form {
+  display: grid;
+  gap: 10px;
+}
+
+.open-poll-form label {
+  display: grid;
+  gap: 6px;
+}
+
+.open-poll-form textarea {
+  width: 100%;
+  min-height: 78px;
+  resize: vertical;
+  border: 1px solid rgba(234, 255, 251, .22);
+  border-radius: 10px;
+  padding: 10px;
+  background: rgba(0, 0, 0, .32);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+
+.open-poll-inbox {
+  display: grid;
+  gap: 7px;
+  max-height: min(45dvh, 360px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.open-poll-answer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(234, 255, 251, .14);
+}
+
+.open-poll-answer p,
+.open-poll-projected {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.interaction-results-overlay .open-poll-projected {
+  margin: 0;
+  padding-block-start: 16px;
+  border-top: 1px solid rgba(234, 255, 251, .24);
+  font-size: clamp(23px, 3vw, 40px);
+}

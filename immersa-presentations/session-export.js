@@ -84,6 +84,9 @@ async function writeSessionWorkbook(repository, summary, stream, options = {}) {
   for (const poll of summary.polls) for (const option of poll.options || []) {
     add(sheets.summary, {metric: poll.prompt + " · " + option.label, value: option.count});
   }
+  for (const poll of summary.polls) for (const answer of poll.answers || []) {
+    add(sheets.summary, { metric: poll.prompt, value: answer });
+  }
   const raffles = await repository.raffles(summary.id);
   let offset = 0;
   for (;;) {

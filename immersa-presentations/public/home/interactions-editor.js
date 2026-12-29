@@ -332,10 +332,15 @@
     const bilingual = englishVariantAvailable();
     draft.en = draft.en || { prompt: '', options: {} };
     draft.en.options = draft.en.options || {};
-    form.innerHTML = '<div class="interaction-form-header"><h3>' + (index === null ? 'Crear encuesta' : 'Editar encuesta') + '</h3></div><label><span>Título interno</span><input name="title" autocomplete="off" placeholder="Ej. Pulso inicial de audiencia"></label><label><span>Pregunta visible para público · ES</span><textarea name="prompt" rows="3" required placeholder="¿Qué esperas de esta sesión?"></textarea></label>' + (bilingual ? englishFieldMarkup('Pregunta en inglés', '<textarea name="promptEn" rows="3" placeholder="Agregar versión en inglés"></textarea>') : '') + '<div class="interaction-activation"><span>Activación</span><div class="interaction-segmented" role="group" aria-label="Activación"><button type="button" class="is-active">Libre</button><button type="button" disabled>Fijar a slide <small>Próximamente</small></button></div><p>Speaker o Backstage la lanzan cuando quieran.</p></div><div class="interaction-options-editor"><div class="interaction-options-title"><strong>Opciones</strong></div><div class="interaction-options-fields"></div></div><div class="modal-actions"><button class="secondary-action" type="button" data-cancel>Cancelar</button><div class="interaction-submit-feedback"><p class="interaction-form-status" role="alert" aria-live="assertive"></p><button class="primary-action" type="submit">Guardar encuesta</button></div></div>';
+    form.innerHTML = '<div class="interaction-form-header"><h3>' + (index === null ? 'Crear encuesta' : 'Editar encuesta') + '</h3></div><label><span>Tipo de respuesta</span><select name="responseFormat"><option value="options">Opciones</option><option value="text">Pregunta abierta</option></select></label><label><span>Título interno</span><input name="title" autocomplete="off" placeholder="Ej. Pulso inicial de audiencia"></label><label><span>Pregunta visible para público · ES</span><textarea name="prompt" rows="3" required placeholder="¿Qué esperas de esta sesión?"></textarea></label>' + (bilingual ? englishFieldMarkup('Pregunta en inglés', '<textarea name="promptEn" rows="3" placeholder="Agregar versión en inglés"></textarea>') : '') + '<div class="interaction-activation"><span>Activación</span><div class="interaction-segmented" role="group" aria-label="Activación"><button type="button" class="is-active">Libre</button><button type="button" disabled>Fijar a slide <small>Próximamente</small></button></div><p>Speaker o Backstage la lanzan cuando quieran.</p></div><div class="interaction-options-editor"><div class="interaction-options-title"><strong>Opciones</strong></div><div class="interaction-options-fields"></div></div><div class="modal-actions"><button class="secondary-action" type="button" data-cancel>Cancelar</button><div class="interaction-submit-feedback"><p class="interaction-form-status" role="alert" aria-live="assertive"></p><button class="primary-action" type="submit">Guardar encuesta</button></div></div>';
     const title = form.elements.title;
     const prompt = form.elements.prompt;
     const optionsFields = form.querySelector(".interaction-options-fields");
+    const format = form.elements.responseFormat;
+    const syncFormat = () => { optionsFields.parentElement.hidden = format.value === "text"; };
+    format.value = draft.responseFormat === "text" ? "text" : "options";
+    format.addEventListener("change", syncFormat);
+    syncFormat();
     title.value = draft.title || "";
     prompt.value = draft.prompt || "";
     if (bilingual) form.elements.promptEn.value = draft.en.prompt || '';
@@ -381,10 +386,11 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const next = normalizeForForm({ ...draft, title: title.value.trim(), prompt: prompt.value.trim() });
-      next.options = draft.options.map((option, optionIndex) => ({ id: option.id || optionId(optionIndex), label: String(option.label || "").trim() })).filter((option) => option.label);
+      next.responseFormat = format.value;
+      next.options = format.value === "text" ? [] : draft.options.map((option, optionIndex) => ({ id: option.id || optionId(optionIndex), label: String(option.label || "").trim() })).filter((option) => option.label);
       if (bilingual) next.en = { prompt: form.elements.promptEn.value.trim(), options: Object.fromEntries(next.options.map((option) => [option.id, String(draft.en.options[option.id] || '').trim()]).filter(([, label]) => label)) };
       if (!next.prompt) return setFormStatus(form, "La pregunta visible para público es obligatoria.", "error");
-      if (next.options.length < MIN_OPTIONS) return setFormStatus(form, "Agrega al menos dos opciones.", "error");
+      if (next.responseFormat !== "text" && next.options.length < MIN_OPTIONS) return setFormStatus(form, "Agrega al menos dos opciones.", "error");
       const saved = [...interactions];
       if (editingIndex === null) saved.push(next);
       else saved[editingIndex] = next;
@@ -425,7 +431,7 @@
         item.className = "interaction-list-item";
         const count = Array.isArray(interaction.options) ? interaction.options.length : 0;
         const activation = interaction.slide_id ? "fija" : "libre";
-        item.innerHTML = '<div class="interaction-list-copy"><strong>' + escapeHtml(interaction.title || "Sin título") + '</strong><span>' + escapeHtml(interaction.prompt || "Sin pregunta") + '</span><small>' + count + ' opcion' + (count === 1 ? '' : 'es') + ' · ' + activation + '</small></div><div class="interaction-list-actions"></div>';
+        item.innerHTML = '<div class="interaction-list-copy"><strong>' + escapeHtml(interaction.title || "Sin título") + '</strong><span>' + escapeHtml(interaction.prompt || "Sin pregunta") + '</span><small>' + (interaction.responseFormat === 'text' ? 'Pregunta abierta' : count + ' opcion' + (count === 1 ? '' : 'es')) + ' · ' + activation + '</small></div><div class="interaction-list-actions"></div>';
         const actions = item.querySelector(".interaction-list-actions");
         actions.append(
           makeButton("Editar", "interactions-text-action", () => {

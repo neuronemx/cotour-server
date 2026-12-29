@@ -1,5 +1,7 @@
 const { createHash } = require("node:crypto");
 const { officialSessionCondition } = require("./commercial/full-room");
+const OPEN_POLL_MARKER = "__immersa_open_text__";
+const openAnswerOptionId = (response) => "__immersa_text_" + response.revision;
 
 function text(value) {
   return String(value || "").trim();
@@ -155,7 +157,13 @@ class PresentationMetricsRepository {
     if (!active) return false;
     const executionId = await this.ensurePollExecution(text(presentationSessionId), active);
     if (!executionId) return false;
-    for (const [index, option] of (active.options || []).entries()) {
+    const open = active.responseFormat === "text";
+    const responses = snapshot.responses || [];
+    // Use the existing normalized answer values and retain the most recent choice per participant.
+    const options = open
+      ? [{ id: OPEN_POLL_MARKER, label: "Pregunta abierta" }, ...responses.map(response => ({ id: openAnswerOptionId(response), label: response.text }))]
+      : active.options || [];
+    for (const [index, option] of options.entries()) {
       if (!option?.id) continue;
       await this.pool.execute(
         `INSERT INTO presentation_poll_options (poll_execution_id, option_id, label, sort_order)
@@ -164,14 +172,17 @@ class PresentationMetricsRepository {
         [executionId, text(option.id), text(option.label), index]
       );
     }
-    for (const response of snapshot.responses || []) {
-      if (!response?.audienceId || !response?.optionId) continue;
+    for (const response of responses) {
+      const optionId = open ? openAnswerOptionId(response) : response?.optionId;
+      if (!response?.audienceId || !optionId) continue;
       await this.pool.execute(
         `INSERT INTO presentation_poll_responses
            (poll_execution_id, audience_id, option_id, submitted_at)
          VALUES (?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE option_id = VALUES(option_id), submitted_at = VALUES(submitted_at)`,
-        [executionId, text(response.audienceId), text(response.optionId), date(response.submittedAt)]
+         ON DUPLICATE KEY UPDATE
+           option_id = IF(VALUES(submitted_at) >= submitted_at, VALUES(option_id), option_id),
+           submitted_at = GREATEST(VALUES(submitted_at), submitted_at)`,
+        [executionId, text(response.audienceId), text(optionId), date(response.submittedAt)]
       );
     }
     if (closedAt) {
@@ -280,8 +291,15 @@ class PresentationMetricsRepository {
       });
       const poll = sessionPolls.get(pollId);
       const count = Number(row.response_count || 0);
+      if (row.option_id === OPEN_POLL_MARKER) {
+        poll.responseFormat = "text";
+        poll.answers = [];
+        continue;
+      }
       poll.totalResponses += count;
-      if (row.option_id != null) poll.options.push({ id: String(row.option_id), label: row.label, count });
+      if (poll.responseFormat === "text") {
+        if (count) poll.answers.push(row.label);
+      } else if (row.option_id != null) poll.options.push({ id: String(row.option_id), label: row.label, count });
     }
     const qnaBySession = new Map((qnaRows || []).map((row) => [String(row.presentation_session_id), {
       received: Number(row.questions_received || 0),

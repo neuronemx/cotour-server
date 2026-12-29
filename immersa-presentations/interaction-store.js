@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const { TimeSyncStore, createTimeSyncSocketHandlers } = require("./time-sync-store");
 const { BreakoutStore } = require("./breakout-store");
 const { createBreakoutSocketHandlers } = require("./breakout-sockets");
@@ -39,7 +40,8 @@ class InteractionStore {
           .filter((option) => option && option.id && option.label)
           .map((option) => ({ id: String(option.id), label: String(option.label) }))
       : [];
-    if (!options.length) return null;
+    const open = interaction.type === "poll" && interaction.responseFormat === "text";
+    if (!open && !options.length) return null;
     const en = interaction.en && typeof interaction.en === "object" ? interaction.en : {};
     const enOptions = en.options && typeof en.options === "object" ? en.options : {};
     return {
@@ -47,7 +49,8 @@ class InteractionStore {
       type: String(interaction.type),
       title: String(interaction.title || interaction.prompt || "Interacción"),
       prompt: String(interaction.prompt || interaction.title || "Elige una opción"),
-      options,
+      options: open ? [] : options,
+      ...(open ? { responseFormat: "text" } : {}),
       en: { prompt: String(en.prompt || "").trim(), options: Object.fromEntries(options.map((option) => [option.id, String(enOptions[option.id] || "").trim()]).filter(([, label]) => label)) },
       allowMultiple: Boolean(interaction.allowMultiple),
       source: interaction.source ? String(interaction.source) : "deck"
@@ -58,13 +61,15 @@ class InteractionStore {
     const normalized = this.normalizeInteraction(interaction);
     if (!normalized) return null;
     const session = this.getSession(sessionId);
+    if (session.active?.responseFormat === "text") this.rememberMetricsSnapshot(sessionId, new Date().toISOString());
     session.active = {
       ...normalized,
       launchedAt: new Date().toISOString(),
       closedAt: null
     };
     session.responses = new Map();
-    session.resultsVisible = true;
+    session.resultsVisible = normalized.responseFormat !== "text";
+    session.projectedAnswer = null;
     return session.active;
   }
 
@@ -75,6 +80,7 @@ class InteractionStore {
       this.rememberMetricsSnapshot(sessionId, session.active.closedAt);
     }
     session.resultsVisible = false;
+    session.projectedAnswer = null;
     const closed = session.active;
     session.active = null;
     session.responses = new Map();
@@ -83,14 +89,14 @@ class InteractionStore {
 
   revealResults(sessionId) {
     const session = this.getSession(sessionId);
-    if (!session.active) return null;
+    if (!session.active || session.active.responseFormat === "text") return null;
     session.resultsVisible = true;
     return this.getResults(sessionId);
   }
 
   hideResults(sessionId) {
     const session = this.getSession(sessionId);
-    if (!session.active) return null;
+    if (!session.active || session.active.responseFormat === "text") return null;
     session.resultsVisible = false;
     return this.getResults(sessionId);
   }
@@ -102,7 +108,7 @@ class InteractionStore {
   submitResponse({ sessionId, interactionId, audienceId, optionId }) {
     const session = this.getSession(sessionId);
     const active = session.active;
-    if (!active || active.id !== interactionId) return { ok: false, reason: "interaction_not_active" };
+    if (!active || active.id !== interactionId || active.responseFormat === "text") return { ok: false, reason: "interaction_not_active" };
     if (!audienceId) return { ok: false, reason: "missing_audience_id" };
     const option = active.options.find((item) => item.id === optionId);
     if (!option) return { ok: false, reason: "invalid_option" };
@@ -121,6 +127,47 @@ class InteractionStore {
     return { ok: true, response };
   }
 
+  submitText({ sessionId, interactionId, launchedAt, audienceId, text }) {
+    const session = this.getSession(sessionId);
+    const active = session.active;
+    if (active?.responseFormat !== "text" || active.id !== interactionId || active.launchedAt !== launchedAt) {
+      return { ok: false, reason: "interaction_not_active" };
+    }
+    const value = typeof text === "string" ? text.trim() : "";
+    if (!value || value.length > 240 || !audienceId) return { ok: false, reason: "invalid_text" };
+    const key = this.responseKey(sessionId, interactionId, audienceId);
+    const previous = session.responses.get(key);
+    if (previous?.text === value) return { ok: true, response: previous };
+    const submittedAt = new Date(Math.max(Date.now(), previous ? Date.parse(previous.submittedAt) + 1 : 0)).toISOString();
+    const response = { audienceId, id: previous?.id || randomUUID(), revision: randomUUID(), text: value, submittedAt };
+    session.responses.set(key, response);
+    return { ok: true, response };
+  }
+
+  projectText(sessionId, { interactionId, launchedAt, revision }) {
+    const session = this.getSession(sessionId);
+    const active = session.active;
+    if (active?.responseFormat !== "text" || active.id !== interactionId || active.launchedAt !== launchedAt) return false;
+    if (revision === null) {
+      session.projectedAnswer = null;
+      return true;
+    }
+    const response = Array.from(session.responses.values()).find((item) => item.revision === revision);
+    if (!response) return false;
+    session.projectedAnswer = { revision, text: response.text };
+    return true;
+  }
+
+  getScreenQuestion(sessionId) {
+    const session = this.getSession(sessionId);
+    const active = session.active;
+    if (active?.responseFormat !== "text") return null;
+    return {
+      interactionId: active.id, responseFormat: "text", prompt: active.prompt, en: { prompt: active.en.prompt },
+      selectedText: session.projectedAnswer?.text || ""
+    };
+  }
+
   getAudienceResponse(sessionId, audienceId) {
     const session = this.getSession(sessionId);
     if (!session.active || !audienceId) return null;
@@ -132,6 +179,11 @@ class InteractionStore {
     const active = session.active;
     if (!active) return null;
     const totalResponses = session.responses.size;
+    if (active.responseFormat === "text") return {
+      interactionId: active.id, launchedAt: active.launchedAt, responseFormat: "text", totalResponses,
+      answers: Array.from(session.responses.values(), ({ id, revision, text }) => ({ id, revision, text })),
+      projectedRevision: session.projectedAnswer?.revision || null
+    };
     const counts = new Map(active.options.map((option) => [option.id, 0]));
     for (const response of session.responses.values()) counts.set(response.optionId, (counts.get(response.optionId) || 0) + 1);
     return {
@@ -148,19 +200,20 @@ class InteractionStore {
     };
   }
 
-  getMetricsSnapshot(sessionId) {
+  getMetricsSnapshot(sessionId, response = null) {
     const session = this.getSession(sessionId);
     if (!session.active) return null;
     return {
       active: {
         id: session.active.id,
         type: session.active.type,
+        ...(session.active.responseFormat === "text" ? { responseFormat: "text" } : {}),
         title: session.active.title,
         prompt: session.active.prompt,
         options: session.active.options.map((option) => ({ ...option })),
         launchedAt: session.active.launchedAt
       },
-      responses: Array.from(session.responses.values()).map((response) => ({ ...response }))
+      responses: response ? [{ ...response }] : Array.from(session.responses.values(), (item) => ({ ...item }))
     };
   }
 
@@ -191,6 +244,7 @@ class InteractionStore {
       active: {
         id: active.id,
         type: active.type,
+        ...(active.responseFormat === "text" ? { responseFormat: "text" } : {}),
         title: active.title,
         prompt: active.prompt,
         options: active.options,
@@ -198,7 +252,10 @@ class InteractionStore {
         launchedAt: active.launchedAt,
         source: active.source
       },
-      response: response ? { optionId: response.optionId, submittedAt: response.submittedAt } : null,
+      response: response ? {
+        ...(active.responseFormat === "text" ? { text: response.text } : { optionId: response.optionId }),
+        submittedAt: response.submittedAt
+      } : null,
       resultsVisible: session.resultsVisible
     };
   }
@@ -239,11 +296,11 @@ function createInteractionSocketHandlers({
     return context?.role === "presenter" || context?.role === "stage";
   }
 
-  async function persistPoll(context, closedAt = null) {
+  async function persistPoll(context, closedAt = null, response = null) {
     if (typeof onPollChanged !== "function") return;
-    const snapshot = store.getMetricsSnapshot(context.sessionId);
+    const snapshot = store.getMetricsSnapshot(context.sessionId, response);
     if (!snapshot) return;
-    store.rememberMetricsSnapshot(context.sessionId, closedAt);
+    if (!response) store.rememberMetricsSnapshot(context.sessionId, closedAt);
     try {
       await onPollChanged(context, snapshot, closedAt);
     } catch (error) {
@@ -256,7 +313,10 @@ function createInteractionSocketHandlers({
     if (!results) return;
     io.to(getRoleRoomKey(roomKey, "presenter")).emit("interaction:results_updated", results);
     io.to(getRoleRoomKey(roomKey, "stage")).emit("interaction:results_updated", results);
-    if (store.getSession(sessionId).resultsVisible) io.to(getRoleRoomKey(roomKey, "screen")).emit("interaction:show_results", results);
+    const screen = store.getScreenQuestion(sessionId);
+    if (screen || store.getSession(sessionId).resultsVisible) {
+      io.to(getRoleRoomKey(roomKey, "screen")).emit("interaction:show_results", screen || results);
+    }
     onPublicResultsChanged?.(roomKey, sessionId);
   }
 
@@ -274,10 +334,14 @@ function createInteractionSocketHandlers({
 
   async function sendCurrentState(socket, context) {
     if (!context?.sessionId) return;
-    socket.emit("interaction:state", store.getState(context.sessionId, context.audienceId));
+    const audienceId = context.role === "audience" ? context.audienceId : undefined;
+    socket.emit("interaction:state", store.getState(context.sessionId, audienceId));
     const results = store.getResults(context.sessionId);
     if (results && (context.role === "presenter" || context.role === "stage")) socket.emit("interaction:results_updated", results);
-    if (results && context.role === "screen" && store.getSession(context.sessionId).resultsVisible) socket.emit("interaction:show_results", results);
+    if (context.role === "screen") {
+      const screen = store.getScreenQuestion(context.sessionId);
+      if (screen || (results && store.getSession(context.sessionId).resultsVisible)) socket.emit("interaction:show_results", screen || results);
+    }
     timeSyncSockets.sendCurrentState(socket, context);
     breakoutSockets.sendCurrentState(socket, context);
     pongSockets.sendCurrentState(socket, context);
@@ -357,14 +421,42 @@ function createInteractionSocketHandlers({
       await persistPoll(context);
     });
 
-    socket.on("interaction:close", async () => {
+    socket.on("interaction:submit_text", async (payload, acknowledge) => {
+      const reply = typeof acknowledge === "function" ? acknowledge : () => {};
+      const context = getContext();
+      if (!context?.roomKey || !context.sessionId || context.role !== "audience" || !context.audienceId) return reply({ ok: false });
+      const { interactionId, launchedAt, text } = payload || {};
+      const first = !store.getAudienceResponse(context.sessionId, context.audienceId);
+      const result = store.submitText({ sessionId: context.sessionId, interactionId, launchedAt, text, audienceId: context.audienceId });
+      if (!result.ok) return reply(result);
+      if (first) capturePulseAction?.(context, socket)?.("poll");
+      const { id, revision, text: answer, submittedAt } = result.response;
+      const update = { interactionId, launchedAt, answer: { id, revision, text: answer }, totalResponses: store.getSession(context.sessionId).responses.size };
+      io.to(getRoleRoomKey(context.roomKey, "presenter")).emit("interaction:text_response", update);
+      io.to(getRoleRoomKey(context.roomKey, "stage")).emit("interaction:text_response", update);
+      reply({ ok: true, response: { text: answer, submittedAt } });
+      await persistPoll(context, null, result.response);
+    });
+
+    socket.on("interaction:project_text", (payload) => {
+      const context = getContext();
+      if (!context?.roomKey || !context.sessionId || !canControlInteractions(context)) return;
+      if (store.projectText(context.sessionId, payload || {})) emitResults(context.roomKey, context.sessionId);
+    });
+
+    socket.on("interaction:close", async (payload) => {
       const context = getContext();
       if (!context?.roomKey || !context?.sessionId || !canControlInteractions(context)) return;
+      if (payload?.launchedAt && store.getSession(context.sessionId).active?.launchedAt !== payload.launchedAt) return;
       const closed = store.close(context.sessionId);
       onPublicResultsChanged?.(context.roomKey, context.sessionId);
       const remembered = store.getMetricsSnapshots(context.sessionId).find((item) => (
         item.snapshot?.active?.launchedAt === closed?.launchedAt
       ));
+      coordinator?.notifyActivityChange?.(context.sessionId);
+      io.to(context.roomKey).emit("interaction:closed", { interactionId: closed?.id || "" });
+      io.to(context.roomKey).emit("interaction:state", store.getState(context.sessionId));
+      io.to(getRoleRoomKey(context.roomKey, "screen")).emit("interaction:hide_results", { interactionId: closed?.id || "" });
       if (remembered && typeof onPollChanged === "function") {
         try {
           await onPollChanged(context, remembered.snapshot, remembered.closedAt);
@@ -372,10 +464,6 @@ function createInteractionSocketHandlers({
           console.error("Unable to persist closed poll metrics", error);
         }
       }
-      coordinator?.notifyActivityChange?.(context.sessionId);
-      io.to(context.roomKey).emit("interaction:closed", { interactionId: closed?.id || "" });
-      io.to(context.roomKey).emit("interaction:state", store.getState(context.sessionId));
-      io.to(getRoleRoomKey(context.roomKey, "screen")).emit("interaction:hide_results", { interactionId: closed?.id || "" });
     });
 
     socket.on("interaction:reveal_results", () => {

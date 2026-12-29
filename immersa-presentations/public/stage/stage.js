@@ -222,7 +222,7 @@ function normalizeOverlayState(next = {}) {
 
 function normalizeInteractionList(data) {
   const list = Array.isArray(data) ? data : Array.isArray(data?.interactions) ? data.interactions : [];
-  return list.filter((item) => item && item.id && item.type && Array.isArray(item.options) && item.options.length);
+  return list.filter((item) => item && item.id && item.type && (item.responseFormat === "text" || (Array.isArray(item.options) && item.options.length)));
 }
 
 function clearSelectedInteraction() { selectedInteractionId = ""; }
@@ -691,6 +691,12 @@ function renderStageActionsPanel() {
     return;
   }
 
+  if (active.responseFormat === "text") {
+    interactionShell.setView("polls");
+    syncRendererVisibility();
+    window.ImmersaOpenPoll.renderController(pollsRenderer, active, interactionResults, socket);
+    return;
+  }
   const revealLabel = interactionResultsVisible ? "Ocultar resultados" : "Mostrar resultados";
   const closeControl = '<div class="interaction-close-slider" data-interaction-close-slider role="button" aria-label="Desliza para cerrar encuesta" tabindex="0" style="--close-progress:0;--close-x:0px"><span class="interaction-close-slider-track"></span><span class="interaction-close-slider-label">Desliza para cerrar encuesta</span><span class="interaction-close-slider-knob" aria-hidden="true">›</span></div>';
   interactionShell.setView("polls");
@@ -764,6 +770,12 @@ socket.on("audience_count", (count) => { audience.textContent = count; });
 socket.on("drawing_stroke", (stroke) => drawingOverlay?.addStroke(stroke));
 socket.on("interaction:state", updateInteractionState);
 socket.on("interaction:active", (interaction) => { activeInteraction = interaction || null; if (activeInteraction?.id) selectedInteractionId = String(activeInteraction.id); interactionResults = null; interactionResultsVisible = false; renderStageActionsPanel(); });
+socket.on("interaction:text_response", (update) => {
+  const next = window.ImmersaOpenPoll.withAnswer(activeInteraction, interactionResults, update);
+  if (next === interactionResults) return;
+  interactionResults = next;
+  renderStageActionsPanel();
+});
 socket.on("interaction:results_updated", handleInteractionResults);
 socket.on("interaction:show_results", () => { interactionResultsVisible = true; renderStageActionsPanel(); });
 socket.on("interaction:hide_results", () => { interactionResultsVisible = false; renderStageActionsPanel(); });

@@ -728,7 +728,15 @@ function popReaction(emoji) {
 function initDrawingOverlay() { if (drawingOverlay || !window.ImmersaDrawingOverlay) return; drawingOverlay = window.ImmersaDrawingOverlay.create({ root: screenRoot, slide, getSlideIndex: () => currentSlideIndex, getClipRect: () => slideViewport?.clipRect(), zIndex: 2 }); }
 function ensureInteractionOverlay() { if (interactionOverlay) return interactionOverlay; interactionOverlay = document.createElement("section"); interactionOverlay.className = "interaction-results-overlay interaction-hidden"; interactionOverlay.setAttribute("aria-label", "Resultados de interacción"); screenRoot.appendChild(interactionOverlay); return interactionOverlay; }
 function renderResultRows(results) { return '<div class="interaction-results-list">' + results.options.map((option) => '<div class="interaction-result-row"><div class="interaction-result-label"><span>' + option.label + '</span><strong>' + option.percentage + '%</strong></div><div class="interaction-result-bar"><span style="width:' + option.percentage + '%"></span></div></div>').join("") + '</div>'; }
-function showInteractionResults(results) { if (!results) return; lastInteractionResults = results; const labels = results.en?.options || {}; const translated = operationalLocale === 'en' && results.en?.prompt?.trim() && results.options?.every((option) => String(labels[option.id] || '').trim()); const display = translated ? { ...results, title: 'Poll', prompt: results.en.prompt, options: results.options.map((option) => ({ ...option, label: labels[option.id] })) } : results; const overlay = ensureInteractionOverlay(); overlay.classList.remove("interaction-hidden"); overlay.innerHTML = '<h2>' + (display.title || 'Resultados') + '</h2><p>' + (display.prompt || '') + '</p>' + renderResultRows(display); syncScreenFocus(); }
+function showInteractionResults(results) { if (!results) return; lastInteractionResults = results;
+  if (results.responseFormat === "text") {
+    const overlay = ensureInteractionOverlay();
+    window.ImmersaOpenPoll.renderScreen(overlay, results, operationalLocale);
+    overlay.classList.remove("interaction-hidden");
+    syncScreenFocus();
+    return;
+  }
+  const labels = results.en?.options || {}; const translated = operationalLocale === 'en' && results.en?.prompt?.trim() && results.options?.every((option) => String(labels[option.id] || '').trim()); const display = translated ? { ...results, title: 'Poll', prompt: results.en.prompt, options: results.options.map((option) => ({ ...option, label: labels[option.id] })) } : results; const overlay = ensureInteractionOverlay(); overlay.classList.remove("interaction-hidden"); overlay.innerHTML = '<h2>' + (display.title || 'Resultados') + '</h2><p>' + (display.prompt || '') + '</p>' + renderResultRows(display); syncScreenFocus(); }
 function hideInteractionResults() { lastInteractionResults = null; ensureInteractionOverlay().classList.add("interaction-hidden"); syncScreenFocus(); }
 function renderQnaScreen(payload = {}) {
   const question = payload.visible ? payload.question : null;

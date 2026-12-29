@@ -57,12 +57,13 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir, tmpDir })
 
   function normalizeInteraction(item, index) {
     const prompt = String(item?.prompt || "").trim();
+    const open = item?.responseFormat === "text";
     if (!prompt) {
       const error = new Error("Interaction prompt is required");
       error.statusCode = 400;
       throw error;
     }
-    const options = Array.isArray(item?.options)
+    const options = !open && Array.isArray(item?.options)
       ? item.options
         .map((option, optionIndex) => ({
           id: String(option?.id || optionId(optionIndex)).trim() || optionId(optionIndex),
@@ -70,7 +71,7 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir, tmpDir })
         }))
         .filter((option) => option.label)
       : [];
-    if (options.length < 2) {
+    if (!open && options.length < 2) {
       const error = new Error("Poll interactions require at least two options");
       error.statusCode = 400;
       throw error;
@@ -82,8 +83,9 @@ function createDeckInteractionHandlers({ dataDecksDir, staticDecksDir, tmpDir })
       id: String(item?.id || "int_" + Date.now() + "_" + index).trim(),
       slide_id: item?.slide_id ? String(item.slide_id) : null,
       type: "poll",
-      title: String(item?.title || prompt).trim() || prompt,
-      prompt,
+      ...(open ? { responseFormat: "text" } : {}),
+      title: open ? (String(item?.title || prompt).trim() || prompt).slice(0, 255) : String(item?.title || prompt).trim() || prompt,
+      prompt: open ? prompt.slice(0, 500) : prompt,
       options,
       en: {
         prompt: String(english.prompt || "").trim().slice(0, 1000),

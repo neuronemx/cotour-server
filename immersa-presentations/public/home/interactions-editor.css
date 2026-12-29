@@ -446,6 +446,9 @@
   gap: 8px;
 }
 
+.interaction-options-editor[hidden] { display: none; }
+.open-poll-history li { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .interaction-edit-form label span,
 .interaction-options-title strong,
 .interaction-activation > span {
