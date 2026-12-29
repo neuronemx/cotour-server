@@ -34,7 +34,7 @@ test("only authorized Speaker starts a race; conflicts and missing Screen reject
   h.screen(false);await speaker.fire("crowd:start");assert.equal(speaker.direct.at(-1).payload.reason,"screen_required");
   h.screen(true);h.other(true);await speaker.fire("crowd:start");assert.equal(speaker.direct.at(-1).payload.reason,"active_interaction_exists");
   h.other(false);await speaker.fire("crowd:start");
-  assert.equal(h.state().status,"running");assert.equal(h.coordinator.hasAnyActive("session"),true);
+  assert.equal(h.state().status,"training");assert.equal(h.coordinator.hasAnyActive("session"),true);
   assert.equal(h.coordinator.getRegisteredGameTypes("prepare").includes("crowd-lab"),false);
   await speaker.fire("crowd:start");assert.equal(h.ticks.size,1);
   await speaker.fire("crowd:close");assert.equal(h.state().status,"idle");assert.equal(h.ticks.size,0);
@@ -56,15 +56,32 @@ test("only current authenticated audience controls; sample is Screen-only, TTL a
   one.fire("disconnecting");h.tick(50);assert.equal(h.steer().payload.value,1);
   replacement.fire("disconnecting");h.tick(50);assert.equal(h.steer().payload.value,0);
 });
-test("paused races emit no samples; resume and finish safely close",async()=>{
-  const h=setup(),speaker=h.socket("presenter"),player=h.socket("audience","p");
-  await speaker.fire("crowd:start");const id=h.state().id;player.fire("crowd:dir",{id,value:1,seq:1});
-  h.tick(1000);h.screen(false);h.tick(50);assert.equal(h.state().status,"paused");assert.equal(h.ticks.size,0);
-  await speaker.fire("crowd:resume");assert.equal(speaker.direct.at(-1).payload.reason,"screen_required");
-  h.screen(true);await speaker.fire("crowd:resume");assert.equal(h.state().status,"running");assert.equal(h.steer().payload.value,0);
-  h.tick(60000);assert.equal(h.state().status,"finished");assert.equal(h.ticks.size,0);
-  for(const fn of [...h.timeouts])fn();
-  assert.equal(h.state().status,"idle");assert.equal(h.runtime.hasActive("session"),false);
+test("training has no time limit; only Speaker starts after Screen ready; countdown, pause, checkpoint finish",async()=>{
+  const h=setup(),speaker=h.socket("presenter"),player=h.socket("audience","p"),screen=h.socket("screen"),other=h.socket("screen");
+  await speaker.fire("crowd:start");const id=h.state().id;
+  player.fire("crowd:dir",{id,value:1,seq:1});h.tick(50);assert.equal(h.steer().payload.value,1);
+  h.tick(120000);assert.equal(h.state().status,"training");assert.equal(h.state().hit,0);
+  player.fire("crowd:begin");speaker.fire("crowd:begin");assert.equal(speaker.direct.at(-1).payload.reason,"screen_loading");
+  player.fire("crowd:ready",{id});assert.equal(h.state().ready,false);
+  screen.fire("crowd:ready",{id});assert.equal(h.state().ready,true);
+  other.fire("crowd:ready",{id});
+  speaker.fire("crowd:begin");assert.equal(h.state().status,"countdown");h.tick(2950);assert.equal(h.state().status,"countdown");
+  h.tick(50);assert.equal(h.state().status,"running");
+  speaker.fire("crowd:pause");assert.equal(h.state().status,"paused");assert.equal(h.ticks.size,0);
+  speaker.fire("crowd:resume");assert.equal(h.state().status,"running");
+  other.fire("crowd:progress",{id,hit:1,miss:0});assert.equal(h.state().hit,0);
+  player.fire("crowd:progress",{id,hit:1,miss:0});assert.equal(h.state().hit,0);
+  screen.fire("crowd:progress",{id,hit:10,miss:0});assert.equal(h.state().hit,0);
+  for(let hit=1;hit<=10;hit++){h.tick(3200);screen.fire("crowd:progress",{id,hit,miss:0});assert.equal(h.state().hit,hit);}
+  assert.equal(h.state().status,"finished");assert.equal(h.ticks.size,0);
+  await speaker.fire("crowd:close");assert.equal(h.state().status,"idle");
+});
+test("primary Screen reconnect resets to training, old input and checkpoints rejected",async()=>{
+  const h=setup(),speaker=h.socket("presenter"),screen=h.socket("screen"),player=h.socket("audience","p");
+  await speaker.fire("crowd:start");const id=h.state().id;screen.fire("crowd:ready",{id});speaker.fire("crowd:begin");h.tick(3000);
+  screen.fire("disconnecting");const next=h.state();assert.notEqual(next.id,id);assert.equal(next.status,"training");assert.equal(next.ready,false);
+  player.fire("crowd:dir",{id,value:1,seq:1});screen.fire("crowd:progress",{id,hit:1,miss:0});h.tick(50);
+  assert.equal(h.steer().payload.value,0);assert.equal(h.state().hit,0);
 });
 test("separate rooms and reset do not cross streams",async()=>{
   const h=setup(),first=h.socket("presenter"),second=h.socket("presenter",null,true,"room2","session2");

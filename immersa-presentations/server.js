@@ -34,6 +34,7 @@ const { RaffleStore, createRaffleSocketHandlers } = require("./raffle-store");
 const { ActiveInteractionCoordinator } = require("./active-interaction-coordinator");
 const { GameQueueStore } = require("./game-queue-store");
 const { createCrowdLabRuntime } = require("./crowd-lab-runtime");
+const { createRushSponsors } = require("./rush-sponsors");
 const { createGameQueueSocketHandlers } = require("./game-queue-sockets");
 const { businessAudienceInOtherRooms, canRegisterAudience, registerAudience, unregisterAudience } = require("./audience-registry");
 const { getPlanLimits } = require("./auth/plan-limits");
@@ -185,14 +186,15 @@ const liveShopRuntime = createLiveShopRuntime({
   }
 });
 const gameQueueStore = new GameQueueStore();
-// Pilot is intentionally restricted to the Railway Beta environment; no plan is changed.
+// RUSH is intentionally restricted to the Railway Beta environment; no plan is changed.
+const rushSponsors=createRushSponsors(path.join(DATA_DIR,"rush-sponsors"));
 const crowdLab = process.env.RAILWAY_ENVIRONMENT_NAME === "beta" &&
   process.env.IMMERSA_CROWD_LAB_ENABLED !== "false" ? createCrowdLabRuntime({
     io, coordinator: activeInteractionCoordinator, getRoleRoomKey,
     getAudienceCount: roomKey => getSessionByRoomKey(roomKey)?.audience.size || 0,
     isCurrentAudience: (context, socketId) => getSessionByRoomKey(context.roomKey)?.audience.get(context.audienceId)?.socketId === socketId,
     hasScreen: roomKey => Boolean(io.sockets.adapter.rooms.get(getRoleRoomKey(roomKey, "screen"))?.size),
-    capturePulseAction, pulseMarker
+    capturePulseAction, pulseMarker, loadSponsors:async deckId=>await deckSponsorsAvailable(deckId)?rushSponsors.read(deckId):{}
   }) : null;
 if (crowdLab) activeInteractionCoordinator.registerGame("crowd-lab", crowdLab);
 const preserveImpact = commercialEnabled() ? (connection, kind, id) => globalImpact?.preserve(connection, kind, id) : undefined;
@@ -1811,6 +1813,7 @@ async function sendHome(_req, res, next) {
   try {
     let html = await fs.promises.readFile(homeFile, "utf8");
     if (homePlansPreview) html = html.replace('id="billingModal"', 'id="billingModal" data-plan-preview="true"');
+    if (crowdLab) html = html.replace("</body>", '<link rel="stylesheet" href="/home/rush-sponsors.css?v=1"><script src="/home/rush-sponsors.js?v=1"></script></body>');
     if (commercialRepository) {
       html = html.replace("</head>", '<link rel="stylesheet" href="/home/full-events.css?v=2"></head>');
       html = html.replace("<!-- full-events -->", `<details id="homeFullEvents" class="event-invitations-panel" hidden>
@@ -2792,6 +2795,9 @@ if (audienceRegistrationHandlers) {
   app.put("/api/decks/:deckId/audience-registration", ...requireDeckAccount, requireAccountAdjustmentCleared, audienceRegistrationHandlers.save);
 }
 app.post("/api/audience/:public_id/registration", accessLinkHandlers.registerPublicAudience);
+if (crowdLab) rushSponsors.mount(app,
+  [...requireDeckAccount, requireDeckFeature(CAPABILITIES.GAMES_RUN), requireDeckSponsors],
+  [...requireDeckAccount, requireAccountAdjustmentCleared, requireDeckFeature(CAPABILITIES.GAMES_RUN), requireDeckSponsors], requireDeckSponsors);
 app.get("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, requireDeckSponsors, brandMentionHandlers.getConfig);
 app.post("/api/decks/:deckId/brand-mentions", ...requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers.createBrand);
 app.put("/api/decks/:deckId/brand-mentions/order", ...requireDeckAccount, requireDeckSponsors, requireAccountAdjustmentCleared, brandMentionHandlers.reorderBrands);
