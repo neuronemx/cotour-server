@@ -13380,13 +13380,14 @@ void main() {
         },
         reset() {
           j();currentSlot=null;stopVideo();
-          for (const K of w.values()) K.group.visible = true;
+          for (const K of w.values()) K.group.visible = currentLevel===1;
         },
         update(K, phase) {
           U=phase;
-          let key=phase==="complete"?"finish":phase==="training"||phase==="ready"||phase==="countdown"?"start":null;
+          let key=phase==="complete"&&currentLevel===2?"finish":currentLevel===1&&["training","ready","countdown"].includes(phase)?"start":null;
           for(const q of w.values()){
             if(q.kind==="finish")continue;
+            if(currentLevel!==1){q.group.visible=false;continue;}
             const d=q.distance-K;
             if(phase==="running"){q.group.visible=d>=-24;if(d>=-4&&d<=160)key=q.kind;}
           }
@@ -13398,7 +13399,10 @@ void main() {
         info: () => ({ placements: [...w.keys()], images: list.length, sourceName: label, phase: U })
       };
     }
-    var hn = Object.freeze({ goal: 10, speed: 29, roadWidth: 23, gateWidth: 7.4, gateHeight: 4.8, spacing: 90, shipHalfWidth: 1.55, maxLateral: 9, lateralSpeed: 7.8, steerTau: 0.105 }), dd = [-2.7, 3.4, 0, -5.1, 4.3, -2.5, 5.2, 1, -4.3, 3, -5.2, 0.5, 5, -2];
+    const LEVELS={1:Object.freeze({ goal: 10, speed: 29, roadWidth: 23, gateWidth: 7.4, gateHeight: 4.8, spacing: 90, shipHalfWidth: 1.55, maxLateral: 9, lateralSpeed: 7.8, steerTau: 0.105 })};
+    LEVELS[2]=Object.freeze({...LEVELS[1],speed:35,gateWidth:6.2});
+    const ice={value:0};
+    var currentLevel=1,hn=LEVELS[1], dd = [-2.7, 3.4, 0, -5.1, 4.3, -2.5, 5.2, 1, -4.3, 3, -5.2, 0.5, 5, -2];
     function br(i) {
       return { index: i, distance: 65 + i * hn.spacing, offset: dd[i % dd.length], width: hn.gateWidth };
     }
@@ -13505,10 +13509,10 @@ void main() {
     Lr.colorSpace = mt;
     Lr.wrapS = Lr.wrapT = Ri;
     Lr.anisotropy = Math.min(Rt.capabilities.getMaxAnisotropy(), 4);
-    var Gc = new nt(new us(750, 40, 26), new Bt({ side: Ft, depthWrite: false, uniforms: { skyMap: { value: Vc } }, vertexShader: "varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}", fragmentShader: `uniform sampler2D skyMap;varying vec3 d;void main(){
+    var Gc = new nt(new us(750, 40, 26), new Bt({ side: Ft, depthWrite: false, uniforms: { skyMap: { value: Vc }, ice }, vertexShader: "varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}", fragmentShader: `uniform sampler2D skyMap;uniform float ice;varying vec3 d;void main(){
  vec3 n=normalize(d);float yaw=atan(n.x,-n.z);float pitch=asin(clamp(n.y,-1.,1.));
  vec2 uv=vec2(.54+yaw/3.8, .39+pitch*.57);uv=clamp(uv,vec2(.004),vec2(.996));
- vec3 base=texture2D(skyMap,uv).rgb;float l=dot(base,vec3(.299,.587,.114));vec3 sky=mix(vec3(.95,.52,.30),vec3(.24,.52,.95),smoothstep(-.01,.11,n.y));sky=mix(sky,vec3(.025,.16,.62),smoothstep(.09,.38,n.y));sky=mix(sky,vec3(.92,.74,.70),smoothstep(.1,.55,l)*.65);float sd=distance(n,normalize(vec3(.16,.035,-1.)));sky+=vec3(.8,.42,.16)*exp(-sd*10.)+vec3(3.,2.4,1.6)*smoothstep(.028,.018,sd);gl_FragColor=vec4(sky,1.);
+ vec3 base=texture2D(skyMap,uv).rgb;float l=dot(base,vec3(.299,.587,.114));vec3 sky=mix(mix(vec3(.95,.52,.30),vec3(.72,.86,.98),ice),mix(vec3(.24,.52,.95),vec3(.19,.50,.93),ice),smoothstep(-.01,.11,n.y));sky=mix(sky,mix(vec3(.025,.16,.62),vec3(.008,.085,.42),ice),smoothstep(.09,.38,n.y));sky=mix(sky,mix(vec3(.92,.74,.70),vec3(.95,.97,1.02),ice),smoothstep(.1,.55,l)*.65);float sd=distance(n,normalize(vec3(.16,.035,-1.)));sky+=mix(vec3(.8,.42,.16),vec3(.5,.45,.35),ice)*exp(-sd*10.)+vec3(3.,2.4,1.6)*smoothstep(.028,.018,sd);gl_FragColor=vec4(sky,1.);
  #include <colorspace_fragment>
 }` }));
     Gc.renderOrder = -100;
@@ -13517,7 +13521,12 @@ void main() {
     Fr.rotation.x = -_i / 2;
     Fr.position.set(0, -25, -500);
     It.add(Fr);
+    function trackX(i){return 24*$t(i/62)+13*$t(i/39);}
     function ei(i) {
+      if(currentLevel===2){
+        let e=trackX(i),t=15+4*$t(i/80)+2*$t(i/47),n=24/62*Ir(i/62)+13/39*Ir(i/39),s=4/80*Ir(i/80)+2/47*Ir(i/47),r=Tn(n,s,-1).normalize(),a=Tn(1,0,n).normalize(),o=a.clone().cross(r).normalize(),l=.07*$t(i/62)+.05*$t(i/39);
+        return a.applyAxisAngle(r,l),o.applyAxisAngle(r,l),{p:Tn(e,t,-i),f:r,r:a,u:o};
+      }
       let e = 28 * $t(i / 105) + 15 * $t(i / 64), t = 15 + 3.2 * $t(i / 95) + 1.7 * $t(i / 56), n = 28 / 105 * Ir(i / 105) + 15 / 64 * Ir(i / 64), s = 3.2 / 95 * Ir(i / 95) + 1.7 / 56 * Ir(i / 56), r = Tn(n, s, -1).normalize(), a = Tn(1, 0, n).normalize(), o = a.clone().cross(r).normalize(), l = 0.045 * $t(i / 58) + 0.032 * $t(i / 115);
       return a.applyAxisAngle(r, l), o.applyAxisAngle(r, l), { p: Tn(e, t, -i), f: r, r: a, u: o };
     }
@@ -13548,7 +13557,7 @@ void main() {
     function bd(i) {
       const m = Vn(i, { flatShading: true, roughness: 0.9, metalness: 0, vertexColors: true });
       m.onBeforeCompile = (t) => {
-        t.uniforms.rockMap = { value: Lr };
+        t.uniforms.rockMap = { value: Lr };t.uniforms.ice=ice;
         t.vertexShader = t.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 rockWorld;").replace("#include <begin_vertex>", `#include <begin_vertex>
 vec4 rp=vec4(position,1.);
 #ifdef USE_INSTANCING
@@ -13556,7 +13565,7 @@ rp=instanceMatrix*rp;
 #endif
 rockWorld=(modelMatrix*rp).xyz;`);
         t.fragmentShader = t.fragmentShader.replace("#include <common>", `#include <common>
-varying vec3 rockWorld;uniform sampler2D rockMap;
+varying vec3 rockWorld;uniform sampler2D rockMap;uniform float ice;
 vec3 tri(vec3 p,vec3 w,float s){return texture2D(rockMap,p.zy/s).rgb*w.x+texture2D(rockMap,p.xz/s).rgb*w.y+texture2D(rockMap,p.xy/s).rgb*w.z;}
 float rh(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453);}
 float rn2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(rh(i),rh(i+vec2(1,0)),f.x),mix(rh(i+vec2(0,1)),rh(i+1.),f.x),f.y);}`).replace("#include <color_fragment>", `#include <color_fragment>
@@ -13565,11 +13574,12 @@ vec3 sA=tri(rockWorld,w,17.),sB=texture2D(rockMap,(w.y>.5?rockWorld.xz:vec2(rock
 float la=dot(sA,vec3(.33)),lb=dot(sB,vec3(.33));
 float warp=rn2(rockWorld.xz*.07)*3.;
 float strata=rn2(vec2(rockWorld.y*.55+warp,1.))*.6+rn2(vec2(rockWorld.y*2.1+warp,7.))*.4;
-vec3 stone=mix(vec3(.20,.08,.045),vec3(.62,.27,.11),smoothstep(.25,.8,strata));
-stone=mix(stone,vec3(.88,.55,.28),smoothstep(.62,.8,rn2(vec2(rockWorld.y*.9+warp,23.))));
+vec3 stone=mix(mix(vec3(.20,.08,.045),vec3(.045,.07,.12),ice),mix(vec3(.62,.27,.11),vec3(.20,.36,.52),ice),smoothstep(.25,.8,strata));
+stone=mix(stone,mix(vec3(.88,.55,.28),vec3(.55,.82,.95),ice),smoothstep(.62,.8,rn2(vec2(rockWorld.y*.9+warp,23.))));
 stone*=(.45+la*1.7)*(.55+lb*1.35);
 float top=smoothstep(.55,.9,abs(gn.y))*smoothstep(.3,.7,rn2(rockWorld.xz*.45));
-stone=mix(stone,vec3(.07,.15,.06)*(.6+lb*1.6),top*.85);
+float snow=smoothstep(.22,.6,abs(gn.y)+(rn2(rockWorld.xz*.4)-.5)*.5+smoothstep(-6.,22.,rockWorld.y)*.22);
+stone=mix(mix(stone,vec3(.07,.15,.06)*(.6+lb*1.6),top*.85),mix(stone,vec3(.80,.86,.95)*(.82+lb*.36),snow),ice);
 stone*=mix(.7,1.,smoothstep(-24.,-4.,rockWorld.y));
 diffuseColor.rgb*=stone*1.9;`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
 float detail=lb*.75+la*.9+rn2(rockWorld.xy*3.+rockWorld.z*2.)*.12;
@@ -13586,7 +13596,7 @@ normal=normalize(abs(det)*normal-sign(det)*(dFdx(detail)*r1+dFdy(detail)*r2));`)
  float strand=pow(clamp(fall,0.,1.),2.);float spray=noise(vec2(x*130.,y*37.+time*12.5));
  vec3 c=mix(vec3(.04,.25,.46),vec3(.68,.94,1.),clamp(strand*1.5+spray*.25,0.,1.));
  float alpha=edge*(.50+.46*fall)*smoothstep(0.,.13,y);
- gl_FragColor=vec4(c,alpha);}` }), Ad = new Fn(1, 1, 1), Rd = new Fn(0.1, 0.025, 2.4), Uc = (() => {
+ gl_FragColor=vec4(c,alpha);}` }), Ad = new Fn(1, 1, 1), Rd = new Fn(0.1, 0.025, 2.4), makeRock = (level) => {
       const R = Nc(5815), RINGS = 22, SEG = 30, P = [], T = [], pos = [], col = [];
       const h3 = (x, y, z) => {
         const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
@@ -13616,7 +13626,7 @@ normal=normalize(abs(det)*normal-sign(det)*(dFdx(detail)*r1+dFdy(detail)*r2));`)
         for (let u = 0; u < SEG; u++) {
           const g2 = u * 2 * _i / SEG, x = Ir(g2), z = $t(g2);
           const big = vn2(x * 1.3 + 3, h * 2.2, z * 1.3) - 0.5, cr2 = ridge(x * 2.6 + 7, h * 3.4, z * 2.6), flute = ridge(x * 6.5, h * 0.9, z * 6.5);
-          let r = 1.04 - 0.1 * h + big * 0.42 + (cr2 - 0.45) * 0.26 + (flute - 0.45) * 0.34 + (ledge - 0.5) * 0.11;
+          let r = (level===2?1.22-.95*Math.pow(h,1.25):1.04-.1*h) + big * 0.42 + (cr2 - 0.45) * 0.26 + (flute - 0.45) * 0.34 + (ledge - 0.5) * 0.11;
           if (c === RINGS - 1) r *= 0.86;
           P.push([r * x, h - 0.5 + (c === RINGS - 1 ? (vn2(x * 3, 5, z * 3) - 0.5) * 0.09 : 0), r * z]);
           const v = 0.62 + ledge * 0.48 + (cr2 - 0.45) * 0.35 + (R() - 0.5) * 0.07, warm = (h3(step, 8, 1) - 0.5) * 0.1;
@@ -13645,7 +13655,7 @@ normal=normalize(abs(det)*normal-sign(det)*(dFdx(detail)*r1+dFdy(detail)*r2));`)
       g.computeVertexNormals();
       g.computeBoundingSphere();
       return g;
-    })(), Id = new Dn(1, 1, 1, 1), wd = new ir(1, 32), k_ = new Fn(1, 1, 1), Or = (() => {
+    }, Uc=makeRock(1), Id = new Dn(1, 1, 1, 1), wd = new ir(1, 32), k_ = new Fn(1, 1, 1), Or = (() => {
       let i = document.createElement("canvas");
       i.width = i.height = 128;
       let e = i.getContext("2d"), t = e.createRadialGradient(64, 64, 1, 64, 64, 62);
@@ -13853,6 +13863,7 @@ normal=normalize(abs(det)*normal-sign(det)*(dFdx(detail)*r1+dFdy(detail)*r2));`)
         let F = 56 + o() * 38;
         l.push({ p: bc(d + 7, v * (84 + o() * 31), -46 + F * 0.23), sz: [22 + o() * 15, F, 20 + o() * 21], c: Ar[o() * Ar.length | 0], r: o() * _i }), o() > 0.43 && l.push({ p: bc(d + 4, v * (27 + o() * 4), -22), sz: [5 + o() * 5, 18 + o() * 8, 8 + o() * 7], c: Ar[1], r: o() * _i });
       }
+      if(currentLevel===2)l=l.filter(q=>{const R2=Math.max(q.sz[0],q.sz[2])*1.25+15;for(let k=-R2;k<=R2;k+=6){const dz=-q.p.z+k,dx=q.p.x-trackX(dz);if(Math.hypot(dx,k)<R2)return false}return true});
       let c = new cs(Uc, H_, l.length);
       l.forEach((d, v) => {
         kn.position.copy(d.p), kn.rotation.set((o() - 0.5) * 0.14, d.r, (o() - 0.5) * 0.17), kn.scale.set(...d.sz), kn.updateMatrix(), c.setMatrixAt(v, kn.matrix), gd.set(d.c), c.setColorAt(v, gd);
@@ -13860,10 +13871,10 @@ normal=normalize(abs(det)*normal-sign(det)*(dFdx(detail)*r1+dFdy(detail)*r2));`)
       let f = i % 2 === 0 ? -1 : 1;
       tower(n, e + (i ? 70 : 62), f, i % 3 === 0 ? 1.15 : 0.8);
       for (let d = Math.ceil(e / 34) * 34; d < t; d += 34) pier(n, d);
-      let m = i % 2 === 0 ? 1 : -1, p = e + 48, b = bs(p, m * 33, 7);
+      let m = i % 2 === 0 ? 1 : -1, p = e + 48, b = currentLevel===2?bs(p,m*46,3):bs(p,m*33,7);
       b.rotateY(-m * 0.8);
       let w = new nt(Uc, B_);
-      w.scale.set(10.8, 36, 8), w.position.set(0, -4, -3.8), b.add(w);
+      if(currentLevel===2){w.scale.set(17,40,11);w.position.set(0,-4,-7);}else{w.scale.set(10.8,36,8);w.position.set(0,-4,-3.8);}b.add(w);
       let E = new nt(Id, Ed);
       E.scale.set(7.5, 35, 1), E.position.set(0, -3.7, 5.8), b.add(E);
       let A = dt(9, 0.85, 4.8, ys, 0, 13.3, 2.8);
@@ -13881,7 +13892,7 @@ normal=normalize(abs(det)*normal-sign(det)*(dFdx(detail)*r1+dFdy(detail)*r2));`)
     function z_(i) {
       let e = Dr.get(i);
       e && (e.traverse((t) => {
-        t.isInstancedMesh && t.dispose(), t.isMesh && !t.isInstancedMesh && ![Ad, Rd, Uc, Id, wd, k_].includes(t.geometry) && t.geometry.dispose();
+        t.isInstancedMesh && t.dispose(), t.isMesh && !t.isInstancedMesh && ![Ad, Rd, Uc, Id, wd, k_,dashGeo].includes(t.geometry) && t.geometry.dispose();
       }), It.remove(e), Dr.delete(i));
     }
     function zc(i) {
@@ -13989,7 +14000,7 @@ normal=normalize(abs(det)*normal-sign(det)*(dFdx(detail)*r1+dFdy(detail)*r2));`)
     function W_(i, e) {
       let t = xi.get(i.gate.index);
       if (t && (t.glow.color.set(i.good ? 12976044 : xd), t.gmat.color.set(i.good ? 12976044 : xd), t.resolved = true), He("message").className = (i.good ? "good" : "bad") + " show", He("message").textContent = i.good ? "\xA1ACIERTO!" : "ARCO PERDIDO", He("flash").className = (i.good ? "" : "bad ") + "on", wr = e, P_(i.good, i.complete), Oc(), i.complete) {
-        Rs.finish(qe.distance);
+        if(currentLevel===2)Rs.finish(qe.distance);
         for (let n of [...xi.keys()]) Zc(n);
         bt = "complete", Ts = 0, Es(false), Wo(false), He("message").className = "", He("flash").className = "", Y_();
       }
@@ -14003,7 +14014,7 @@ normal=normalize(abs(det)*normal-sign(det)*(dFdx(detail)*r1+dFdy(detail)*r2));`)
         t.style.left = e * 67 % 101 + "%", t.style.background = e % 3 === 0 ? "#b20de9" : e % 3 === 1 ? "#62ffd0" : "#f2f3ff", t.style.animationDelay = e % 13 * 0.035 + "s", i.appendChild(t);
       }
       freezeRaceClock();
-      Hc("\xA1Nivel 1 superado!", '<strong id="finish-stats">Tiempo: <span id="finish-time">'+formatRaceTime(raceElapsed())+'</span></strong><br>10 arcos completados.\xA1Superen su tiempo!', "Volver a jugar", jc), He("panel").classList.add("finished");
+      Hc(currentLevel===1?"¡Nivel 1 superado!":"¡Misión completada!", '<strong id="finish-stats">Tiempo: <span id="finish-time">'+formatRaceTime(raceElapsed())+'</span></strong><br>'+(currentLevel===1?"Siguiente nivel: Glaciar":"20 arcos completados. ¡Superen su tiempo!"), "Volver a jugar", jc), He("panel").classList.add("finished");
     }
     function Hr() {
       jo = Ko = false, Ur.clear(), Ts = 0, He("left").classList.remove("held"), He("right").classList.remove("held");
@@ -14053,9 +14064,10 @@ normal=normalize(abs(det)*normal-sign(det)*(dFdx(detail)*r1+dFdy(detail)*r2));`)
       F_.color.set("#ffffff");
       F_.envMapIntensity = 0;
       F_.onBeforeCompile = (t) => {
+        t.uniforms.ice=ice;
         t.vertexShader = t.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 rw;").replace("#include <begin_vertex>", "#include <begin_vertex>\nrw=(modelMatrix*vec4(position,1.)).xyz;");
         t.fragmentShader = t.fragmentShader.replace("#include <common>", `#include <common>
-varying vec3 rw;
+varying vec3 rw;uniform float ice;
 float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y);}`).replace("#include <map_fragment>", `float lat=(vMapUv.x-.5)*23.;float dist=vMapUv.y*20.;
 float brushed=n2(vec2(lat*7.,dist*.06));
@@ -14063,14 +14075,14 @@ float joint=1.-smoothstep(.0,.012,abs(fract(dist/11.)-.5));
 diffuseColor.rgb=vec3(.011,.012,.016)*(.8+.45*brushed)*(1.-joint*.45);`).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
 float aw=fwidth(lat);
 float ln=(1.-smoothstep(.022,.022+aw,abs(abs(lat)-3.6)))+(1.-smoothstep(.018,.018+aw,abs(abs(lat)-7.1)));
-totalEmissiveRadiance+=vec3(.012,.04,.26)*ln;
+totalEmissiveRadiance+=mix(vec3(.012,.04,.26),vec3(.0,.20,.30),ice)*ln;
 float lane=floor(lat*1.3),sd=fract(dist/17.+h2(vec2(lane,3.)));
 float st=step(.9,h2(vec2(lane,9.)))*(1.-smoothstep(.04,.04+aw*2.,abs(fract(lat*1.3)-.5)))*smoothstep(0.,.3,sd)*(1.-smoothstep(.3,.34,sd));
-totalEmissiveRadiance+=vec3(.32,.08,.75)*st*.35;`);
+totalEmissiveRadiance+=mix(vec3(.32,.08,.75),vec3(.9,.30,.02),ice)*st*.35;`);
       };
       F_.needsUpdate = true;
-      Fr.material.uniforms.skyMap = { value: Vc };
-      Fr.material.fragmentShader = `varying vec3 P;uniform float time;uniform sampler2D skyMap;
+      Fr.material.uniforms.skyMap = { value: Vc };Fr.material.uniforms.ice=ice;
+      Fr.material.fragmentShader = `varying vec3 P;uniform float time;uniform sampler2D skyMap;uniform float ice;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
 float w(vec2 p){return n(p*.12+time*.22)*1.2+n(p*.37-time*.45)*.45+n(p*1.1+time*.8)*.14;}
@@ -14081,7 +14093,7 @@ float fr=.06+.94*pow(1.-max(dot(N,V),0.),4.);
 vec3 col=mix(vec3(.006,.022,.04),texture2D(skyMap,uv).rgb,clamp(fr+.18,0.,1.));
 col+=vec3(3.,1.5,.6)*pow(max(dot(r,normalize(vec3(.45,.22,-.85))),0.),260.);
 float dist=length(cameraPosition-P);col=mix(col,vec3(.50,.55,.70),1.-exp(-dist*dist*.000012));
-gl_FragColor=vec4(col*vec3(.65,.85,1.2)+vec3(.01,.04,.07),1.);}`;
+gl_FragColor=vec4(col*mix(vec3(.65,.85,1.2),vec3(.35,1.05,1.05),ice)+mix(vec3(.01,.04,.07),vec3(.0,.09,.10),ice),1.);}`;
       Fr.material.needsUpdate = true;
       Cd.onBeforeCompile = (t) => {
         t.vertexShader = t.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 lp;").replace("#include <begin_vertex>", "#include <begin_vertex>\nlp=position;");
@@ -14116,7 +14128,8 @@ diffuseColor.rgb*=(.84+.24*tone)*(1.-seam*.55);`);
       const N = 110, rnd = Nc(991), seeds = Array.from({ length: N }, () => ({ x: (rnd() < 0.5 ? -1 : 1) * (5 + rnd() * 16), y: 0.4 + rnd() * 9, z: rnd() * 130, l: 0.4 + rnd() * 1.8 }));
       const streak = new cs(new Fn(0.022, 0.022, 1), new Ln({ color: 12571903, transparent: true, opacity: 0.34, depthWrite: false, blending: cn }), N);
       streak.frustumCulled = false;
-      It.add(streak);
+      const snow=new cs(new Fn(.065,.065,.065),new Ln({color:0xffffff,transparent:true,opacity:.85,depthWrite:false}),N*4);
+      snow.frustumCulled=false;snow.visible=false;It.add(streak,snow);
       const o = new Ut();
       const quadScene = new Ws(), quad = new nt(new Dn(2, 2), null);
       quad.frustumCulled = false;
@@ -14156,7 +14169,11 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
       return { reduce(){if(!HQ)return false;HQ=false;scene.dispose();for(const pair of mips)for(const rt of pair)rt.dispose();return true;}, render(time) {
         const running = bt === "running";
         spd += ((running ? 1 : 0.12) - spd) * 0.04;
-        for (let i = 0; i < N; i++) {
+        streak.visible=currentLevel===1;snow.visible=currentLevel===2;
+        if(currentLevel===2){for(let i=0;i<N*4;i++){
+          const s=seeds[i%N],k=Math.floor(i/N),ahead=((s.z+k*33-qe.distance)%130+130)%130-6,f=ei(qe.distance+ahead);
+          o.position.copy(f.p).addScaledVector(f.r,s.x*(1.15-k*.27)+$t(time*1.3+i)*1.4).addScaledVector(f.u,((s.y+k*2.3-time*(1.6+k*.3))%11+11)%11);o.quaternion.identity();o.scale.setScalar(.6+(i%5)*.25);o.updateMatrix();snow.setMatrixAt(i,o.matrix);
+        }snow.instanceMatrix.needsUpdate=true;}else for (let i = 0; i < N; i++) {
           const s = seeds[i], ahead = ((s.z - qe.distance) % 130 + 130) % 130 - 10, f = ei(qe.distance + ahead);
           o.position.copy(f.p).addScaledVector(f.r, s.x).addScaledVector(f.u, s.y);
           Yo(o, f);
@@ -14297,8 +14314,9 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
         s.connect(windF);
         s.start();
       }
-      const CH = [[220, 261.6, 329.6], [174.6, 220, 261.6], [261.6, 329.6, 392], [196, 246.9, 293.7]], BEAT = 60 / 112 / 2;
+      const CH1=[[220,261.6,329.6],[174.6,220,261.6],[261.6,329.6,392],[196,246.9,293.7]],CH2=[[246.9,293.7,370],[196,246.9,293.7],[293.7,370,440],[220,277.2,329.6]];
       function sched() {
+        const CH=currentLevel===2?CH2:CH1,BEAT=60/(currentLevel===2?124:112)/2;
         if(next<T()-.25)next=T()+.05;
         while (next < T() + 0.2) {
           const c = CH[(step >> 4) % 4], k = step % 16, t = next;
@@ -14375,7 +14393,26 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
         return Math.max(...d.map(Math.abs));
       }, state: () => ac2 && ac2.state };
     })();
-    let roundId=null,netStatus="ready",lastSteerPacket=-Infinity,remoteValue=0,reported=false,configured=false,assetsConfigured=false,screenReady=false,countdown=0,lastNetState=null;
+    /* Celebración: la nave vuela por la pantalla con la cámara fija */
+(()=>{const render=FX.render,trail=Array.from({length:28},(_,i)=>{const s=new Jn(new Un({map:Or,color:[0x62ffd0,0xb45cff,0xffd36b][i%3],transparent:!0,depthWrite:!1,blending:cn}));s.visible=!1;It.add(s);return s});
+let cam=null,hist=[];
+const path=(u,c)=>{const th=Math.tan(c.fov*_i/360),D=13+3.8*$t(u*.9+1),nx=.74*$t(u*1.25),ny=.36+.34*$t(u*2.5)+.05*$t(u*.7);
+return Tn(nx*th*c.aspect*D,ny*th*D,-D).applyQuaternion(c.q).add(c.p)};
+FX.render=function(time){
+if(bt==="complete"){
+cam||(cam={p:yn.position.clone(),q:yn.quaternion.clone(),fov:yn.fov,aspect:yn.aspect,from:At.position.clone(),fromQ:At.quaternion.clone(),t:time},hist=[]);
+cam.aspect=yn.aspect;yn.position.copy(cam.p);yn.quaternion.copy(cam.q);
+const u=time-cam.t,k=Math.min(1,u/1.4),m=k*k*(3-2*k),a=path(u,cam),b=path(u+.06,cam);
+const pos=cam.from.clone().lerp(a,m),dir=b.clone().sub(a).normalize();
+At.position.copy(pos);At.up.set(0,1,0).applyQuaternion(cam.q);At.lookAt(pos.clone().sub(dir));
+At.rotateZ(-$t(u*1.25)*.9);const roll=(u%5)-3.6;roll>0&&roll<1&&At.rotateZ(roll*roll*(3-2*roll)*_i*2);
+m<1&&At.quaternion.slerp(cam.fromQ,1-m);
+As.scale.set(1,1,1.5);Pr.visible=!1;
+hist.unshift(pos.clone().addScaledVector(dir,-1.5));hist.length>trail.length&&hist.pop();
+trail.forEach((s,i)=>{s.visible=i<hist.length;if(!s.visible)return;const f=1-i/trail.length;s.position.copy(hist[i]);s.scale.set(.2+f*.6,.2+f*.6,1);s.material.opacity=f*.7});
+}else if(cam){cam=null;Pr.visible=!0;At.up.set(0,1,0);trail.forEach(s=>s.visible=!1)}
+render.call(this,time)}})();
+    let roundId=null,netStatus="ready",lastSteerPacket=-Infinity,remoteValue=0,reported=false,configured=false,assetsConfigured=false,screenReady=false,countdown=0,lastNetState=null,levelReadySent=1;
     const parentSend=(rush,extra={})=>parent.postMessage({rush,id:roundId,...extra},location.origin);
     let raceBase=0,raceAt=0,raceRunning=false;
     const raceElapsed=()=>Math.max(0,raceBase+(raceRunning?performance.now()-raceAt:0));
@@ -14394,21 +14431,41 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
     function unlock(){Bc();Es(["training","countdown","running"].includes(bt));setTimeout(()=>{He("rush-audio-unlock").hidden=window.__audio?.state?.()==="running";},300);}
     He("rush-audio-unlock").onclick=unlock;
     const audioAttempt=()=>{if(!window.__audio?.state?.()||window.__audio.state()!=="running")unlock();};
+    function switchLevel(level){
+      if(level===currentLevel||!LEVELS[level])return;
+      // Keep the renderer, assets, iframe and room alive; rebuild only the track.
+      Z_();for(const k of [...Dr.keys()])z_(k);
+      currentLevel=level;hn=LEVELS[level];ice.value=Number(level===2);
+      Uc.dispose();Uc=makeRock(level);
+      U_.groundColor.set(level===2?"#6d86a8":"#76535a");
+      Md.color.set(level===2?"#fff0da":"#ffbc8c");It.fog.color.set(level===2?"#a9c8e4":"#86a2cc");
+      dashMat.color.set(level===2?0xffc27a:0xd9b8ff);lineP.color.set(level===2?0xff7a18:0x9a35ff);
+      panelMat.color.set(level===2?0xff7a18:0xa94dff);panelHot.color.set(level===2?0xffd08a:0xe2b3ff);
+      qe=Mc();Rs.reset();zc(0);Jc();Pc=false;vd=-1;Oc();He("level").textContent=level+" / 2";
+      remoteValue=Ts=0;lastSteerPacket=-Infinity;
+      document.body.classList.remove("mission-complete");He("panel").classList.remove("finished");He("panel").hidden=true;He("confetti").innerHTML="";
+    }
     function setNet(s){
       lastNetState=s;
       if(s.id!==roundId)return;
+      const changedLevel=s.level!==currentLevel&&LEVELS[s.level];
+      if(changedLevel)switchLevel(s.level);
       syncRaceClock(s);
       const prev=netStatus;netStatus=s.status;
-      if(prev===netStatus)return;
+      if(prev===netStatus&&!changedLevel)return;
       if(netStatus==="training"){
         qe=Mc();Rs.reset();Z_();zc(0);Jc();Pc=false;Oc();bt="training";He("panel").hidden=true;He("steermeter").hidden=false;label("ENTRENAMIENTO · MUEVAN LA NAVE");audioAttempt();Es(true);
+      }else if(netStatus==="level_loading"){
+        bt="loading";label("NIVEL 2 · GLACIAR");Es(false);He("steermeter").hidden=true;
       }else if(netStatus==="countdown"){
         bt="countdown";countdown=s.countdownMs||3000;label(String(Math.max(1,Math.ceil(countdown/1000))),true);He("panel").hidden=true;Es(true);
       }else if(netStatus==="running"){
         if(prev==="paused"){bt="running";He("panel").hidden=true;Es(true);}else{const lateral=qe.lateral,steer=qe.steer;jc();qe.lateral=lateral;qe.steer=steer;bt="running";}
         label("");He("steermeter").hidden=false;
       }else if(netStatus==="paused"){bt="paused";Ts=remoteValue=0;Es(false);label(s.notice||"MISIÓN PAUSADA");}
-      else if(netStatus==="finished"){Es(false);if(bt!=="complete"){bt="complete";label("¡NIVEL 1 SUPERADO!");}}
+      else if(["level_complete","finished"].includes(netStatus)){
+        Es(false);label("");if(bt!=="complete"){qe.hit=s.hit;qe.miss=s.miss;qe.complete=true;Oc();if(currentLevel===2)Rs.finish(qe.distance);Z_();bt="complete";Y_();}
+      }
     }
     window.addEventListener("message",e=>{
       if(e.source!==parent||e.origin!==location.origin||!e.data)return;
@@ -14434,7 +14491,7 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
         qe.steer+=(Ts-qe.steer)*(1-Math.exp(-e/hn.steerTau));qe.lateral=Math.max(-hn.maxLateral,Math.min(hn.maxLateral,qe.lateral+qe.steer*hn.lateralSpeed*e));
       }else if(bt==="running"){
         let t=e;
-        while(t>0&&!qe.complete){const n=Math.min(t,.04);for(const s of fd(qe,Ts,n)){W_(s,i);parentSend("progress",{hit:qe.hit,miss:qe.miss});}t-=n;}
+        while(t>0&&!qe.complete){const n=Math.min(t,.04);for(const s of fd(qe,Ts,n)){W_(s,i);parentSend("progress",{level:currentLevel,hit:qe.hit,miss:qe.miss});}t-=n;}
         if(Math.floor(qe.distance/Nr)!==vd){vd=Math.floor(qe.distance/Nr);zc(qe.distance);}
         if(!qe.complete)Jc();
         if(wr&&i-wr>700){He("message").className="";He("flash").className="";wr=0;}
@@ -14444,6 +14501,7 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
       Ud(e,i/1000);Rs.update(qe.distance,bt);
       FX.render(i/1000);
       if(!screenReady&&roundId&&assetsConfigured&&kc===2){screenReady=true;parentSend("ready");}
+      if(screenReady&&netStatus==="level_loading"&&levelReadySent!==currentLevel&&kc===2){levelReadySent=currentLevel;parentSend("level-ready",{level:currentLevel});}
       requestAnimationFrame(Ld);
     }
     parentSend("loaded");

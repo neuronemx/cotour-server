@@ -17,7 +17,11 @@ test("RUSH feedback uses only checkpoint changes for the current round; vibratio
   receive({id:"a",status:"running",miss:5,hit:1});assert.equal(vibrations.length,1,"duplicate state must not vibrate");
   delete window.navigator.vibrate;
   receive({id:"a",status:"running",miss:6,hit:1});assert.equal(node.dataset.feedback,"miss","unsupported browser still receives visual feedback");
-  receive({id:"a",status:"finished",miss:6,hit:10});assert.equal(node.dataset.feedback,"win");
+  receive({id:"a",level:undefined,status:"level_complete",miss:6,hit:10});assert.equal(node.dataset.feedback,"win");
+  receive({id:"a",level:2,status:"level_loading",miss:0,hit:0});assert.equal(node.dataset.feedback,undefined);
+  receive({id:"a",level:2,status:"countdown",miss:0,hit:0});
+  receive({id:"a",level:2,status:"running",miss:0,hit:0});
+  receive({id:"a",level:2,status:"finished",miss:0,hit:10});assert.equal(node.dataset.feedback,"win");
   receive({id:null,status:"idle"});assert.equal(node.dataset.feedback,undefined);assert.equal(node.hidden,true);
   receive({id:"b",status:"training",miss:0,hit:0});assert.equal(node.dataset.feedback,undefined);
 });
