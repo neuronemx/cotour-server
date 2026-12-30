@@ -1,0 +1,27 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
+test("RUSH feedback uses only checkpoint changes for the current round; vibration optional",()=>{
+  const handlers={},vibrations=[],elements=[],timers=new Map();
+  const button=dir=>({dataset:{dir:String(dir)},setAttribute(){},addEventListener(){}});
+  const message={textContent:""};
+  const node={dataset:{},hidden:true,querySelectorAll:()=>[button(-1),button(1)],querySelector:()=>message};
+  const doc={hidden:false,body:{appendChild:n=>elements.push(n)},createElement:()=>node,addEventListener(){}};
+  const window={addEventListener(){},navigator:{vibrate:p=>vibrations.push(Array.from(p))}};
+  const socket={connected:true,on:(e,fn)=>handlers[e]=fn,emit(){},volatile:{emit(){}}};
+  let id=0;const timeout=fn=>{timers.set(++id,fn);return id;};const clear=i=>timers.delete(i);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../public/shared/crowd-lab-ui.js"),"utf8"),{window,document:doc,setInterval:timeout,clearInterval:clear,setTimeout:timeout,clearTimeout:clear});
+  window.ImmersaCrowdLab.audience(socket);
+  const receive=handlers["crowd:state"];
+  receive({id:"a",status:"running",miss:4,hit:1});assert.equal(vibrations.length,0,"joining must not vibrate for past misses");
+  receive({id:"a",status:"running",miss:5,hit:1});assert.deepEqual(vibrations,[[120,65,120]]);assert.equal(node.dataset.feedback,"miss");
+  receive({id:"a",status:"running",miss:5,hit:1});assert.equal(vibrations.length,1,"duplicate state must not vibrate");
+  delete window.navigator.vibrate;
+  receive({id:"a",status:"running",miss:6,hit:1});assert.equal(node.dataset.feedback,"miss","unsupported browser still receives visual feedback");
+  receive({id:"a",level:undefined,status:"level_complete",miss:6,hit:10});assert.equal(node.dataset.feedback,"win");
+  receive({id:"a",level:2,status:"level_loading",miss:0,hit:0});assert.equal(node.dataset.feedback,undefined);
+  receive({id:"a",level:2,status:"countdown",miss:0,hit:0});
+  receive({id:"a",level:2,status:"running",miss:0,hit:0});
+  receive({id:"a",level:2,status:"finished",miss:0,hit:10});assert.equal(node.dataset.feedback,"win");
+  receive({id:null,status:"idle"});assert.equal(node.dataset.feedback,undefined);assert.equal(node.hidden,true);
+  receive({id:"b",status:"training",miss:0,hit:0});assert.equal(node.dataset.feedback,undefined);
+});
