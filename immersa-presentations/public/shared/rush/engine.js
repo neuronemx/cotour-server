@@ -13323,7 +13323,7 @@ void main() {
         gl2.scale.set(de * 0.94, 1.7, 1);
         se.add(gl2);
         i.add(se);
-        w.set(K, { kind: K, distance: Ee, group: se, material: sc2.material });
+        w.set(K, { kind: K, distance: Ee, offset: X, scale: oe, group: se, material: sc2.material });
       }
       O("start", 32, 18.8, 1.12);
       O("course", 492, 18.8, 1.14);
@@ -13380,23 +13380,30 @@ void main() {
         },
         reset() {
           j();currentSlot=null;stopVideo();
-          for (const K of w.values()) K.group.visible = currentLevel===1;
+          // Reposition both sponsor boards for the current level's different track geometry.
+          for (const q of w.values()){
+            const transform=e(q.distance,q.offset,8.1*q.scale*.5+1.6);
+            transform.rotateY(q.offset>0?-.22:.22);
+            q.group.position.copy(transform.position);q.group.quaternion.copy(transform.quaternion);
+            q.group.visible=true;
+          }
         },
         update(K, phase) {
           U=phase;
-          let key=phase==="complete"&&currentLevel===3?"finish":currentLevel===1&&["training","ready","countdown"].includes(phase)?"start":null;
+          let key=phase==="complete"&&currentLevel===3?"finish":["training","ready","loading","countdown"].includes(phase)?"start":null;
           for(const q of w.values()){
             if(q.kind==="finish")continue;
-            if(currentLevel!==1){q.group.visible=false;continue;}
             const d=q.distance-K;
-            if(phase==="running"){q.group.visible=d>=-24;if(d>=-4&&d<=160)key=q.kind;}
+            q.group.visible=phase!=="complete"&&d>=-24;
+            if(phase==="running"||phase==="paused"){if(d>=-4&&d<=160)key=q.kind;}
+            if(phase==="complete")q.group.visible=false;
           }
           if(key){select(key);if(!video)draw(performance.now()/1000);}
           else if(video){stopVideo();currentSlot=null;}
           if(video){if(phase==="paused")video.pause();else if(video.paused)video.play().catch(()=>{});}
 
         },
-        info: () => ({ placements: [...w.keys()], images: list.length, sourceName: label, phase: U })
+        info: () => ({ placements: [...w.keys()], visible: [...w.values()].filter(q=>q.group.visible).map(q=>q.kind), images: list.length, sourceName: label, phase: U })
       };
     }
     const LEVELS={1:Object.freeze({ goal: 10, speed: 29, roadWidth: 23, gateWidth: 7.4, gateHeight: 4.8, spacing: 90, shipHalfWidth: 1.55, maxLateral: 9, lateralSpeed: 7.8, steerTau: 0.105 })};
@@ -14281,8 +14288,7 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
       } };
     })();
     (() => {
-      const MUSIC = new URLSearchParams(location.search).get("musica") !== "0";
-      let ac2, master, sfx, drive, music, engF, engO = [], wind, windF, pan, noise, next = 0, step = 0, lastSteer = 0, lastWhoosh = 0, an2;
+      let ac2, master, sfx, drive, engF, engO = [], wind, windF, pan, noise, lastSteer = 0, lastWhoosh = 0, an2;
       const T = () => ac2.currentTime, G = (v, d) => {
         const g = ac2.createGain();
         g.gain.value = v;
@@ -14343,7 +14349,7 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
         master = G(1, comp);
         sfx = G(0.9, master);
         drive = G(0, master);
-        music = G(0.5, drive);
+        
         noise = ac2.createBuffer(1, ac2.sampleRate * 2, ac2.sampleRate);
         const d = noise.getChannelData(0);
         for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -14365,22 +14371,6 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
         s.connect(windF);
         s.start();
       }
-      const CH1=[[220,261.6,329.6],[174.6,220,261.6],[261.6,329.6,392],[196,246.9,293.7]],CH2=[[246.9,293.7,370],[196,246.9,293.7],[293.7,370,440],[220,277.2,329.6]];
-      function sched() {
-        const CH=currentLevel>=2?CH2:CH1,BEAT=60/(currentLevel===3?132:currentLevel===2?124:112)/2;
-        if(next<T()-.25)next=T()+.05;
-        while (next < T() + 0.2) {
-          const c = CH[(step >> 4) % 4], k = step % 16, t = next;
-          if (k % 4 === 0) tone("sine", 120, 45, t, 4e-3, 0.32, 0.16, music);
-          if (k % 2 === 1) hiss("highpass", 7e3, 9e3, 0.7, t, 2e-3, 0.07, 0.05, music);
-          if (k % 8 === 4) hiss("bandpass", 1800, 1200, 0.8, t, 2e-3, 0.12, 0.13, music);
-          if (k % 2 === 0) tone("triangle", c[0] / 4 * (k % 8 === 6 ? 2 : 1), 0, t, 0.01, 0.2, 0.22, music);
-          tone("square", c[[0, 1, 2, 1][k % 4]] * (k > 7 ? 4 : 2), 0, t, 5e-3, 0.018, 0.14, music);
-          if (k === 0) for (const f of c) tone("sawtooth", f, 0, t, 0.6, 0.016, BEAT * 15, music);
-          next += BEAT*(currentLevel===3&&qe.hit>=8?.84:1);
-          step++;
-        }
-      }
       Bc = function() {
         if (!gi) return;
         try {
@@ -14396,7 +14386,6 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
         master.gain.setTargetAtTime(gi ? 1 : 0, t, 0.04);
         drive.gain.setTargetAtTime(on2 && gi ? 1 : 0, t, 0.18);
         if (on2 && gi && !drive.on) {
-          next = t + 0.05;
           hiss("lowpass", 200, 3500, 1, t, 0.5, 0.25, 0.6);
         }
         drive.on = on2 && gi;
@@ -14435,7 +14424,6 @@ gl_FragColor=vec4(col,1.);}`, { s: { value: null }, b0: { value: null }, b1: { v
           hiss("bandpass", 400, 1900, 1.4, t, 0.09, 0.16, 0.25, sfx, Math.sign(s) * 0.7);
         }
         lastSteer = s;
-        MUSIC && sched();
       }, 50);
       window.__audio = { level() {
         if (!an2) return 0;
@@ -14501,11 +14489,20 @@ float d=length(cameraPosition-P);col=mix(col,vec3(.90,.66,.62),1.-exp(-d*d*.0000
       raceBase=s.status==="running"&&raceRunning?Math.max(raceElapsed(),authoritative):authoritative;
       raceAt=performance.now();raceRunning=s.status==="running"&&bt!=="complete";renderRaceClock();
     }
-    const phaseLabel=He("rush-phase");
+    const phaseLabel=He("rush-phase"),levelIntro=He("rush-level-intro");
+    let goUntil=0,parentAudioUnlocked=false;
+    function showLevelIntro(on){levelIntro.hidden=!on;levelIntro.textContent="NIVEL "+currentLevel;}
+    function stopPhase(){goUntil=0;showLevelIntro(false);label("");}
+    function refreshAudioButton(){He("rush-audio-unlock").hidden=parentAudioUnlocked&&window.__audio?.state?.()==="running";}
     function label(text,large=false){phaseLabel.textContent=text;phaseLabel.hidden=!text;phaseLabel.classList.toggle("countdown",large);}
-    function unlock(){Bc();Es(["training","countdown","running"].includes(bt));setTimeout(()=>{He("rush-audio-unlock").hidden=window.__audio?.state?.()==="running";},300);}
+    function unlock(){
+      Bc();Es(["training","countdown","running"].includes(bt));
+      // Same-origin call remains in the actual click's user-activation scope.
+      try{parent.ImmersaRushUnlockAudio?.(roundId);}catch{}
+      setTimeout(refreshAudioButton,300);
+    }
     He("rush-audio-unlock").onclick=unlock;
-    const audioAttempt=()=>{if(!window.__audio?.state?.()||window.__audio.state()!=="running")unlock();};
+    const audioAttempt=()=>{if(!parentAudioUnlocked||window.__audio?.state?.()!=="running")unlock();};
     function switchLevel(level){
       if(level===currentLevel||!LEVELS[level])return;
       // Keep the renderer, assets, iframe and room alive; rebuild only the track.
@@ -14531,15 +14528,18 @@ float d=length(cameraPosition-P);col=mix(col,vec3(.90,.66,.62),1.-exp(-d*d*.0000
       syncRaceClock(s);
       const prev=netStatus;netStatus=s.status;
       if(prev===netStatus&&!changedLevel)return;
+      stopPhase();
       if(netStatus==="training"){
         qe=Mc();Rs.reset();Z_();zc(0);Jc();Pc=false;Oc();bt="training";He("panel").hidden=true;He("steermeter").hidden=false;label("ENTRENAMIENTO · MUEVAN LA NAVE");audioAttempt();Es(true);
       }else if(netStatus==="level_loading"){
-        bt="loading";label("NIVEL "+currentLevel+" · "+levelNames[currentLevel].toUpperCase());Es(false);He("steermeter").hidden=true;
+        bt="loading";showLevelIntro(true);Es(false);He("steermeter").hidden=true;
       }else if(netStatus==="countdown"){
-        bt="countdown";countdown=s.countdownMs||3000;label(String(Math.max(1,Math.ceil(countdown/1000))),true);He("panel").hidden=true;Es(true);
+        bt="countdown";showLevelIntro(currentLevel>1);countdown=s.countdownMs??3000;label(String(Math.max(1,Math.ceil(countdown/1000))),true);He("panel").hidden=true;Es(true);
       }else if(netStatus==="running"){
         if(prev==="paused"){bt="running";He("panel").hidden=true;Es(true);}else{const lateral=qe.lateral,steer=qe.steer;jc();qe.lateral=lateral;qe.steer=steer;bt="running";}
-        label("");He("steermeter").hidden=false;
+        if(prev==="countdown"){label("GO!",true);goUntil=performance.now()+1000;}
+        else label("");
+        He("steermeter").hidden=false;
       }else if(netStatus==="paused"){bt="paused";Ts=remoteValue=0;Es(false);label(s.notice||"MISIÓN PAUSADA");}
       else if(["level_complete","finished"].includes(netStatus)){
         Es(false);label("");if(bt!=="complete"){qe.hit=s.hit;qe.miss=s.miss;qe.complete=true;Oc();if(currentLevel===3)Rs.finish(qe.distance);Z_();bt="complete";Y_();}
@@ -14553,6 +14553,7 @@ float d=length(cameraPosition-P);col=mix(col,vec3(.90,.66,.62),1.-exp(-d*d*.0000
         if(lastNetState)setNet(lastNetState);
       }
       if(m.rush==="state"&&m.state)setNet(m.state);
+      if(m.rush==="audio-status"&&m.id===roundId){parentAudioUnlocked=m.unlocked===true;refreshAudioButton();}
       if(m.rush==="steer"&&m.id===roundId){remoteValue=Math.max(-1,Math.min(1,Number(m.value)||0));lastSteerPacket=performance.now();if(netStatus==="countdown"){countdown=Number(m.countdownMs)||0;label(String(Math.max(1,Math.ceil(countdown/1000))),true);}}
     });
     window.addEventListener("error",()=>{if(roundId)parentSend("error");});
@@ -14574,6 +14575,7 @@ float d=length(cameraPosition-P);col=mix(col,vec3(.90,.66,.62),1.-exp(-d*d*.0000
         if(!qe.complete)Jc();
         if(wr&&i-wr>700){He("message").className="";He("flash").className="";wr=0;}
       }
+      if(goUntil&&i>=goUntil){goUntil=0;label("");}
       renderRaceClock();
       He("needle").style.left=50+qe.steer*48+"%";
       Ud(e,i/1000);positionMovingGates();Rs.update(qe.distance,bt);

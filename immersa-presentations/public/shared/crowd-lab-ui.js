@@ -20,7 +20,7 @@
         if(state.status==="running"||state.status==="countdown")button("Pausar","pause");
         if(state.status==="paused")button("Continuar","resume",!state.ready);
         if(state.status==="finished")button("Volver a jugar","retry");
-        button(state.status==="finished"?"Cerrar juego":"Terminar","close");
+        button("Terminar","close");
       }
     }
     function changed(){render();onChange?.();}
@@ -86,21 +86,125 @@
     socket.on("disconnect",()=>receive(idle()));
   }
 
+  // Screen owns the two supplied tracks across all iframe/level/retry changes.
+  // Only Screen downloads audio; no audio or frame data crosses the socket.
+  function createRushAudio(notify=()=>{}){
+    const MUSIC_VOL=.62,FADE_MS=1500,LOOP_START=2.483;
+    const clock=()=>root.performance.now();
+    let ctx=null,musicGain=null,cueGain=null,musicBuffer=null,cueBuffer=null,preparing=null;
+    let inGame=false,musicEpoch=null,cueEpoch=null,cueStarted=false,musicSource=null,cueSource=null,fadeTimer=null;
+    const say=()=>notify(ctx?.state==="running");
+    const stopSource=source=>{if(source)try{source.stop();source.disconnect();}catch{}};
+    function stopCue(){stopSource(cueSource);cueSource=null;cueEpoch=null;cueStarted=false;}
+    function resetMusic(){
+      stopSource(musicSource);musicSource=null;musicEpoch=null;
+      if(musicGain&&ctx){musicGain.gain.cancelScheduledValues(ctx.currentTime);musicGain.gain.setValueAtTime(MUSIC_VOL,ctx.currentTime);}
+    }
+    function reconcile(){
+      say();
+      if(!inGame||!ctx||ctx.state!=="running")return;
+      const at=clock(),when=ctx.currentTime+.015;
+      if(musicEpoch!==null&&musicBuffer&&!musicSource){
+        const source=ctx.createBufferSource();source.buffer=musicBuffer;source.loop=true;
+        source.loopStart=Math.min(LOOP_START,musicBuffer.duration/2);source.loopEnd=musicBuffer.duration;
+        let offset=Math.max(0,(at-musicEpoch)/1000);
+        if(offset>=source.loopEnd)offset=source.loopStart+(offset-source.loopStart)%(source.loopEnd-source.loopStart);
+        source.connect(musicGain);source.start(when,offset);musicSource=source;
+      }
+      if(cueEpoch!==null&&cueBuffer&&!cueStarted){
+        const offset=Math.max(0,(at-cueEpoch)/1000);
+        cueStarted=true;
+        if(offset<cueBuffer.duration){
+          const source=ctx.createBufferSource();source.buffer=cueBuffer;source.connect(cueGain);
+          source.start(when,offset);cueSource=source;
+          source.onended=()=>{if(cueSource===source)cueSource=null;};
+        }
+      }
+    }
+    function prepare(){
+      if(preparing)return preparing;
+      const AudioContext=root.AudioContext||root.webkitAudioContext;
+      if(!AudioContext)return Promise.resolve();
+      try{
+        if(!ctx){
+          ctx=new AudioContext();
+          musicGain=ctx.createGain();musicGain.gain.value=MUSIC_VOL;musicGain.connect(ctx.destination);
+          cueGain=ctx.createGain();cueGain.gain.value=.95;cueGain.connect(ctx.destination);
+          ctx.onstatechange=reconcile;
+        }
+        const load=async name=>{
+          const response=await root.fetch("/shared/rush/"+name+"?v=1",{cache:"force-cache"});
+          if(!response.ok)throw Error("Audio HTTP "+response.status);
+          return ctx.decodeAudioData(await response.arrayBuffer());
+        };
+        // Loading while the audience trains. Each file may become ready independently.
+        const jobs=[];
+        if(!cueBuffer)jobs.push(load("321_GO.mp3").then(buffer=>{cueBuffer=buffer;reconcile();}));
+        if(!musicBuffer)jobs.push(load("321_JUMP.mp3").then(buffer=>{musicBuffer=buffer;reconcile();}));
+        preparing=Promise.allSettled(jobs).then(results=>{
+          for(const result of results)if(result.status==="rejected")console.warn("[rush] audio:",result.reason);
+          if(!cueBuffer||!musicBuffer)preparing=null;
+          reconcile();
+        });
+      }catch(error){console.warn("[rush] audio:",error);preparing=null;return Promise.resolve();}
+      return preparing;
+    }
+    function unlock(){
+      prepare();
+      // Called synchronously inside the same-origin iframe's click for autoplay permission.
+      if(ctx)try{ctx.resume().then(reconcile,()=>say());}catch{say();}
+      else say();
+    }
+    function close(){
+      if(!inGame)return;
+      inGame=false;stopCue();musicEpoch=null;
+      if(fadeTimer!==null)root.clearTimeout(fadeTimer);
+      if(musicSource&&musicGain&&ctx&&ctx.state==="running"){
+        const t=ctx.currentTime,g=musicGain.gain;
+        g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(0,t+FADE_MS/1000);
+        fadeTimer=root.setTimeout(()=>{fadeTimer=null;resetMusic();},FADE_MS+60);
+      }else resetMusic();
+    }
+    function receive(next,previous){
+      if(!active(next)){close();return;}
+      if(!inGame){
+        if(fadeTimer!==null){root.clearTimeout(fadeTimer);fadeTimer=null;resetMusic();}
+        inGame=true;prepare();unlock();
+      }
+      const newRound=next.id!==previous?.id, newLevel=next.level!==previous?.level;
+      if(newRound||newLevel)stopCue();
+      if(next.status==="countdown"&&(previous?.status!=="countdown"||newRound||newLevel)){
+        stopCue();
+        cueEpoch=clock()-Math.max(0,3000-(Number.isFinite(next.countdownMs)?next.countdownMs:3000));
+        if(musicEpoch===null)musicEpoch=cueEpoch;
+        unlock();
+      }else if(next.status==="paused"&&previous?.status==="countdown")stopCue();
+      // A newly joined Screen can play music even if its first state is a running/final race.
+      if(musicEpoch===null&&["running","level_complete","level_loading","finished"].includes(next.status)){
+        musicEpoch=clock()-3000-(Number(next.elapsedMs)||0);unlock();
+      }
+      reconcile();
+    }
+    return {receive,unlock,close,prepare,isUnlocked:()=>ctx?.state==="running"};
+  }
+
   function screen(socket,container){
     let node=null,frame=null,state=idle(),config=null,loaded=false,provenReady=false,loadTimer=null;
     const origin=location.origin;
+    const sound=createRushAudio(unlocked=>post("audio-status",{id:state.id,unlocked}));
+    root.ImmersaRushUnlockAudio=id=>{if(id===state.id&&active(state))sound.unlock();};
     function post(type,payload){if(frame?.contentWindow&&loaded)frame.contentWindow.postMessage({rush:type,...payload},origin);}
-    function sync(){if(!loaded||!frame||!state.id||config?.id!==state.id)return;post("config",{id:state.id,sponsors:config.sponsors||{}});post("state",{state});}
+    function sync(){if(!loaded||!frame||!state.id||config?.id!==state.id)return;post("config",{id:state.id,sponsors:config.sponsors||{}});post("state",{state});post("audio-status",{id:state.id,unlocked:sound.isUnlocked()});}
     function destroy(){clearTimeout(loadTimer);loaded=false;provenReady=false;if(frame){frame.remove();frame=null;}if(node)node.hidden=true;}
     function mount(){
       if(!node){node=document.createElement("section");node.className="crowd-lab-screen";node.hidden=true;container.appendChild(node);}
-      node.hidden=false;frame=document.createElement("iframe");frame.title="Immersa RUSH";frame.src="/shared/rush/index.html?v=09-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
+      node.hidden=false;frame=document.createElement("iframe");frame.title="Immersa RUSH";frame.src="/shared/rush/index.html?v=10-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
       loadTimer=setTimeout(()=>{if(!provenReady&&state.id)socket.emit("crowd:screen-error",{id:state.id});},40000);
     }
     function receive(next){
-      next=next||idle();const change=next.id!==state.id;
+      next=next||idle();const previous=state,change=next.id!==state.id;
       if(change)destroy();
-      state=next;
+      state=next;sound.receive(next,previous);
       if(!active(state)){destroy();return;}
       if(!frame)mount();
       sync();
@@ -110,7 +214,16 @@
       const m=e.data;
       if(m.rush==="loaded"){loaded=true;sync();}
       if(m.id!==state.id)return;
-      if(m.rush==="ready"&&!provenReady){clearTimeout(loadTimer);provenReady=true;socket.emit("crowd:ready",{id:state.id});}
+      if(m.rush==="ready"&&!provenReady){
+        const id=state.id,readyFrame=frame;
+        // Normally both tracks finish downloading during training; never hold gameplay indefinitely on network/audio failures.
+        let timeout;
+        Promise.race([sound.prepare(),new Promise(resolve=>{timeout=setTimeout(resolve,8000);})]).finally(()=>{
+          clearTimeout(timeout);
+          if(frame!==readyFrame||state.id!==id||provenReady||!active(state))return;
+          clearTimeout(loadTimer);provenReady=true;socket.emit("crowd:ready",{id});
+        });
+      }
       if(m.rush==="level-ready"&&provenReady)socket.emit("crowd:level-ready",{id:state.id,level:m.level});
       if(m.rush==="progress"&&provenReady)socket.emit("crowd:progress",{id:state.id,level:m.level,hit:m.hit,miss:m.miss});
       if(m.rush==="error")socket.emit("crowd:screen-error",{id:state.id});
@@ -120,5 +233,5 @@
     socket.on("crowd:steer",s=>{if(s.id===state.id&&interactive(state)&&Number.isFinite(s.value))post("steer",{id:state.id,value:Math.max(-1,Math.min(1,s.value)),countdownMs:s.countdownMs,total:s.total});});
     socket.on("disconnect",()=>{config=null;receive(idle());});
   }
-  root.ImmersaCrowdLab={presenter,audience,screen};
+  root.ImmersaCrowdLab={presenter,audience,screen,createRushAudio};
 })(window);

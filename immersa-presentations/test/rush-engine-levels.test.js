@@ -39,7 +39,13 @@ test("RUSH keeps one screen across three levels; moving gate physics, gold finis
     if(level>1){state("level_loading",level,elapsed[level-2]);frame();assert.ok(msgs.some(m=>m.rush==="level-ready"&&m.level===level));assert.equal(debug.chunks(),5);}
     assert.deepEqual(Array.from(debug.params()),level===1?[1,29,7.4,0,0]:level===2?[2,35,6.2,1,0]:[3,35,6.2,0,1]);
     assert.equal(preview.getSponsor().placements.includes("finish"),false);
-    state("countdown",level,elapsed[level-2]||0);state("running",level,elapsed[level-2]||0);
+    assert.deepEqual(Array.from(preview.getSponsor().visible),["start","course"]);
+    state("countdown",level,elapsed[level-2]||0);
+    assert.equal(elements.get("rush-phase").textContent,"3");
+    if(level>1){assert.equal(elements.get("rush-level-intro").hidden,false);assert.equal(elements.get("rush-level-intro").textContent,"NIVEL "+level);}
+    state("running",level,elapsed[level-2]||0);
+    assert.equal(elements.get("rush-phase").textContent,"GO!");assert.equal(elements.get("rush-level-intro").hidden,true);
+    frame(1100);assert.equal(elements.get("rush-phase").hidden,true);
     if(level===3){
       for(let i=0;i<3;i++)assert.equal(debug.gate(i,0),debug.gate(i,10));
       for(let i=3;i<10;i++){assert.notEqual(debug.gate(i,0),debug.gate(i,17));}
