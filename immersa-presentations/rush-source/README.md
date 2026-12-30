@@ -5,3 +5,5 @@ Rebuild after editing the source:
 npx esbuild rush-source/engine.js --minify --legal-comments=inline --outfile=public/shared/rush/engine.js
 ```
 The Screen parent owns socket communication. The iframe reports readiness (including after a track transition) and checkpoint totals; no frame data is sent. The server freezes the clock during the celebration, loading and countdown. Start and course boards are repositioned on each level; the finish board appears on the final finish. The Screen parent preloads and plays the user-supplied 321_GO.mp3 and 321_JUMP.mp3 once per round/activity as appropriate: the cue repeats at each countdown, the music stays alive across levels and replay, loops past its silent intro, and fades out on Terminar.
+
+The camera uses constant track-relative cruise framing during training, countdown, and running. Only lateral steering and roll are smoothed. Screen displays an indeterminate loading overlay until the first rendered, configured frame and audio preparation; subsequent levels use the same overlay until their readiness handshake.

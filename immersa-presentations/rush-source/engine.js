@@ -14034,12 +14034,22 @@ for(let k=0;k<9;k++){const side=R()<.5?-1:1,s=new Jn(puffMats[k%3]),f=bc(e+R()*1
     He("sponsor-file").onchange = (i) => {
       i.target.files.length && Rs.load([...i.target.files]), i.target.value = "";
     };
-    var Ac = Tn(), Rc = Tn(), Ic = Tn(), wc = Tn();
+    var Ac = Tn(), Rc = Tn(), cameraLateral=0, aimLateral=0;
     function Ud(i, e) {
       let t = ei(qe.distance), n = qe.lateral;
       At.position.copy(t.p).addScaledVector(t.r, n).addScaledVector(t.u, 0.62 + $t(e * 3.4) * 0.045), Yo(At, t), At.rotateZ(-qe.steer * 0.22), Pr.position.copy(t.p).addScaledVector(t.r, n).addScaledVector(t.u, 0.018), Yo(Pr, t), Pr.rotateX(-_i / 2), As.scale.set(1, 1, Dc(0.72, 1.12, bt === "running" ? 1 : 0) + 0.08 * $t(e * 22)), Yc.material.opacity = 0.72 + $t(e * 32) * 0.12;
-      let s = ei(qe.distance - 7.6), r = ei(qe.distance + 25);
-      Ic.copy(s.p).addScaledVector(s.r, n * 0.32).addScaledVector(s.u, 4.75), wc.copy(r.p).addScaledVector(r.r, n * 0.1).addScaledVector(r.u, 1.75), Pc ? (Ac.lerp(Ic, yc(7.2, i)), Rc.lerp(wc, yc(6.3, i))) : (Ac.copy(Ic), Rc.copy(wc), Pc = true), yn.position.copy(Ac), yn.up.lerp(t.u, yc(3, i)), yn.lookAt(Rc), Gc.position.copy(yn.position);
+      // Use the previous cruise framing at every speed/phase. Smoothing world-space
+      // positions made the ship recede abruptly when the countdown ended.
+      // Along-track offsets stay constant; only lateral steering and roll are damped.
+      let s = ei(qe.distance - (7.6 + hn.speed / 7.2)), r = ei(qe.distance + (25 - hn.speed / 6.3));
+      if(Pc){
+        cameraLateral=Dc(cameraLateral,n*0.32,yc(7.2,i));
+        aimLateral=Dc(aimLateral,n*0.1,yc(6.3,i));
+        yn.up.lerp(t.u,yc(3,i));
+      }else{cameraLateral=n*0.32;aimLateral=n*0.1;yn.up.copy(t.u);Pc=true;}
+      Ac.copy(s.p).addScaledVector(s.r,cameraLateral).addScaledVector(s.u,4.75);
+      Rc.copy(r.p).addScaledVector(r.r,aimLateral).addScaledVector(r.u,1.75);
+      yn.position.copy(Ac);yn.lookAt(Rc);Gc.position.copy(yn.position);
       let a = innerWidth / innerHeight < 0.85 ? 78 : 62;
       yn.fov !== a && (yn.fov = a, yn.updateProjectionMatrix()), Ed.uniforms.time.value = e, Fr.position.z = -qe.distance - 250, Fr.material.uniforms.time.value = e;
     }
@@ -14536,7 +14546,7 @@ float d=length(cameraPosition-P);col=mix(col,vec3(.90,.66,.62),1.-exp(-d*d*.0000
       }else if(netStatus==="countdown"){
         bt="countdown";showLevelIntro(currentLevel>1);countdown=s.countdownMs??3000;label(String(Math.max(1,Math.ceil(countdown/1000))),true);He("panel").hidden=true;Es(true);
       }else if(netStatus==="running"){
-        if(prev==="paused"){bt="running";He("panel").hidden=true;Es(true);}else{const lateral=qe.lateral,steer=qe.steer;jc();qe.lateral=lateral;qe.steer=steer;bt="running";}
+        if(prev==="paused"||prev==="countdown"){bt="running";He("panel").hidden=true;Wo(true);Es(true);}else{const lateral=qe.lateral,steer=qe.steer;jc();qe.lateral=lateral;qe.steer=steer;bt="running";}
         if(prev==="countdown"){label("GO!",true);goUntil=performance.now()+1000;}
         else label("");
         He("steermeter").hidden=false;

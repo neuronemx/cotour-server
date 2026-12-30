@@ -17,6 +17,8 @@ test("RUSH keeps one screen across three levels; moving gate physics, gold finis
   let src=fs.readFileSync(path.join(__dirname,"../rush-source/engine.js"),"utf8").replace("new Go({ antialias:", "new MockRenderer({ antialias:").replace("Td = new ar()", 'Td = {load(path,cb){const t=new li(document.createElement("canvas"));loads.push(()=>cb(t));return t;}}').replace("window.__rushPreview = {",`window.debug={
     params:()=>[currentLevel,hn.speed,hn.gateWidth,ice.value,clouds.value],
     pos:()=>At.position.toArray(),chunks:()=>Dr.size,
+    cameraDistance:()=>At.position.distanceTo(yn.position),
+    cameraBehind:()=>At.position.clone().sub(yn.position).dot(ei(qe.distance).f),
     gate:(i,d)=>gateOffset(br(i),d),
     collision(i,lateral){let g=br(i),state={...Mc(),index:i,distance:g.distance-.01,lateral};return fd(state,0,.015)[0].good;},
     hitLast(){qe.hit=9;qe.attempts=9;qe.index=9;const g=br(9);qe.distance=g.distance-.005;qe.lateral=gateOffset(g,g.distance);qe.steer=0;},
@@ -43,8 +45,17 @@ test("RUSH keeps one screen across three levels; moving gate physics, gold finis
     state("countdown",level,elapsed[level-2]||0);
     assert.equal(elements.get("rush-phase").textContent,"3");
     if(level>1){assert.equal(elements.get("rush-level-intro").hidden,false);assert.equal(elements.get("rush-level-intro").textContent,"NIVEL "+level);}
+    // Start at cruise framing even while stationary; keep lateral training controls.
+    message({rush:"steer",id:"race",value:0});
+    for(let i=0;i<45;i++)frame();
+    const before=debug.cameraDistance(),behind=debug.cameraBehind(),lateral=preview.getState().lateral;
+    assert.ok(behind>10,"ship already at its race distance before GO");
     state("running",level,elapsed[level-2]||0);
+    assert.equal(preview.getState().lateral,lateral,"GO preserves training position");
     assert.equal(elements.get("rush-phase").textContent,"GO!");assert.equal(elements.get("rush-level-intro").hidden,true);
+    frame();
+    assert.ok(Math.abs(debug.cameraDistance()-before)<0.15,"no jump on first racing frame");
+    for(let i=0;i<32;i++){frame();assert.ok(Math.abs(debug.cameraDistance()-before)<0.65,"no pull-away during first half-second");}
     frame(1100);assert.equal(elements.get("rush-phase").hidden,true);
     if(level===3){
       for(let i=0;i<3;i++)assert.equal(debug.gate(i,0),debug.gate(i,10));

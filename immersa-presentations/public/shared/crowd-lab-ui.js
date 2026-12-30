@@ -189,17 +189,33 @@
   }
 
   function screen(socket,container){
-    let node=null,frame=null,state=idle(),config=null,loaded=false,provenReady=false,loadTimer=null;
+    let node=null,frame=null,loader=null,state=idle(),config=null,loaded=false,provenReady=false,pendingReady=false,loadTimer=null;
     const origin=location.origin;
     const sound=createRushAudio(unlocked=>post("audio-status",{id:state.id,unlocked}));
     root.ImmersaRushUnlockAudio=id=>{if(id===state.id&&active(state))sound.unlock();};
     function post(type,payload){if(frame?.contentWindow&&loaded)frame.contentWindow.postMessage({rush:type,...payload},origin);}
     function sync(){if(!loaded||!frame||!state.id||config?.id!==state.id)return;post("config",{id:state.id,sponsors:config.sponsors||{}});post("state",{state});post("audio-status",{id:state.id,unlocked:sound.isUnlocked()});}
-    function destroy(){clearTimeout(loadTimer);loaded=false;provenReady=false;if(frame){frame.remove();frame=null;}if(node)node.hidden=true;}
+    function showLoading(message,error=false){
+      if(!loader)return;
+      loader.hidden=!message;
+      if(message){loader.querySelector("p").textContent=message;loader.dataset.error=String(error);}
+    }
+    function destroy(){
+      clearTimeout(loadTimer);loaded=false;provenReady=false;pendingReady=false;
+      if(frame){frame.remove();frame=null;}
+      if(node)node.hidden=true;
+      showLoading(null);
+    }
     function mount(){
-      if(!node){node=document.createElement("section");node.className="crowd-lab-screen";node.hidden=true;container.appendChild(node);}
-      node.hidden=false;frame=document.createElement("iframe");frame.title="Immersa RUSH";frame.src="/shared/rush/index.html?v=10-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
-      loadTimer=setTimeout(()=>{if(!provenReady&&state.id)socket.emit("crowd:screen-error",{id:state.id});},40000);
+      if(!node){
+        node=document.createElement("section");node.className="crowd-lab-screen";node.hidden=true;container.appendChild(node);
+        loader=document.createElement("div");loader.className="crowd-rush-loading";loader.setAttribute("role","status");loader.setAttribute("aria-live","polite");
+        loader.innerHTML='<div class="crowd-rush-loading-brand">IMMERSA <span>RUSH</span></div><div class="crowd-rush-loading-track" aria-hidden="true"><i></i></div><p></p>';
+        node.appendChild(loader);
+      }
+      node.hidden=false;showLoading("Cargando juego…");
+      frame=document.createElement("iframe");frame.title="Immersa RUSH";frame.src="/shared/rush/index.html?v=11-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
+      loadTimer=setTimeout(()=>{if(!provenReady&&state.id){showLoading("No se pudo cargar el juego.",true);socket.emit("crowd:screen-error",{id:state.id});}},40000);
     }
     function receive(next){
       next=next||idle();const previous=state,change=next.id!==state.id;
@@ -207,26 +223,40 @@
       state=next;sound.receive(next,previous);
       if(!active(state)){destroy();return;}
       if(!frame)mount();
+      if(state.status==="level_loading"){
+        showLoading("Cargando nivel "+state.level+"…");
+        // Let the loading screen paint before the iframe rebuilds the track.
+        if(loaded&&previous.status!=="level_loading"){
+          const currentFrame=frame;
+          root.requestAnimationFrame(()=>root.requestAnimationFrame(()=>{if(currentFrame===frame&&state.status==="level_loading")sync();}));
+          return;
+        }
+      }else if(state.status==="paused"&&state.notice&&(!provenReady||previous.status==="level_loading"))showLoading(state.notice,true);
+      else if(provenReady)showLoading(null);
       sync();
     }
     root.addEventListener("message",e=>{
       if(e.origin!==origin||e.source!==frame?.contentWindow||!e.data)return;
       const m=e.data;
-      if(m.rush==="loaded"){loaded=true;sync();}
+      if(m.rush==="loaded"){loaded=true;if(!provenReady&&state.status!=="level_loading")showLoading("Preparando escenario…");sync();}
       if(m.id!==state.id)return;
-      if(m.rush==="ready"&&!provenReady){
+      if(m.rush==="ready"&&!provenReady&&!pendingReady){
+        pendingReady=true;
+        if(state.status!=="level_loading")showLoading("Preparando audio…");
         const id=state.id,readyFrame=frame;
         // Normally both tracks finish downloading during training; never hold gameplay indefinitely on network/audio failures.
         let timeout;
         Promise.race([sound.prepare(),new Promise(resolve=>{timeout=setTimeout(resolve,8000);})]).finally(()=>{
           clearTimeout(timeout);
           if(frame!==readyFrame||state.id!==id||provenReady||!active(state))return;
-          clearTimeout(loadTimer);provenReady=true;socket.emit("crowd:ready",{id});
+          clearTimeout(loadTimer);pendingReady=false;provenReady=true;
+          if(state.status!=="level_loading")showLoading(null);
+          socket.emit("crowd:ready",{id});
         });
       }
       if(m.rush==="level-ready"&&provenReady)socket.emit("crowd:level-ready",{id:state.id,level:m.level});
       if(m.rush==="progress"&&provenReady)socket.emit("crowd:progress",{id:state.id,level:m.level,hit:m.hit,miss:m.miss});
-      if(m.rush==="error")socket.emit("crowd:screen-error",{id:state.id});
+      if(m.rush==="error"){if(!provenReady||state.status==="level_loading")showLoading("No se pudo cargar el juego.",true);socket.emit("crowd:screen-error",{id:state.id});}
     });
     socket.on("crowd:config",next=>{config=next;sync();});
     socket.on("crowd:state",receive);
