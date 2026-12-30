@@ -1,6 +1,6 @@
 "use strict";
 const {randomUUID}=require("node:crypto");
-const TICK_MS=50,INPUT_TTL_MS=2500,RATE=24,COUNTDOWN_MS=3000,CELEBRATION_MS=6000,GOAL=10,LEVELS=2;
+const TICK_MS=50,INPUT_TTL_MS=2500,RATE=24,COUNTDOWN_MS=3000,CELEBRATION_MS=6000,GOAL=10,LEVELS=3;
 const interactive=s=>["training","countdown","running"].includes(s);
 function createCrowdLabRuntime({io,coordinator,getRoleRoomKey,getAudienceCount,isCurrentAudience,hasScreen,loadSponsors=async()=>({}),capturePulseAction,pulseMarker,now=Date.now,setIntervalFn=setInterval,clearIntervalFn=clearInterval,setTimeoutFn=setTimeout,clearTimeoutFn=clearTimeout}){
   const games=new Map();

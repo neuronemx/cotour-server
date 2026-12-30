@@ -94,7 +94,7 @@
     function destroy(){clearTimeout(loadTimer);loaded=false;provenReady=false;if(frame){frame.remove();frame=null;}if(node)node.hidden=true;}
     function mount(){
       if(!node){node=document.createElement("section");node.className="crowd-lab-screen";node.hidden=true;container.appendChild(node);}
-      node.hidden=false;frame=document.createElement("iframe");frame.title="Immersa RUSH";frame.src="/shared/rush/index.html?v=08-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
+      node.hidden=false;frame=document.createElement("iframe");frame.title="Immersa RUSH";frame.src="/shared/rush/index.html?v=09-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
       loadTimer=setTimeout(()=>{if(!provenReady&&state.id)socket.emit("crowd:screen-error",{id:state.id});},40000);
     }
     function receive(next){

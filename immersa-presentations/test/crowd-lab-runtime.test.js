@@ -86,6 +86,13 @@ test("training has no time limit; only Speaker starts after Screen ready; countd
   screen.fire("crowd:level-ready",{id,level:2});assert.equal(h.state().status,"countdown");h.tick(3000);assert.equal(h.state().status,"running");
   screen.fire("crowd:progress",{id,level:1,hit:1,miss:0});assert.equal(h.state().hit,0);
   for(let hit=1;hit<=10;hit++){h.tick(2600);screen.fire("crowd:progress",{id,level:2,hit,miss:0});}
+  assert.equal(h.state().status,"level_complete");assert.equal(h.ticks.size,0);
+  h.tick(6000);assert.equal(h.state().status,"level_loading");assert.equal(h.state().level,3);assert.equal(h.state().id,id);
+  other.fire("crowd:level-ready",{id,level:3});assert.equal(h.state().status,"level_loading");
+  screen.fire("crowd:level-ready",{id,level:2});assert.equal(h.state().status,"level_loading");
+  screen.fire("crowd:level-ready",{id,level:3});h.tick(3000);
+  screen.fire("crowd:progress",{id,level:2,hit:1,miss:0});assert.equal(h.state().hit,0);
+  for(let hit=1;hit<=10;hit++){h.tick(2600);screen.fire("crowd:progress",{id,level:3,hit,miss:0});}
   assert.equal(h.state().status,"finished");assert.equal(h.ticks.size,0);
   await speaker.fire("crowd:close");assert.equal(h.state().status,"idle");
 });
@@ -102,8 +109,12 @@ test("race clock excludes training, countdown and pauses; finish time is frozen 
   h.tick(6000);h.tick(5000);assert.equal(h.state().status,"level_loading");assert.equal(h.state().elapsedMs,36000);
   screen.fire("crowd:level-ready",{id,level:2});h.tick(3000);assert.equal(h.state().elapsedMs,36000);
   for(let hit=1;hit<=10;hit++){h.tick(2600);screen.fire("crowd:progress",{id,level:2,hit,miss:0});}
-  assert.equal(h.state().status,"finished");assert.equal(h.state().elapsedMs,62000);
-  h.tick(10000);h.runtime.sendCurrentState(player.sock,player.context);assert.equal(player.direct.at(-1).payload.elapsedMs,62000);
+  assert.equal(h.state().status,"level_complete");assert.equal(h.state().elapsedMs,62000);
+  h.tick(6000);h.tick(5000);assert.equal(h.state().status,"level_loading");assert.equal(h.state().elapsedMs,62000);
+  screen.fire("crowd:level-ready",{id,level:3});h.tick(3000);assert.equal(h.state().elapsedMs,62000);
+  for(let hit=1;hit<=10;hit++){h.tick(2600);screen.fire("crowd:progress",{id,level:3,hit,miss:0});}
+  assert.equal(h.state().status,"finished");assert.equal(h.state().elapsedMs,88000);
+  h.tick(10000);h.runtime.sendCurrentState(player.sock,player.context);assert.equal(player.direct.at(-1).payload.elapsedMs,88000);
   player.fire("crowd:retry");assert.equal(h.state().id,id);
   speaker.fire("crowd:retry");assert.equal(h.state().status,"training");assert.notEqual(h.state().id,id);assert.equal(h.state().elapsedMs,0);assert.equal(h.state().hit,0);assert.equal(h.state().level,1);
 });
@@ -135,5 +146,11 @@ test("300 participants stay in one room across levels; transition has no steerin
   players[0].fire("crowd:dir",{id,level:1,value:1,seq:2});h.tick(50);assert.equal(h.steer().payload.value,0);
   for(const p of players)p.fire("crowd:dir",{id,level:2,value:-1,seq:3});
   h.tick(50);assert.equal(h.steer().payload.total,300);assert.equal(h.steer().payload.value,-1);
+  h.tick(3000);for(let hit=1;hit<=10;hit++){h.tick(2600);screen.fire("crowd:progress",{id,level:2,hit,miss:0});}
+  const count2=h.messages.filter(m=>m.event==="crowd:steer").length;
+  h.tick(6000);assert.equal(h.messages.filter(m=>m.event==="crowd:steer").length,count2);
+  assert.equal(h.state().id,id);assert.equal(h.state().level,3);screen.fire("crowd:level-ready",{id,level:3});
+  for(const p of players)p.fire("crowd:dir",{id,level:3,value:1,seq:4});h.tick(50);
+  assert.equal(h.steer().payload.total,300);assert.equal(h.steer().payload.value,1);
   speaker.fire("crowd:close");assert.equal(h.timeouts.size,0);assert.equal(h.ticks.size,0);
 });
