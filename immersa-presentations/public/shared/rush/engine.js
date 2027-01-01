@@ -13569,6 +13569,64 @@ void main() {
       let s = new li(i);
       return s.colorSpace = mt, s.wrapT = Ri, s.anisotropy = Math.min(Rt.capabilities.getMaxAnisotropy(), 4), s;
     })(), F_ = Vn(16777215, { map: L_, roughness: 0.66, metalness: 0.27, envMapIntensity: 0.23 }), Ec = Vn(2502980, { roughness: 0.39, metalness: 0.66, side: _t }), pd = Fi(13671167), D_ = Fi(15265279), N_ = Fi(7701672), O_ = new Bt({ transparent: true, depthWrite: false, blending: cn, side: _t, vertexShader: "varying vec2 V;void main(){V=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}", fragmentShader: "varying vec2 V;void main(){float a=pow(1.-abs(V.x*2.-1.),3.)*.34;gl_FragColor=vec4(.55,.12,.95,a);}" }), ys = Vn(3421778, { roughness: 0.8, metalness: 0.4 }), Ar = [10400459, 11713480, 9150399, 12761533, 9477054];
+    // Optional visual upgrades are loaded while the Screen loading overlay is visible.
+    // The original scene and hull remain a safe fallback if an optional asset fails.
+    let v13Canyon=false,roadV13=null,rockV13=null,waterRockV13=null,visualsReady=false,shipVariant="original";
+    function bdV13(i,rkC,rkN){const m=Vn(i,{flatShading:!0,roughness:.92,metalness:0,vertexColors:!0});
+m.onBeforeCompile=t=>{t.uniforms.rkC={value:rkC};t.uniforms.rkN={value:rkN};
+t.vertexShader=t.vertexShader.replace("#include <common>","#include <common>\nvarying vec3 rockWorld;").replace("#include <begin_vertex>",`#include <begin_vertex>
+vec4 rp=vec4(position,1.);
+#ifdef USE_INSTANCING
+rp=instanceMatrix*rp;
+#endif
+rockWorld=(modelMatrix*rp).xyz;`);
+t.fragmentShader=t.fragmentShader.replace("#include <common>",`#include <common>
+varying vec3 rockWorld;uniform sampler2D rkC;uniform sampler2D rkN;`)
+.replace("#include <color_fragment>",`#include <color_fragment>
+vec3 gn=normalize(cross(dFdx(rockWorld),dFdy(rockWorld)));
+vec3 bw=pow(abs(gn),vec3(4.));bw/=max(.001,bw.x+bw.y+bw.z);
+vec3 q=rockWorld/13.;
+vec3 sc=texture2D(rkC,q.zy).rgb*bw.x+texture2D(rkC,q.xz).rgb*bw.y+texture2D(rkC,q.xy).rgb*bw.z;
+vec3 q2=rockWorld/3.4;
+vec3 sd=texture2D(rkC,q2.zy).rgb*bw.x+texture2D(rkC,q2.xz).rgb*bw.y+texture2D(rkC,q2.xy).rgb*bw.z;
+float lum=dot(sc,vec3(.3,.59,.11));
+vec3 stone=mix(sc,lum*vec3(1.9,.92,.52),.6*(1.-smoothstep(.7,.95,gn.y)*.7));
+stone*=.55+dot(sd,vec3(.3,.59,.11))*3.6;
+stone*=mix(.6,1.,smoothstep(-26.,-3.,rockWorld.y));
+diffuseColor.rgb*=stone*3.1;`)
+.replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
+vec3 nx=texture2D(rkN,q.zy).xyz*2.-1.,ny=texture2D(rkN,q.xz).xyz*2.-1.,nz=texture2D(rkN,q.xy).xyz*2.-1.;
+nx=vec3(nx.xy*1.5+gn.zy,abs(nx.z)*gn.x);ny=vec3(ny.xy*1.5+gn.xz,abs(ny.z)*gn.y);nz=vec3(nz.xy*1.5+gn.xy,abs(nz.z)*gn.z);
+vec3 wn=normalize(nx.zyx*bw.x+ny.xzy*bw.y+nz.xyz*bw.z);
+normal=normalize((viewMatrix*vec4(wn,0.)).xyz);`)};return m}
+    function makeRoadV13(rkC,rkN){
+      const material=F_.clone();
+      material.onBeforeCompile=t=>{
+t.vertexShader=t.vertexShader.replace("#include <common>","#include <common>\nvarying vec3 rw;").replace("#include <begin_vertex>","#include <begin_vertex>\nrw=(modelMatrix*vec4(position,1.)).xyz;");
+t.uniforms.rkC={value:rkC};t.uniforms.rkN={value:rkN};
+t.fragmentShader=t.fragmentShader.replace("#include <common>",`#include <common>
+varying vec3 rw;uniform sampler2D rkC;uniform sampler2D rkN;
+float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y);}`)
+.replace("#include <map_fragment>",`float lat=(vMapUv.x-.5)*23.;float dist=vMapUv.y*20.;
+float brushed=n2(vec2(lat*7.,dist*.06));
+float joint=1.-smoothstep(.0,.012,abs(fract(dist/11.)-.5));
+float grain=dot(texture2D(rkC,rw.xz/2.3).rgb,vec3(.3,.59,.11));
+float patchy=n2(vec2(lat*.22,dist*.035))*.65+n2(vec2(lat*.9,dist*.16))*.35;
+float wear=exp(-pow((abs(lat)-1.7)*1.6,2.))+exp(-pow((abs(lat)-5.3)*1.6,2.));
+diffuseColor.rgb=vec3(.012,.013,.017)*(.45+grain*6.)*(.6+.8*patchy)*(.9+.2*brushed)*(1.-wear*.28)*(1.-joint*.6);`)
+.replace("#include <roughnessmap_fragment>",`float roughnessFactor=clamp(.82-.34*smoothstep(.45,.75,patchy)-wear*.16,.35,.95);`)
+.replace("#include <normal_fragment_maps>",`vec2 bn=texture2D(rkN,rw.xz/2.3).xy*2.-1.;
+normal=normalize(normal+(viewMatrix*vec4(bn.x,0.,bn.y,0.)).xyz*.4*(1.-smoothstep(25.,90.,length(vViewPosition))));`)
+.replace("#include <emissivemap_fragment>",`#include <emissivemap_fragment>
+float aw=fwidth(lat);
+float ln=(1.-smoothstep(.022,.022+aw,abs(abs(lat)-3.6)))+(1.-smoothstep(.018,.018+aw,abs(abs(lat)-7.1)));
+totalEmissiveRadiance+=vec3(.012,.04,.26)*ln;
+float lane=floor(lat*1.3),sd=fract(dist/17.+h2(vec2(lane,3.)));
+float st=step(.9,h2(vec2(lane,9.)))*(1.-smoothstep(.04,.04+aw*2.,abs(fract(lat*1.3)-.5)))*smoothstep(0.,.3,sd)*(1.-smoothstep(.3,.34,sd));
+totalEmissiveRadiance+=vec3(.32,.08,.75)*st*.35;`)};
+      material.needsUpdate=true;return material;
+    }
     function bd(i) {
       const m = Vn(i, { flatShading: true, roughness: 0.9, metalness: 0, vertexColors: true });
       m.onBeforeCompile = (t) => {
@@ -13876,7 +13934,7 @@ for(let k=0;k<9;k++){const side=R()<.5?-1:1,s=new Jn(puffMats[k%3]),f=bc(e+R()*1
     var kn = new Ut(), gd = new Oe(), Dr = /* @__PURE__ */ new Map(), Nr = 190;
     function G_(i) {
       let e = i * Nr, t = e + Nr, n = new Jt(), s = hn.roadWidth / 2;
-      n.add(Rr(e, t, -s, s, 0, F_));
+      n.add(Rr(e,t,-s,s,0,currentLevel===1&&v13Canyon?roadV13:F_));
       barriers(n, e, t, s);
       let r = [];
       for (let d = Math.ceil(e / 9) * 9; d < t; d += 9) for (let v of [-4, 4]) r.push([d, v]);
@@ -13899,7 +13957,7 @@ for(let k=0;k<9;k++){const side=R()<.5?-1:1,s=new Jn(puffMats[k%3]),f=bc(e+R()*1
         l.push({ p: bc(d + 7, v * (84 + o() * 31), -46 + F * 0.23), sz: [22 + o() * 15, F, 20 + o() * 21], c: Ar[o() * Ar.length | 0], r: o() * _i }), o() > 0.43 && l.push({ p: bc(d + 4, v * (27 + o() * 4), -22), sz: [5 + o() * 5, 18 + o() * 8, 8 + o() * 7], c: Ar[1], r: o() * _i });
       }
       if(currentLevel===2)l=l.filter(q=>{const R2=Math.max(q.sz[0],q.sz[2])*1.25+15;for(let k=-R2;k<=R2;k+=6){const dz=-q.p.z+k,dx=q.p.x-trackX(dz);if(Math.hypot(dx,k)<R2)return false}return true});
-      let c = new cs(Uc, H_, l.length);
+      let c = new cs(Uc,currentLevel===1&&v13Canyon?rockV13:H_,l.length);
       l.forEach((d, v) => {
         kn.position.copy(d.p), kn.rotation.set((o() - 0.5) * 0.14, d.r, (o() - 0.5) * 0.17), kn.scale.set(...d.sz), kn.updateMatrix(), c.setMatrixAt(v, kn.matrix), gd.set(d.c), c.setColorAt(v, gd);
       }), c.computeBoundingSphere(), n.add(c);
@@ -13908,7 +13966,7 @@ for(let k=0;k<9;k++){const side=R()<.5?-1:1,s=new Jn(puffMats[k%3]),f=bc(e+R()*1
       for (let d = Math.ceil(e / 34) * 34; d < t; d += 34) pier(n, d);
       let m = i % 2 === 0 ? 1 : -1, p = e + 48, b = currentLevel===2?bs(p,m*46,3):bs(p,m*33,7);
       b.rotateY(-m * 0.8);
-      let w = new nt(Uc, B_);
+      let w = new nt(Uc,currentLevel===1&&v13Canyon?waterRockV13:B_);
       if(currentLevel===2){w.scale.set(17,40,11);w.position.set(0,-4,-7);}else{w.scale.set(10.8,36,8);w.position.set(0,-4,-3.8);}b.add(w);
       let E = new nt(Id, Ed);
       E.scale.set(7.5, 35, 1), E.position.set(0, -3.7, 5.8), b.add(E);
@@ -13970,6 +14028,7 @@ for(let k=0;k<9;k++){const side=R()<.5?-1:1,s=new Jn(puffMats[k%3]),f=bc(e+R()*1
       n.rotation.y = i * 0.38, At.add(n);
     }
     At.add(dt(0.57, 0.32, 0.46, Xc, 0, 0.03, 1.31), dt(0.41, 0.18, 0.08, Fc, 0, 0.03, 1.57));
+    const originalHull=[...At.children];
     var As = new Jt(), Qc = new nt(new hs(0.27, 0.045, 4, 12, 1, true), new Bt({ transparent: true, depthWrite: false, blending: cn, side: _t, vertexShader: "varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}", fragmentShader: "varying vec2 v;void main(){float a=pow(v.y,2.4)*.58;gl_FragColor=vec4(.61,.25,1.,a);}" }));
     Qc.rotation.x = -_i / 2;
     Qc.position.set(0, 0, 2);
@@ -14513,11 +14572,18 @@ float d=length(cameraPosition-P);col=mix(col,vec3(.90,.66,.62),1.-exp(-d*d*.0000
     }
     He("rush-audio-unlock").onclick=unlock;
     const audioAttempt=()=>{if(!parentAudioUnlocked||window.__audio?.state?.()!=="running")unlock();};
+    function updateCanyonLighting(){
+      const enhanced=currentLevel===1&&v13Canyon;
+      U_.intensity=enhanced?1.35:1.8;
+      Md.intensity=enhanced?4.2:2.9;
+      Md.position.set(...(enhanced?[70,30,18]:[65,48,25]));
+      yd.intensity=enhanced?1:1.35;
+    }
     function switchLevel(level){
       if(level===currentLevel||!LEVELS[level])return;
       // Keep the renderer, assets, iframe and room alive; rebuild only the track.
       Z_();for(const k of [...Dr.keys()])z_(k);
-      currentLevel=level;hn=LEVELS[level];ice.value=Number(level===2);clouds.value=Number(level===3);
+      currentLevel=level;hn=LEVELS[level];ice.value=Number(level===2);clouds.value=Number(level===3);updateCanyonLighting();
       Uc.dispose();Uc=makeRock(level);
       U_.groundColor.set(level===3?"#a5849c":level===2?"#6d86a8":"#76535a");
       Md.color.set(level===3?"#ffd2a0":level===2?"#fff0da":"#ffbc8c");It.fog.color.set(level===3?"#d8afb8":level===2?"#a9c8e4":"#86a2cc");
@@ -14590,12 +14656,96 @@ float d=length(cameraPosition-P);col=mix(col,vec3(.90,.66,.62),1.-exp(-d*d*.0000
       He("needle").style.left=50+qe.steer*48+"%";
       Ud(e,i/1000);positionMovingGates();Rs.update(qe.distance,bt);
       FX.render(i/1000);
-      if(!screenReady&&roundId&&assetsConfigured&&kc===2){screenReady=true;parentSend("ready");}
+      if(!screenReady&&roundId&&assetsConfigured&&kc===2&&visualsReady){screenReady=true;parentSend("ready");}
       if(screenReady&&netStatus==="level_loading"&&levelReadySent!==currentLevel&&kc===2){levelReadySent=currentLevel;parentSend("level-ready",{level:currentLevel});}
       requestAnimationFrame(Ld);
     }
+    // Asset-specific mesh format produced by prepare-v13-assets.py from the supplied GLB.
+    // Geometry is loaded once; physics, steering, camera, effects and celebration
+    // still use the same At root across all levels.
+    const visualBase="./assets/";
+    function rushMap(file,{color=false,repeat=false,glb=false}={}){
+      return new Promise((resolve,reject)=>{
+        const texture=Td.load(visualBase+file,resolve,undefined,()=>reject(new Error("Missing RUSH asset: "+file)));
+        if(color)texture.colorSpace=mt;
+        if(repeat)texture.wrapS=texture.wrapT=Ri;
+        if(glb)texture.flipY=false; // glTF uses top-left texture coordinates.
+        texture.anisotropy=Math.min(8,Rt.capabilities.getMaxAnisotropy());
+      });
+    }
+    function decodeShip(buffer){
+      const view=new DataView(buffer);
+      if(view.byteLength<12||view.getUint32(0,true)!==0x31485352)throw new Error("Invalid RUSH mesh");
+      const n=view.getUint32(4,true),k=view.getUint32(8,true);
+      if(n!==11812||k!==33438||buffer.byteLength!==12+n*48+k*2)throw new Error("Invalid CL505 mesh size");
+      let offset=12;
+      function attr(size){const a=new Float32Array(buffer,offset,n*size);offset+=a.byteLength;return new ln(a,size);}
+      const geometry=new Lt();
+      geometry.setAttribute("position",attr(3));
+      geometry.setAttribute("normal",attr(3));
+      geometry.setAttribute("uv",attr(2));
+      geometry.setAttribute("tangent",attr(4));
+      const indices=new Uint16Array(buffer,offset,k);
+      for(const index of indices)if(index>=n){geometry.dispose();throw new Error("Invalid CL505 index");}
+      geometry.setIndex(new ln(indices,1));geometry.computeBoundingSphere();
+      return geometry;
+    }
+    async function prepareShip(){
+      const [buffer,color,orm,normal]=await Promise.all([
+        fetch(visualBase+"cl505.mesh").then(r=>{if(!r.ok)throw new Error("Ship HTTP "+r.status);return r.arrayBuffer();}),
+        rushMap("cl505-color.webp",{color:true,glb:true}),
+        rushMap("cl505-orm.webp",{glb:true}),
+        rushMap("cl505-normal.webp",{glb:true})
+      ]);
+      const geometry=decodeShip(buffer);
+      const material=new ds({map:color,normalMap:normal,roughnessMap:orm,metalnessMap:orm,aoMap:orm,roughness:1,metalness:1,side:_t,envMapIntensity:1.1});
+      const hull=new nt(geometry,material);
+      hull.name="CL505";hull.position.y=-0.12;
+      return ()=>{
+        // Keep the flight rig and old visual fallback; only one hull is visible.
+        for(const part of originalHull)part.visible=false;
+        At.add(hull);As.position.set(0,0.53,1.88);shipVariant="cl505";
+      };
+    }
+    async function prepareCanyon(){
+      const [color,normal]=await Promise.all([
+        rushMap("canyon-color.jpg",{color:true,repeat:true}),
+        rushMap("canyon-normal.jpg",{repeat:true})
+      ]);
+      return ()=>{
+        rockV13=bdV13(16777215,color,normal);
+        waterRockV13=bdV13(10595266,color,normal);
+        roadV13=makeRoadV13(color,normal);v13Canyon=true;
+        if(currentLevel===1){
+          for(const chunk of Dr.values())chunk.traverse(obj=>{
+            if(obj.material===H_)obj.material=rockV13;
+            else if(obj.material===B_)obj.material=waterRockV13;
+            else if(obj.material===F_)obj.material=roadV13;
+          });
+        }
+        updateCanyonLighting();
+      };
+    }
+    // Optional assets never prevent a race from starting. Once the timeout
+    // elapses, late promises cannot swap the scene or hull during gameplay.
+    async function prepareVisuals(){
+      const tasks=[prepareCanyon(),prepareShip()];
+      let timer;
+      const results=await Promise.race([
+        Promise.allSettled(tasks),
+        new Promise(resolve=>{timer=setTimeout(()=>resolve(null),12000);})
+      ]);
+      clearTimeout(timer);
+      if(results){
+        for(const result of results)if(result.status==="fulfilled"){
+          try{result.value();}catch(error){console.warn("[RUSH] visual fallback:",error);}
+        }else console.warn("[RUSH] visual fallback:",result.reason);
+      }else console.warn("[RUSH] visual assets timed out; original scene retained");
+      visualsReady=true;
+    }
+    prepareVisuals();
     parentSend("loaded");
-    window.__rushPreview = { getState: () => ({ ...qe }), getPhase: () => bt, assetsReady: () => kc === 2, getSponsor: () => Rs.info(), getRendererInfo: () => ({ calls: Rt.info.render.calls, triangles: Rt.info.render.triangles }) };
+    window.__rushPreview = { getState: () => ({ ...qe }), getPhase: () => bt, assetsReady: () => kc === 2&&visualsReady, getVisualInfo:()=>({ship:shipVariant,canyon:v13Canyon&&currentLevel===1,optionalReady:visualsReady}), getSponsor: () => Rs.info(), getRendererInfo: () => ({ calls: Rt.info.render.calls, triangles: Rt.info.render.triangles }) };
     Oc();
     Ud(0.016, 0);
     Rs.update(0, "ready");

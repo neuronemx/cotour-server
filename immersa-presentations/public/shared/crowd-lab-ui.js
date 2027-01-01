@@ -214,7 +214,7 @@
         node.appendChild(loader);
       }
       node.hidden=false;showLoading("Cargando juego…");
-      frame=document.createElement("iframe");frame.title="Immersa RUSH";frame.src="/shared/rush/index.html?v=11-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
+      frame=document.createElement("iframe");frame.title="Immersa RUSH";frame.src="/shared/rush/index.html?v=12-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
       loadTimer=setTimeout(()=>{if(!provenReady&&state.id){showLoading("No se pudo cargar el juego.",true);socket.emit("crowd:screen-error",{id:state.id});}},40000);
     }
     function receive(next){

@@ -1,0 +1,7 @@
+Spaceship CL505 by Jungle Jim (https://sketchfab.com/jungle_jim)
+Original model: https://sketchfab.com/3d-models/spaceship-cl505-by-jungle-jim-64a7450b7f6e42b98579978ec9e3211f
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+Adapted for IMMERSA RUSH: baked source node transforms, optimized binary mesh layout,
+compressed base-color texture, lossless data texture re-encoding, game rig/effects.
+No endorsement by the model author is implied.

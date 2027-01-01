@@ -2,7 +2,7 @@
 // Geometry, physics and state machine test. Real Three scene classes are used;
 // only the renderer and browser DOM/audio/image APIs are mocked. No GPU claims.
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
-test("RUSH keeps one screen across three levels; moving gate physics, gold finish and final clock",async()=>{
+for(const fallback of [false,true])test("RUSH three levels, camera, clocks and "+(fallback?"visual asset fallback":"v13 shared CL505 hull"),async()=>{
   const handlers={},msgs=[],frames=[],loads=[],elements=new Map();let now=0;
   const noop=()=>{},gradient={addColorStop:noop};
   function el(tag="div"){
@@ -13,10 +13,14 @@ test("RUSH keeps one screen across three levels; moving gate physics, gold finis
   const document={createElement:el,createElementNS:(ns,t)=>el(t),getElementById:id=>{if(!elements.has(id))elements.set(id,el());return elements.get(id)},addEventListener:noop,body:el(),activeElement:el()};
   class MockRenderer{constructor(){this.domElement=el("canvas");this.capabilities={getMaxAnisotropy:()=>4};this.info={render:{calls:1,triangles:1}}}setSize(){}setPixelRatio(n){this.pr=n}getPixelRatio(){return this.pr}setRenderTarget(){}render(){}}
   const parent={postMessage:m=>msgs.push(m)},location={origin:"http://test",search:"?fx=0&musica=0"},window={addEventListener:(event,fn)=>{(handlers[event]??=[]).push(fn)}};
-  const ctx={console,document,window,parent,location,URLSearchParams,MockRenderer,loads,performance:{now:()=>now},requestAnimationFrame:fn=>frames.push(fn),setInterval:noop,setTimeout:noop,innerWidth:1920,innerHeight:1080,devicePixelRatio:1};
-  let src=fs.readFileSync(path.join(__dirname,"../rush-source/engine.js"),"utf8").replace("new Go({ antialias:", "new MockRenderer({ antialias:").replace("Td = new ar()", 'Td = {load(path,cb){const t=new li(document.createElement("canvas"));loads.push(()=>cb(t));return t;}}').replace("window.__rushPreview = {",`window.debug={
+  const meshFile=fs.readFileSync(path.join(__dirname,"../public/shared/rush/assets/cl505.mesh"));
+  const ctx={console,document,window,parent,location,URLSearchParams,MockRenderer,loads,fallback,
+    fetch:async()=>({ok:!fallback,status:fallback?404:200,arrayBuffer:async()=>meshFile.buffer.slice(meshFile.byteOffset,meshFile.byteOffset+meshFile.byteLength)}),clearTimeout:noop,performance:{now:()=>now},requestAnimationFrame:fn=>frames.push(fn),setInterval:noop,setTimeout:noop,innerWidth:1920,innerHeight:1080,devicePixelRatio:1};
+  let src=fs.readFileSync(path.join(__dirname,"../rush-source/engine.js"),"utf8").replace("new Go({ antialias:", "new MockRenderer({ antialias:").replace("Td = new ar()", 'Td = {load(path,cb,progress,fail){const t=new li(document.createElement("canvas"));loads.push(()=>fallback&&path.includes("canyon-normal")?fail():cb(t));return t;}}').replace("window.__rushPreview = {",`window.debug={
     params:()=>[currentLevel,hn.speed,hn.gateWidth,ice.value,clouds.value],
     pos:()=>At.position.toArray(),chunks:()=>Dr.size,
+    hull:()=>At.children.find(x=>x.name==="CL505"),
+    levelMaterials:()=>{let result={road:0,rock:0,oldRoad:0};for(const chunk of Dr.values())chunk.traverse(x=>{if(x.material===roadV13)result.road++;if(x.material===rockV13)result.rock++;if(x.material===F_)result.oldRoad++;});return result;},
     cameraDistance:()=>At.position.distanceTo(yn.position),
     cameraBehind:()=>At.position.clone().sub(yn.position).dot(ei(qe.distance).f),
     gate:(i,d)=>gateOffset(br(i),d),
@@ -34,11 +38,27 @@ test("RUSH keeps one screen across three levels; moving gate physics, gold finis
   function frame(ms=16){now+=ms;frames.shift()(now)}
   for(const f of loads)f();message({rush:"config",id:"race",sponsors:{}});state("training",1);await new Promise(r=>setImmediate(r));frame();
   assert.ok(msgs.some(m=>m.rush==="ready"));
+  assert.equal(preview.assetsReady(),true);
+  assert.equal(preview.getVisualInfo().ship,fallback?"original":"cl505");
+  const hull=debug.hull();
+  if(!fallback){
+    assert.equal(hull.geometry.index.count,33438);
+    assert.equal(hull.geometry.attributes.position.count,11812);
+    assert.equal(hull.material.map.flipY,false);
+    assert.ok(debug.levelMaterials().road>0&&debug.levelMaterials().rock>0);
+    assert.equal(debug.levelMaterials().oldRoad,0);
+  }else{
+    assert.equal(hull,undefined);
+    assert.ok(debug.levelMaterials().oldRoad>0);
+  }
   message({rush:"steer",id:"race",value:1});for(let i=0;i<10;i++)frame();
   assert.equal(preview.getState().distance,0);assert.ok(preview.getState().lateral>0);
   const elapsed=[32000,59000,86000];
   for(let level=1;level<=3;level++){
     if(level>1){state("level_loading",level,elapsed[level-2]);frame();assert.ok(msgs.some(m=>m.rush==="level-ready"&&m.level===level));assert.equal(debug.chunks(),5);}
+    assert.equal(debug.hull(),hull,"same hull across levels");
+    assert.equal(preview.getVisualInfo().canyon,!fallback&&level===1);
+    if(level>1)assert.equal(debug.levelMaterials().road,0);
     assert.deepEqual(Array.from(debug.params()),level===1?[1,29,7.4,0,0]:level===2?[2,35,6.2,1,0]:[3,35,6.2,0,1]);
     assert.equal(preview.getSponsor().placements.includes("finish"),false);
     assert.deepEqual(Array.from(preview.getSponsor().visible),["start","course"]);
