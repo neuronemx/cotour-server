@@ -133,16 +133,66 @@
         }
       }
     }
-    function prepare(){
+    function ensureContext(){
+      if(ctx)return ctx;
       const AudioContext=root.AudioContext||root.webkitAudioContext;
-      if(!AudioContext)return Promise.resolve();
+      if(!AudioContext)return null;
       try{
-        if(!ctx){
-          ctx=new AudioContext();
-          musicGain=ctx.createGain();musicGain.gain.value=MUSIC_VOL;musicGain.connect(ctx.destination);
-          cueGain=ctx.createGain();cueGain.gain.value=.95;cueGain.connect(ctx.destination);
-          ctx.onstatechange=reconcile;
+        ctx=new AudioContext();
+        musicGain=ctx.createGain();musicGain.gain.value=MUSIC_VOL;musicGain.connect(ctx.destination);
+        cueGain=ctx.createGain();cueGain.gain.value=.95;cueGain.connect(ctx.destination);
+        ctx.onstatechange=reconcile;
+        return ctx;
+      }catch(error){console.warn("[rush] audio context:",error);return null;}
+    }
+    // Use the original Screen gesture, even when no game is active yet.
+    function activate(){
+      if(!ensureContext()){say();return;}
+      try{ctx.resume().then(reconcile,()=>say());}catch{say();}
+    }
+    // Each iframe gets an isolated output and source lifetime, but never a second AudioContext.
+    function createFrameAudio(){
+      const context=ensureContext();
+      if(!context)return null;
+      const output=context.createGain(),sources=new Set();
+      output.connect(context.destination);
+      let disposed=false,onstatechange=null;
+      const stateChanged=event=>onstatechange?.(event);
+      context.addEventListener?.("statechange",stateChanged);
+      function dispose(){
+        if(disposed)return;
+        disposed=true;
+        context.removeEventListener?.("statechange",stateChanged);
+        onstatechange=null;
+        for(const source of sources)stopSource(source);
+        sources.clear();
+        try{output.disconnect();}catch{}
+      }
+      const audio=new Proxy(context,{
+        get(target,key){
+          if(key==="destination")return output;
+          if(key==="onstatechange")return onstatechange;
+          if(key==="close")return async()=>dispose();
+          if(key==="createBufferSource"||key==="createOscillator")return (...args)=>{
+            if(disposed)throw Error("Game audio was released");
+            const source=target[key](...args);
+            sources.add(source);
+            source.addEventListener?.("ended",()=>sources.delete(source),{once:true});
+            return source;
+          };
+          const value=Reflect.get(target,key,target);
+          return typeof value==="function"?value.bind(target):value;
+        },
+        set(target,key,value){
+          if(key==="onstatechange"){onstatechange=typeof value==="function"?value:null;return true;}
+          return Reflect.set(target,key,value,target);
         }
+      });
+      return {audio,dispose};
+    }
+    function prepare(){
+      if(!ensureContext())return Promise.resolve();
+      try{
         const load=async name=>{
           const response=await root.fetch("/shared/rush/"+name+"?v=1",{cache:"force-cache"});
           if(!response.ok)throw Error("Audio HTTP "+response.status);
@@ -155,10 +205,8 @@
       }catch(error){console.warn("[rush] audio:",error);return Promise.resolve();}
     }
     function unlock(){
-      prepare();
-      // Called synchronously inside the same-origin iframe's click for autoplay permission.
-      if(ctx)try{ctx.resume().then(reconcile,()=>say());}catch{say();}
-      else say();
+      if(inGame)prepare();
+      activate();
     }
     function close(){
       if(!inGame)return;
@@ -191,18 +239,30 @@
       }
       reconcile();
     }
-    return {receive,unlock,close,prepare,isUnlocked:()=>ctx?.state==="running"};
+    return {receive,unlock,activate,createFrameAudio,close,prepare,isUnlocked:()=>ctx?.state==="running"};
   }
 
   function screen(socket,container){
-    let node=null,frame=null,loader=null,state=idle(),config=null,loaded=false,provenReady=false,pendingReady=false,loadTimer=null;
+    let node=null,frame=null,frameAudio=null,loader=null,state=idle(),config=null,loaded=false,provenReady=false,pendingReady=false,loadTimer=null;
     const origin=location.origin;
     const sound=createRushAudio(unlocked=>{
       post("audio-status",{id:state.id,unlocked});
       const button=loader?.querySelector("[data-safari-audio-unlock]");
       if(button)button.hidden=!safari(state)||unlocked;
     });
-    root.ImmersaRushUnlockAudio=id=>{if(id===state.id&&active(state))sound.unlock();};
+    // The same event already unlocks videos, music, and the rest of Screen.
+    document.addEventListener?.("immersa:media-unlocked",sound.activate);
+    if(root.__immersaMediaUnlocked)sound.activate();
+    root.ImmersaGameAudioContext=caller=>{
+      if(!frame||caller!==frame.contentWindow||!active(state))return null;
+      if(!frameAudio)frameAudio=sound.createFrameAudio();
+      return frameAudio?.audio||null;
+    };
+    function unlockFromGame(){
+      if(!root.__immersaMediaUnlocked&&root.navigator?.userActivation?.isActive)root.ImmersaActivateMedia?.(true);
+      sound.unlock();
+    }
+    root.ImmersaRushUnlockAudio=id=>{if(id===state.id&&active(state))unlockFromGame();};
     function post(type,payload){if(frame?.contentWindow&&loaded)frame.contentWindow.postMessage({rush:type,...payload},origin);}
     function sync(){if(!loaded||!frame||!state.id||config?.id!==state.id)return;post("config",{id:state.id,sponsors:config.sponsors||{}});post("state",{state});post("audio-status",{id:state.id,unlocked:sound.isUnlocked()});}
     function showLoading(message,error=false){
@@ -212,6 +272,7 @@
     }
     function destroy(){
       clearTimeout(loadTimer);loaded=false;provenReady=false;pendingReady=false;
+      if(frameAudio){frameAudio.dispose();frameAudio=null;}
       if(frame){frame.remove();frame=null;}
       if(node)node.hidden=true;
       showLoading(null);
@@ -228,9 +289,9 @@
       const unlockButton=loader.querySelector("[data-safari-audio-unlock]");
       if(unlockButton){
         unlockButton.hidden=!safari(state)||sound.isUnlocked();
-        unlockButton.onclick=()=>{sound.unlock();try{frame?.contentWindow?.SafariAudioUnlock?.();}catch{}};
+        unlockButton.onclick=()=>{unlockFromGame();try{frame?.contentWindow?.SafariAudioUnlock?.();}catch{}};
       }
-      frame=document.createElement("iframe");frame.title="Immersa "+gameName(state);frame.src=safari(state)?"/shared/safari/index.html?v=2":"/shared/rush/index.html?v=12-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
+      frame=document.createElement("iframe");frame.title="Immersa "+gameName(state);frame.src=safari(state)?"/shared/safari/index.html?v=3":"/shared/rush/index.html?v=12-2";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
       loadTimer=setTimeout(()=>{if(!provenReady&&state.id){showLoading("No se pudo cargar el juego.",true);socket.emit("crowd:screen-error",{id:state.id});}},safari(state)?60000:40000);
     }
     function receive(next){

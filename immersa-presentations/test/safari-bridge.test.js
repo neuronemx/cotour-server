@@ -13,8 +13,12 @@ test("Safari bridge waits for configuration and first frame, prevents motion unt
   message({rush:"config",id:"safari"});assert.equal(msgs.at(-1).rush,"ready");bridge.frame();assert.equal(msgs.length,2);
   message({rush:"state",state:{id:"safari",status:"training"}});
   assert.equal(els["safari-phase"].hidden,true,"no training label");
-  window.SafariAudioUnlock=()=>bridge.sound(true);
-  els["safari-audio"].onclick();assert.deepEqual(unlocked,["safari"]);assert.equal(els["safari-audio"].hidden,false);
+  let vehicleStarts=0;window.SafariAudioUnlock=()=>{vehicleStarts++;bridge.sound(true);};
+  message({rush:"audio-status",id:"safari",unlocked:true});assert.equal(els["safari-audio"].hidden,true);
+  assert.equal(vehicleStarts,1,"the existing Screen activation starts the car without a second click");assert.equal(unlocked.length,0);
+  message({rush:"audio-status",id:"safari",unlocked:true});bridge.frame();assert.equal(vehicleStarts,1,"no duplicate start");
+  message({rush:"audio-status",id:"safari",unlocked:false});assert.equal(els["safari-audio"].hidden,false);
+  els["safari-audio"].onclick();assert.deepEqual(unlocked,["safari"]);
   message({rush:"audio-status",id:"safari",unlocked:true});assert.equal(els["safari-audio"].hidden,true);
   message({rush:"steer",id:"safari",value:1});assert.equal(bridge.steer(),1);assert.equal(bridge.driving(),false);
   now+=351;assert.equal(bridge.steer(),0);
