@@ -154,3 +154,22 @@ test("300 participants stay in one room across levels; transition has no steerin
   assert.equal(h.steer().payload.total,300);assert.equal(h.steer().payload.value,1);
   speaker.fire("crowd:close");assert.equal(h.timeouts.size,0);assert.equal(h.ticks.size,0);
 });
+test("Safari exploration shares control aggregation but never accepts RUSH checkpoint progress",async()=>{
+  const h=setup(),speaker=h.socket("presenter"),screen=h.socket("screen");
+  await speaker.fire("crowd:start",{game:"bad"});assert.equal(speaker.direct.at(-1).payload.reason,"invalid_game");
+  await speaker.fire("crowd:start",{game:"safari"});const id=h.state().id;
+  assert.equal(h.state().game,"safari");assert.equal(h.state().status,"training");
+  const audience=Array.from({length:300},(_,i)=>h.socket("audience",String(i)));
+  for(const p of audience)p.fire("crowd:dir",{id,value:1,seq:1});
+  h.tick(50);assert.equal(h.steer().payload.total,300);assert.equal(h.steer().payload.value,1);assert.equal(h.steer().room,"room::screen");
+  speaker.fire("crowd:begin");assert.equal(speaker.direct.at(-1).payload.reason,"screen_loading");
+  screen.fire("crowd:ready",{id});speaker.fire("crowd:begin");h.tick(3000);assert.equal(h.state().status,"running");
+  for(let i=1;i<=10;i++){h.tick(2000);screen.fire("crowd:progress",{id,level:1,hit:i,miss:0});}
+  assert.equal(h.state().hit,0);assert.equal(h.state().status,"running");assert.equal(h.state().level,1);
+  await speaker.fire("crowd:start",{game:"rush"});assert.equal(speaker.direct.at(-1).payload.reason,"active_interaction_exists");
+  speaker.fire("crowd:pause");assert.equal(h.state().status,"paused");assert.equal(h.ticks.size,0);
+  speaker.fire("crowd:resume");assert.equal(h.state().status,"running");
+  screen.fire("disconnecting");assert.equal(h.state().game,"safari");assert.equal(h.state().status,"training");assert.notEqual(h.state().id,id);
+  speaker.fire("crowd:close");assert.equal(h.state().status,"idle");assert.equal(h.ticks.size,0);
+  await speaker.fire("crowd:start");assert.equal(h.state().game,"rush","legacy launch still starts RUSH");
+});

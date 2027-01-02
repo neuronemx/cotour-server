@@ -1,0 +1,5 @@
+Jeep Wrangler Rubicon by amogusstrikesback2
+https://sketchfab.com/amogusstrikesback2
+https://sketchfab.com/3d-models/jeep-wrangler-rubicon-66410e0ac84f4766ba56b72434517d1e
+CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+Adapted for IMMERSA SAFARI: original model bytes are preserved; the game applies the supplied transforms, rig, materials and effects.

@@ -8,10 +8,10 @@ function createCrowdLabRuntime({io,coordinator,getRoleRoomKey,getAudienceCount,i
   const find=c=>{const g=games.get(c?.sessionId);return g?.roomKey===c?.roomKey?g:null;};
   const elapsed=g=>Math.max(0,(g.elapsedMs||0)+(g.runStartedAt==null?0:now()-g.runStartedAt));
   function freezeClock(g){g.elapsedMs=elapsed(g);g.runStartedAt=null;}
-  const snapshot=g=>g?{id:g.id,status:g.status,ready:!!g.primary,hit:g.hit,miss:g.miss,level:g.level,elapsedMs:elapsed(g),countdownMs:g.status==="countdown"?Math.max(0,g.startAt-now()):0,notice:g.notice||""}:{id:null,status:"idle"};
+  const snapshot=g=>g?{id:g.id,game:g.game,status:g.status,ready:!!g.primary,hit:g.hit,miss:g.miss,level:g.level,elapsedMs:elapsed(g),countdownMs:g.status==="countdown"?Math.max(0,g.startAt-now()):0,notice:g.notice||""}:{id:null,status:"idle"};
   const screenRoom=g=>getRoleRoomKey(g.roomKey,"screen");
   const broadcast=g=>io.to(g.roomKey).emit("crowd:state",snapshot(g));
-  const screenConfig=g=>({id:g.id,sponsors:g.sponsors});
+  const screenConfig=g=>({id:g.id,game:g.game,sponsors:g.sponsors});
   function setDirection(g,p,d,at){if(p.value!==d){if(p.value===-1)g.left--;if(p.value===1)g.right--;if(d===-1)g.left++;if(d===1)g.right++;p.value=d;}if(d){g.active.add(p);p.until=at+INPUT_TTL_MS;}else{g.active.delete(p);p.until=0;}}
   function clear(g){for(const p of g.active)setDirection(g,p,0,0);}
   function cancelTransition(g){if(g.transition!=null)clearTimeoutFn(g.transition);g.transition=null;}
@@ -34,14 +34,14 @@ function createCrowdLabRuntime({io,coordinator,getRoleRoomKey,getAudienceCount,i
       if(interactive(g.status))sample(g);
     },TICK_MS);g.tick?.unref?.();
   }
-  async function launch(c){
+  async function launch(c,game){
     return coordinator.withSessionLock(c.sessionId,async()=>{
       if(find(c)||coordinator.hasAnyActive(c.sessionId,"crowd-lab"))return {ok:false,reason:"active_interaction_exists"};
       if(!hasScreen(c.roomKey))return {ok:false,reason:"screen_required"};
-      const sponsors=await loadSponsors(c.deckId).catch(()=>({}));
+      const sponsors=game==="rush"?await loadSponsors(c.deckId).catch(()=>({})):{};
       if(!hasScreen(c.roomKey))return {ok:false,reason:"screen_required"};
-      const g={id:randomUUID(),roomKey:c.roomKey,sessionId:c.sessionId,deckId:c.deckId,status:"training",level:1,transition:null,primary:null,sponsors,players:new Map(),active:new Set(),left:0,right:0,hit:0,miss:0,elapsedMs:0,runStartedAt:null,tick:null};
-      games.set(g.sessionId,g);io.to(screenRoom(g)).emit("crowd:config",screenConfig(g));broadcast(g);runTick(g);pulseMarker?.(c,"game","Immersa RUSH");return {ok:true};
+      const g={id:randomUUID(),game,roomKey:c.roomKey,sessionId:c.sessionId,deckId:c.deckId,status:"training",level:1,transition:null,primary:null,sponsors,players:new Map(),active:new Set(),left:0,right:0,hit:0,miss:0,elapsedMs:0,runStartedAt:null,tick:null};
+      games.set(g.sessionId,g);io.to(screenRoom(g)).emit("crowd:config",screenConfig(g));broadcast(g);runTick(g);pulseMarker?.(c,"game",game==="safari"?"Immersa Safari":"Immersa RUSH");return {ok:true};
     });
   }
   function begin(g){g.status="countdown";g.notice="";g.startAt=now()+COUNTDOWN_MS;broadcast(g);}
@@ -72,7 +72,7 @@ function createCrowdLabRuntime({io,coordinator,getRoleRoomKey,getAudienceCount,i
     socket.emit("crowd:state",snapshot(g));
   }
   function attach(socket,getContext){
-    socket.on("crowd:start",async()=>{const c=getContext();if(!controller(c))return;try{const result=await launch(c);if(!result.ok)socket.emit("crowd:rejected",{reason:result.reason});}catch(error){console.error("[rush] launch",error);socket.emit("crowd:rejected",{reason:"internal_error"});}});
+    socket.on("crowd:start",async(payload)=>{const c=getContext();if(!controller(c))return;const game=payload?.game??"rush";if(!["rush","safari"].includes(game))return socket.emit("crowd:rejected",{reason:"invalid_game"});try{const result=await launch(c,game);if(!result.ok)socket.emit("crowd:rejected",{reason:result.reason});}catch(error){console.error("[rush] launch",error);socket.emit("crowd:rejected",{reason:"internal_error"});}});
     for(const action of ["begin","pause","resume","close","retry"])socket.on("crowd:"+action,()=>{
       const c=getContext();if(!controller(c))return;const g=find(c);if(!g)return;
       if(action==="close")return close(c);
@@ -83,11 +83,11 @@ function createCrowdLabRuntime({io,coordinator,getRoleRoomKey,getAudienceCount,i
     });
     socket.on("crowd:dir",p=>input(socket,getContext(),p));
     socket.on("crowd:ready",p=>{const c=getContext(),g=find(c);if(c?.role!=="screen"||!g||p?.id!==g.id||g.primary)return;g.primary=socket.id;g.notice="";broadcast(g);});
-    socket.on("crowd:level-ready",p=>{const c=getContext(),g=find(c);if(c?.role!=="screen"||!g||g.primary!==socket.id||p?.id!==g.id||p.level!==g.level||g.status!=="level_loading")return;cancelTransition(g);begin(g);runTick(g);});
+    socket.on("crowd:level-ready",p=>{const c=getContext(),g=find(c);if(c?.role!=="screen"||!g||g.game!=="rush"||g.primary!==socket.id||p?.id!==g.id||p.level!==g.level||g.status!=="level_loading")return;cancelTransition(g);begin(g);runTick(g);});
     socket.on("crowd:screen-error",p=>{const c=getContext(),g=find(c);if(c?.role!=="screen"||!g||p?.id!==g.id)return;if(!g.primary||g.primary===socket.id){if(g.status==="level_loading"){resetScreen(g,"No se pudo cargar el siguiente nivel. Se reinició el entrenamiento.");return;}g.notice="Pantalla no pudo iniciar el motor 3D. Revisa la aceleración gráfica.";pause(g);broadcast(g);}});
     socket.on("crowd:progress",p=>{
       const c=getContext(),g=find(c);
-      if(c?.role!=="screen"||!g||g.primary!==socket.id||p?.id!==g.id||p.level!==g.level||!(g.status==="running"||(g.status==="paused"&&g.previous==="running"))||!Number.isInteger(p.hit)||!Number.isInteger(p.miss))return;
+      if(c?.role!=="screen"||!g||g.game!=="rush"||g.primary!==socket.id||p?.id!==g.id||p.level!==g.level||!(g.status==="running"||(g.status==="paused"&&g.previous==="running"))||!Number.isInteger(p.hit)||!Number.isInteger(p.miss))return;
       if(p.hit<g.hit||p.miss<g.miss||p.hit>GOAL||p.hit+ p.miss!==g.hit+g.miss+1)return;
       // Checkpoint events only, at most one per gate; no frame or physics stream.
       if(g.lastGateAt&&now()-g.lastGateAt<1000)return;g.lastGateAt=now();g.hit=p.hit;g.miss=p.miss;

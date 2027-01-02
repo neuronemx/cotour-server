@@ -1,0 +1,33 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
+test("Safari bridge waits for configuration and first frame, prevents motion until GO, and expires steering",()=>{
+  let now=0;const msgs=[],listeners={};
+  const els=Object.fromEntries(["safari-phase","safari-audio","load"].map(k=>[k,{hidden:false,textContent:""}]));
+  const parent={postMessage:m=>msgs.push(m)};
+  const window={parent,location:{origin:"http://game"},performance:{now:()=>now},addEventListener:(k,f)=>listeners[k]=f};
+  const document={getElementById:id=>els[id]};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../public/shared/safari/bridge.js"),"utf8"),{window,document});
+  const bridge=window.ImmersaSafari,message=m=>listeners.message({source:parent,origin:"http://game",data:m});
+  assert.equal(msgs[0].rush,"loaded");assert.equal(bridge.driving(),false);
+  bridge.frame();assert.equal(msgs.length,1,"cannot announce before configuration");
+  message({rush:"config",id:"safari"});assert.equal(msgs.at(-1).rush,"ready");bridge.frame();assert.equal(msgs.length,2);
+  message({rush:"state",state:{id:"safari",status:"training"}});
+  message({rush:"steer",id:"safari",value:1});assert.equal(bridge.steer(),1);assert.equal(bridge.driving(),false);
+  now+=351;assert.equal(bridge.steer(),0);
+  message({rush:"state",state:{id:"safari",status:"countdown",countdownMs:3000}});assert.equal(els["safari-phase"].textContent,"3");assert.equal(bridge.driving(),false);
+  message({rush:"state",state:{id:"safari",status:"running"}});assert.equal(bridge.driving(),true);assert.equal(els["safari-phase"].textContent,"GO!");
+  now+=901;bridge.frame();assert.equal(els["safari-phase"].hidden,true);
+  message({rush:"state",state:{id:"safari",status:"paused"}});assert.equal(bridge.driving(),false);
+  message({rush:"steer",id:"safari",value:-1});assert.equal(bridge.steer(),0);
+  bridge.error();assert.equal(msgs.at(-1).rush,"error");
+});
+test("Safari asset parts reassemble a complete original GLB and all engine URLs exist",()=>{
+  const dir=path.join(__dirname,"../public/shared/safari"),parts=fs.readdirSync(path.join(dir,"assets")).filter(x=>x.endsWith(".part")).sort();
+  const glb=Buffer.concat(parts.map(x=>fs.readFileSync(path.join(dir,"assets",x))));
+  assert.equal(glb.toString("ascii",0,4),"glTF");assert.equal(glb.readUInt32LE(8),glb.length);
+  const model=JSON.parse(glb.toString("utf8",20,20+glb.readUInt32LE(12)));
+  assert.equal(model.meshes.length,32);assert.equal(model.asset.extras.license.includes("CC-BY"),true);
+  const source=fs.readFileSync(path.join(dir,"engine.js"),"utf8");
+  for(const m of source.matchAll(/"\.\/assets\/([A-Za-z]+\.(?:jpg|webp|wav))"/g))assert.ok(fs.existsSync(path.join(dir,"assets",m[1])));
+  assert.match(source,/bridge\.driving\(\)/);assert.match(source,/window\.ImmersaSafari\.frame\(\)/);
+});

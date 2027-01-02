@@ -55,5 +55,20 @@ test("Screen loader covers initial and level rebuilds, then reveals the existing
   assert.equal(loader.dataset.error,"true");assert.match(loader.querySelector("p").textContent,/No se pudo cargar/);
   assert.equal(emitted.at(-1)[0],"crowd:screen-error");
   state("idle",1,null);
+  // Safari uses the same overlay but not RUSH music, progress or level changes.
+  handlers["crowd:config"]({id:"safariround",game:"safari",sponsors:{}});
+  handlers["crowd:state"]({id:"safariround",game:"safari",status:"training",level:1});
+  const safariFrame=node.children[1];
+  assert.match(safariFrame.src,/\/shared\/safari\/index.html/);
+  const safariMessage=(rush,extra={})=>listeners.message({origin:location.origin,source:safariFrame.contentWindow,data:{rush,id:"safariround",...extra}});
+  const start=posted.length;
+  safariMessage("loaded");safariMessage("ready");
+  await new Promise(r=>setImmediate(r));
+  assert.equal(loader.hidden,true);assert.equal(emitted.at(-1)[0],"crowd:ready");
+  assert.equal(posted.slice(start).some(m=>m.rush==="audio-status"),false);
+  handlers["crowd:steer"]({id:"safariround",value:-1,countdownMs:0,total:300});
+  assert.equal(posted.at(-1).rush,"steer");assert.equal(posted.at(-1).value,-1);
+  const count=emitted.length;safariMessage("progress",{level:1,hit:1,miss:0});assert.equal(emitted.length,count);
+  state("idle",1,null);assert.equal(node.children.length,1);
   assert.equal(timers.size,0);
 });
