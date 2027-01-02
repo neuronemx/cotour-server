@@ -3,7 +3,7 @@ const test=require("node:test"),assert=require("node:assert/strict"),fs=require(
 test("Safari bridge waits for configuration and first frame, prevents motion until GO, and expires steering",()=>{
   let now=0;const msgs=[],listeners={};
   const els=Object.fromEntries(["safari-phase","safari-audio","load"].map(k=>[k,{hidden:false,textContent:""}]));
-  const parent={postMessage:m=>msgs.push(m)};
+  const unlocked=[];const parent={postMessage:m=>msgs.push(m),ImmersaRushUnlockAudio:id=>unlocked.push(id)};
   const window={parent,location:{origin:"http://game"},performance:{now:()=>now},addEventListener:(k,f)=>listeners[k]=f};
   const document={getElementById:id=>els[id]};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../public/shared/safari/bridge.js"),"utf8"),{window,document});
@@ -12,6 +12,10 @@ test("Safari bridge waits for configuration and first frame, prevents motion unt
   bridge.frame();assert.equal(msgs.length,1,"cannot announce before configuration");
   message({rush:"config",id:"safari"});assert.equal(msgs.at(-1).rush,"ready");bridge.frame();assert.equal(msgs.length,2);
   message({rush:"state",state:{id:"safari",status:"training"}});
+  assert.equal(els["safari-phase"].hidden,true,"no training label");
+  window.SafariAudioUnlock=()=>bridge.sound(true);
+  els["safari-audio"].onclick();assert.deepEqual(unlocked,["safari"]);assert.equal(els["safari-audio"].hidden,false);
+  message({rush:"audio-status",id:"safari",unlocked:true});assert.equal(els["safari-audio"].hidden,true);
   message({rush:"steer",id:"safari",value:1});assert.equal(bridge.steer(),1);assert.equal(bridge.driving(),false);
   now+=351;assert.equal(bridge.steer(),0);
   message({rush:"state",state:{id:"safari",status:"countdown",countdownMs:3000}});assert.equal(els["safari-phase"].textContent,"3");assert.equal(bridge.driving(),false);

@@ -163,7 +163,8 @@ test("Safari exploration shares control aggregation but never accepts RUSH check
   for(const p of audience)p.fire("crowd:dir",{id,value:1,seq:1});
   h.tick(50);assert.equal(h.steer().payload.total,300);assert.equal(h.steer().payload.value,1);assert.equal(h.steer().room,"room::screen");
   speaker.fire("crowd:begin");assert.equal(speaker.direct.at(-1).payload.reason,"screen_loading");
-  screen.fire("crowd:ready",{id});speaker.fire("crowd:begin");h.tick(3000);assert.equal(h.state().status,"running");
+  screen.fire("crowd:ready",{id});assert.equal(h.state().status,"countdown","Safari begins as soon as Screen is ready");
+  assert.equal(h.state().countdownMs,3000);h.tick(1000);speaker.fire("crowd:begin");assert.equal(h.steer().payload.countdownMs,2000,"manual begin cannot reset the countdown");h.tick(2000);assert.equal(h.state().status,"running");
   for(let i=1;i<=10;i++){h.tick(2000);screen.fire("crowd:progress",{id,level:1,hit:i,miss:0});}
   assert.equal(h.state().hit,0);assert.equal(h.state().status,"running");assert.equal(h.state().level,1);
   await speaker.fire("crowd:start",{game:"rush"});assert.equal(speaker.direct.at(-1).payload.reason,"active_interaction_exists");

@@ -47,3 +47,18 @@
 .crowd-rush-loading[data-error="true"] .crowd-rush-loading-track{visibility:hidden}
 @keyframes crowd-rush-load{0%{transform:translateX(-110%)}100%{transform:translateX(300%)}}
 @media(prefers-reduced-motion:reduce){.crowd-rush-loading-track i{animation:none;width:100%}}
+
+
+/* The collective games catalog replaces the legacy selector for Speaker only. */
+.crowd-modern-games > .interaction-games-queue-renderer,
+.crowd-modern-games > .interaction-breakout-renderer,
+.crowd-modern-games > .interaction-pong-renderer{display:none!important}
+.crowd-lab-panel [data-crowd-message][hidden]{display:none!important}
+.crowd-lab-actions.crowd-game-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:100%}
+.crowd-lab-actions.crowd-game-grid .crowd-game-card{padding:0;background:transparent;border:1px solid #62647b;border-radius:12px;overflow:hidden;min-width:0;cursor:pointer;transition:border-color .18s ease,box-shadow .18s ease}
+.crowd-lab-actions.crowd-game-grid .crowd-game-card img{display:block;width:100%;height:auto;aspect-ratio:1;object-fit:cover}
+.crowd-lab-actions.crowd-game-grid .crowd-game-card:not(:disabled):is(:focus-visible,:hover){border-color:#b20de9;box-shadow:0 0 0 2px #b20de9}
+.crowd-lab-actions.crowd-game-grid .crowd-game-card:disabled{opacity:.5;cursor:default}
+
+.crowd-rush-loading [data-safari-audio-unlock]{font:inherit;font-size:14px;color:#fff;background:#ffffff14;border:1px solid #ffffff46;border-radius:24px;padding:10px 16px;cursor:pointer}
+.crowd-rush-loading [data-safari-audio-unlock][hidden]{display:none!important}

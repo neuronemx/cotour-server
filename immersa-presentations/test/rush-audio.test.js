@@ -40,4 +40,19 @@ test("RUSH supplied music and cue share an initial start, repeat only the countd
   advance(1560);assert.equal(music.stops,1);
   state("training",1,"new");state("countdown",1,"new",{countdownMs:3000});
   assert.equal(sources.filter(x=>x.loop).length,2);assert.equal(requests.length,2,"reuse decoded assets");
+  // A fresh Screen launching Safari only downloads and plays the countdown.
+  const safariAudio=window.ImmersaCrowdLab.createRushAudio();
+  requests.length=0;sources.length=0;
+  const loading={id:"safari",game:"safari",status:"training",level:1};
+  safariAudio.receive(loading,{id:null,status:"idle"});await safariAudio.prepare();
+  assert.equal(requests.length,1);assert.match(requests[0],/321_GO/);assert.equal(sources.length,0);
+  const countdown={...loading,status:"countdown",countdownMs:3000};
+  safariAudio.receive(countdown,loading);
+  assert.equal(sources.length,1);assert.equal(sources[0].buffer.duration,4.079);assert.ok(!sources[0].loop);
+  safariAudio.receive({...loading,status:"running"},countdown);
+  assert.equal(sources.length,1,"Safari never starts music");
+  // Switching back to Rush can load the music lazily and still reuse the cue.
+  safariAudio.receive({id:null,status:"idle"},{...loading,status:"running"});
+  safariAudio.receive({id:"rush",game:"rush",status:"training",level:1},{id:null,status:"idle"});
+  await safariAudio.prepare();assert.equal(requests.length,2);assert.match(requests[1],/321_JUMP/);
 });

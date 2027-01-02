@@ -64,8 +64,10 @@ test("Screen loader covers initial and level rebuilds, then reveals the existing
   const start=posted.length;
   safariMessage("loaded");safariMessage("ready");
   await new Promise(r=>setImmediate(r));
-  assert.equal(loader.hidden,true);assert.equal(emitted.at(-1)[0],"crowd:ready");
-  assert.equal(posted.slice(start).some(m=>m.rush==="audio-status"),false);
+  assert.equal(loader.hidden,false,"Safari stays covered until the automatic countdown");assert.equal(emitted.at(-1)[0],"crowd:ready");
+  assert.equal(posted.slice(start).some(m=>m.rush==="audio-status"),true);
+  handlers["crowd:state"]({id:"safariround",game:"safari",status:"countdown",level:1,countdownMs:3000});
+  assert.equal(loader.hidden,true);
   handlers["crowd:steer"]({id:"safariround",value:-1,countdownMs:0,total:300});
   assert.equal(posted.at(-1).rush,"steer");assert.equal(posted.at(-1).value,-1);
   const count=emitted.length;safariMessage("progress",{level:1,hit:1,miss:0});assert.equal(emitted.length,count);

@@ -24,7 +24,7 @@ function createCrowdLabRuntime({io,coordinator,getRoleRoomKey,getAudienceCount,i
   }
   function close(c){const g=find(c);if(!g)return {ok:true};cancelTransition(g);stop(g);clear(g);games.delete(g.sessionId);io.to(g.roomKey).emit("crowd:state",snapshot(null));coordinator?.notifyActivityChange?.(g.sessionId);return {ok:true};}
   function resetScreen(g,notice){
-    cancelTransition(g);stop(g);clear(g);g.players.clear();g.level=1;g.id=randomUUID();g.primary=null;g.hit=g.miss=0;g.lastGateAt=0;g.elapsedMs=0;g.runStartedAt=null;g.status="training";g.notice=notice;
+    cancelTransition(g);stop(g);clear(g);g.players.clear();g.level=1;g.id=randomUUID();g.primary=null;g.hit=g.miss=0;g.lastGateAt=0;g.elapsedMs=0;g.runStartedAt=null;g.status="training";g.notice=g.game==="safari"&&notice?"Pantalla desconectada. Volviendo a cargar Safari.":notice;
     io.to(screenRoom(g)).emit("crowd:config",screenConfig(g));broadcast(g);runTick(g);
   }
   function runTick(g){
@@ -82,7 +82,7 @@ function createCrowdLabRuntime({io,coordinator,getRoleRoomKey,getAudienceCount,i
       if(action==="resume"&&g.status==="paused"){if(!g.primary||!hasScreen(c.roomKey))return socket.emit("crowd:rejected",{reason:"screen_loading"});g.status=g.previous||"training";if(g.status==="countdown")g.startAt=now()+COUNTDOWN_MS;if(g.status==="running")g.runStartedAt=now();broadcast(g);runTick(g);}
     });
     socket.on("crowd:dir",p=>input(socket,getContext(),p));
-    socket.on("crowd:ready",p=>{const c=getContext(),g=find(c);if(c?.role!=="screen"||!g||p?.id!==g.id||g.primary)return;g.primary=socket.id;g.notice="";broadcast(g);});
+    socket.on("crowd:ready",p=>{const c=getContext(),g=find(c);if(c?.role!=="screen"||!g||p?.id!==g.id||g.primary)return;g.primary=socket.id;g.notice="";if(g.game==="safari"&&g.status==="training")begin(g);else broadcast(g);});
     socket.on("crowd:level-ready",p=>{const c=getContext(),g=find(c);if(c?.role!=="screen"||!g||g.game!=="rush"||g.primary!==socket.id||p?.id!==g.id||p.level!==g.level||g.status!=="level_loading")return;cancelTransition(g);begin(g);runTick(g);});
     socket.on("crowd:screen-error",p=>{const c=getContext(),g=find(c);if(c?.role!=="screen"||!g||p?.id!==g.id)return;if(!g.primary||g.primary===socket.id){if(g.status==="level_loading"){resetScreen(g,"No se pudo cargar el siguiente nivel. Se reinició el entrenamiento.");return;}g.notice="Pantalla no pudo iniciar el motor 3D. Revisa la aceleración gráfica.";pause(g);broadcast(g);}});
     socket.on("crowd:progress",p=>{

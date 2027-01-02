@@ -14,11 +14,20 @@
       host.innerHTML='<h3>'+(active(state)?"IMMERSA "+gameName(state):"Juegos colectivos")+'</h3><p data-crowd-message></p><div class="crowd-lab-actions"></div>';
       const msg=host.querySelector("[data-crowd-message]"),actions=host.querySelector(".crowd-lab-actions");
       const score=(state.hit||0)+" / 10 arcos";
-      msg.textContent=error||state.notice||(safari(state)&&active(state)?(state.status==="training"?(state.ready?"Exploración libre · prueben la dirección.":"Cargando Safari en Pantalla…"):state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Exploración en curso":state.status==="paused"?"Safari en pausa.":"Exploración libre"):state.status==="training"?(state.ready?"Entrenamiento activo. Público ya puede mover la nave.":"Cargando el juego en Pantalla…"):state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Nivel "+state.level+" · "+score:state.status==="paused"?"Misión pausada.":state.status==="level_complete"?"¡Nivel "+state.level+" superado! · "+timeLabel(state.elapsedMs):state.status==="level_loading"?"Preparando Nivel "+state.level+"…":state.status==="finished"?"¡Misión completada! · "+timeLabel(state.elapsedMs):"El público conduce en equipo.");
+      msg.textContent=error||state.notice||(safari(state)&&active(state)?(state.status==="training"?"Cargando Safari en Pantalla…":state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Exploración en curso":state.status==="paused"?"Safari en pausa.":"Exploración libre"):state.status==="training"?(state.ready?"Entrenamiento activo. Público ya puede mover la nave.":"Cargando el juego en Pantalla…"):state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Nivel "+state.level+" · "+score:state.status==="paused"?"Misión pausada.":state.status==="level_complete"?"¡Nivel "+state.level+" superado! · "+timeLabel(state.elapsedMs):state.status==="level_loading"?"Preparando Nivel "+state.level+"…":state.status==="finished"?"¡Misión completada! · "+timeLabel(state.elapsedMs):"El público conduce en equipo.");
       const button=(label,action,disabled=false,payload)=>{const b=document.createElement("button");b.type="button";b.textContent=label;b.disabled=disabled||!available||!socket.connected;b.onclick=()=>{error="";socket.emit("crowd:"+action,payload);};actions.appendChild(b);};
-      if(!active(state)){button("Activar RUSH","start",false,{game:"rush"});button("Activar Safari","start",false,{game:"safari"});}
+      if(!active(state)){
+        msg.hidden=!error;
+        actions.classList.add("crowd-game-grid");
+        for(const game of ["rush","safari"]){
+          const b=document.createElement("button");b.type="button";b.className="crowd-game-card";
+          b.disabled=!available||!socket.connected;b.setAttribute("aria-label","Activar "+game.toUpperCase());
+          const img=document.createElement("img");img.src="/shared/games/"+game+".webp?v=1";img.alt=game.toUpperCase();img.width=596;img.height=596;
+          b.appendChild(img);b.onclick=()=>{error="";socket.emit("crowd:start",{game});};actions.appendChild(b);
+        }
+      }
       else{
-        if(state.status==="training")button(safari(state)?"Iniciar Safari":"Iniciar misión","begin",!state.ready);
+        if(state.status==="training"&&!safari(state))button("Iniciar misión","begin",!state.ready);
         if(state.status==="running"||state.status==="countdown")button("Pausar","pause");
         if(state.status==="paused")button("Continuar","resume",!state.ready);
         if(state.status==="finished")button("Volver a jugar","retry");
@@ -30,7 +39,7 @@
     socket.on("crowd:state",s=>{state=s||idle();error="";changed();});
     socket.on("crowd:rejected",s=>{error=reasons[s?.reason]||"No se pudo completar la acción.";render();});
     socket.on("disconnect",()=>{available=false;state=idle();error="";changed();});
-    return {available:()=>available,isActive:()=>active(state),mount(node){host=node;render();},render};
+    return {available:()=>available,isActive:()=>active(state),mount(node){host=node;host.parentElement?.classList.add("crowd-modern-games");render();},render};
   }
 
   function audience(socket){
@@ -79,7 +88,7 @@
       if(!active(state)){if(node)node.hidden=true;clearInterval(renewal);renewal=null;return;}
       ensure();node.hidden=false;
       const title=node.querySelector("[data-crowd-title]");if(title)title.textContent="IMMERSA "+gameName(state);
-      node.querySelector("[data-crowd-message]").textContent=safari(state)?(state.status==="training"?"Prueben la dirección":state.status==="countdown"?"¡Prepárense!":state.status==="paused"?"Safari en pausa":"Exploración libre · Mantén presionada la dirección"):state.status==="training"?"Entrenamiento · Prueba los controles":state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Nivel "+state.level+" · Mantén presionada la dirección":state.status==="paused"?"Misión pausada":state.status==="level_complete"?"¡Nivel "+state.level+" superado!":state.status==="level_loading"?"Preparando Nivel "+state.level+"…":"¡Misión completada! · "+timeLabel(state.elapsedMs);
+      node.querySelector("[data-crowd-message]").textContent=safari(state)?(state.status==="training"?"Cargando Safari…":state.status==="countdown"?"¡Prepárense!":state.status==="paused"?"Safari en pausa":"Exploración libre · Mantén presionada la dirección"):state.status==="training"?"Entrenamiento · Prueba los controles":state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Nivel "+state.level+" · Mantén presionada la dirección":state.status==="paused"?"Misión pausada":state.status==="level_complete"?"¡Nivel "+state.level+" superado!":state.status==="level_loading"?"Preparando Nivel "+state.level+"…":"¡Misión completada! · "+timeLabel(state.elapsedMs);
       pads.forEach(b=>b.disabled=!interactive(state));
       if(won)feedback("win");else if(missed)feedback("miss");
       clearInterval(renewal);renewal=null;
@@ -94,8 +103,8 @@
   function createRushAudio(notify=()=>{}){
     const MUSIC_VOL=.62,FADE_MS=1500,LOOP_START=2.483;
     const clock=()=>root.performance.now();
-    let ctx=null,musicGain=null,cueGain=null,musicBuffer=null,cueBuffer=null,preparing=null;
-    let inGame=false,musicEpoch=null,cueEpoch=null,cueStarted=false,musicSource=null,cueSource=null,fadeTimer=null;
+    let ctx=null,musicGain=null,cueGain=null,musicBuffer=null,cueBuffer=null,musicLoading=null,cueLoading=null;
+    let inGame=false,cueOnly=false,musicEpoch=null,cueEpoch=null,cueStarted=false,musicSource=null,cueSource=null,fadeTimer=null;
     const say=()=>notify(ctx?.state==="running");
     const stopSource=source=>{if(source)try{source.stop();source.disconnect();}catch{}};
     function stopCue(){stopSource(cueSource);cueSource=null;cueEpoch=null;cueStarted=false;}
@@ -125,7 +134,6 @@
       }
     }
     function prepare(){
-      if(preparing)return preparing;
       const AudioContext=root.AudioContext||root.webkitAudioContext;
       if(!AudioContext)return Promise.resolve();
       try{
@@ -140,17 +148,11 @@
           if(!response.ok)throw Error("Audio HTTP "+response.status);
           return ctx.decodeAudioData(await response.arrayBuffer());
         };
-        // Loading while the audience trains. Each file may become ready independently.
-        const jobs=[];
-        if(!cueBuffer)jobs.push(load("321_GO.mp3").then(buffer=>{cueBuffer=buffer;reconcile();}));
-        if(!musicBuffer)jobs.push(load("321_JUMP.mp3").then(buffer=>{musicBuffer=buffer;reconcile();}));
-        preparing=Promise.allSettled(jobs).then(results=>{
-          for(const result of results)if(result.status==="rejected")console.warn("[rush] audio:",result.reason);
-          if(!cueBuffer||!musicBuffer)preparing=null;
-          reconcile();
-        });
-      }catch(error){console.warn("[rush] audio:",error);preparing=null;return Promise.resolve();}
-      return preparing;
+        // Safari needs only the shared countdown cue. RUSH also preloads its soundtrack.
+        if(!cueBuffer&&!cueLoading)cueLoading=load("321_GO.mp3").then(buffer=>{cueBuffer=buffer;reconcile();}).catch(error=>console.warn("[rush] audio:",error)).finally(()=>{cueLoading=null;});
+        if(!cueOnly&&!musicBuffer&&!musicLoading)musicLoading=load("321_JUMP.mp3").then(buffer=>{musicBuffer=buffer;reconcile();}).catch(error=>console.warn("[rush] audio:",error)).finally(()=>{musicLoading=null;});
+        return Promise.all([cueLoading,...(cueOnly?[]:[musicLoading])]);
+      }catch(error){console.warn("[rush] audio:",error);return Promise.resolve();}
     }
     function unlock(){
       prepare();
@@ -170,6 +172,7 @@
     }
     function receive(next,previous){
       if(!active(next)){close();return;}
+      cueOnly=safari(next);
       if(!inGame){
         if(fadeTimer!==null){root.clearTimeout(fadeTimer);fadeTimer=null;resetMusic();}
         inGame=true;prepare();unlock();
@@ -179,11 +182,11 @@
       if(next.status==="countdown"&&(previous?.status!=="countdown"||newRound||newLevel)){
         stopCue();
         cueEpoch=clock()-Math.max(0,3000-(Number.isFinite(next.countdownMs)?next.countdownMs:3000));
-        if(musicEpoch===null)musicEpoch=cueEpoch;
+        if(!cueOnly&&musicEpoch===null)musicEpoch=cueEpoch;
         unlock();
       }else if(next.status==="paused"&&previous?.status==="countdown")stopCue();
       // A newly joined Screen can play music even if its first state is a running/final race.
-      if(musicEpoch===null&&["running","level_complete","level_loading","finished"].includes(next.status)){
+      if(!cueOnly&&musicEpoch===null&&["running","level_complete","level_loading","finished"].includes(next.status)){
         musicEpoch=clock()-3000-(Number(next.elapsedMs)||0);unlock();
       }
       reconcile();
@@ -194,10 +197,14 @@
   function screen(socket,container){
     let node=null,frame=null,loader=null,state=idle(),config=null,loaded=false,provenReady=false,pendingReady=false,loadTimer=null;
     const origin=location.origin;
-    const sound=createRushAudio(unlocked=>post("audio-status",{id:state.id,unlocked}));
-    root.ImmersaRushUnlockAudio=id=>{if(id===state.id&&active(state)&&!safari(state))sound.unlock();};
+    const sound=createRushAudio(unlocked=>{
+      post("audio-status",{id:state.id,unlocked});
+      const button=loader?.querySelector("[data-safari-audio-unlock]");
+      if(button)button.hidden=!safari(state)||unlocked;
+    });
+    root.ImmersaRushUnlockAudio=id=>{if(id===state.id&&active(state))sound.unlock();};
     function post(type,payload){if(frame?.contentWindow&&loaded)frame.contentWindow.postMessage({rush:type,...payload},origin);}
-    function sync(){if(!loaded||!frame||!state.id||config?.id!==state.id)return;post("config",{id:state.id,sponsors:config.sponsors||{}});post("state",{state});if(!safari(state))post("audio-status",{id:state.id,unlocked:sound.isUnlocked()});}
+    function sync(){if(!loaded||!frame||!state.id||config?.id!==state.id)return;post("config",{id:state.id,sponsors:config.sponsors||{}});post("state",{state});post("audio-status",{id:state.id,unlocked:sound.isUnlocked()});}
     function showLoading(message,error=false){
       if(!loader)return;
       loader.hidden=!message;
@@ -213,18 +220,23 @@
       if(!node){
         node=document.createElement("section");node.className="crowd-lab-screen";node.hidden=true;container.appendChild(node);
         loader=document.createElement("div");loader.className="crowd-rush-loading";loader.setAttribute("role","status");loader.setAttribute("aria-live","polite");
-        loader.innerHTML='<div class="crowd-rush-loading-brand">IMMERSA <span>RUSH</span></div><div class="crowd-rush-loading-track" aria-hidden="true"><i></i></div><p></p>';
+        loader.innerHTML='<div class="crowd-rush-loading-brand">IMMERSA <span>RUSH</span></div><div class="crowd-rush-loading-track" aria-hidden="true"><i></i></div><p></p><button type="button" data-safari-audio-unlock hidden>🔊 Activar sonido</button>';
         node.appendChild(loader);
       }
       node.hidden=false;showLoading("Cargando juego…");
       const brand=loader.querySelector(".crowd-rush-loading-brand span");if(brand)brand.textContent=gameName(state);
-      frame=document.createElement("iframe");frame.title="Immersa "+gameName(state);frame.src=safari(state)?"/shared/safari/index.html?v=1":"/shared/rush/index.html?v=12-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
+      const unlockButton=loader.querySelector("[data-safari-audio-unlock]");
+      if(unlockButton){
+        unlockButton.hidden=!safari(state)||sound.isUnlocked();
+        unlockButton.onclick=()=>{sound.unlock();try{frame?.contentWindow?.SafariAudioUnlock?.();}catch{}};
+      }
+      frame=document.createElement("iframe");frame.title="Immersa "+gameName(state);frame.src=safari(state)?"/shared/safari/index.html?v=2":"/shared/rush/index.html?v=12-1";frame.allow="autoplay";frame.className="crowd-rush-frame";node.appendChild(frame);
       loadTimer=setTimeout(()=>{if(!provenReady&&state.id){showLoading("No se pudo cargar el juego.",true);socket.emit("crowd:screen-error",{id:state.id});}},safari(state)?60000:40000);
     }
     function receive(next){
       next=next||idle();const previous=state,change=next.id!==state.id;
       if(change)destroy();
-      state=next;if(safari(next))sound.close();else sound.receive(next,safari(previous)?idle():previous);
+      state=next;sound.receive(next,previous);
       if(!active(state)){destroy();return;}
       if(!frame)mount();
       if(state.status==="level_loading"){
@@ -246,15 +258,15 @@
       if(m.id!==state.id)return;
       if(m.rush==="ready"&&!provenReady&&!pendingReady){
         pendingReady=true;
-        if(state.status!=="level_loading"&&!safari(state))showLoading("Preparando audio…");
+        if(state.status!=="level_loading")showLoading("Preparando audio…");
         const id=state.id,readyFrame=frame;
         // Normally both tracks finish downloading during training; never hold gameplay indefinitely on network/audio failures.
         let timeout;
-        Promise.race([safari(state)?Promise.resolve():sound.prepare(),new Promise(resolve=>{timeout=setTimeout(resolve,8000);})]).finally(()=>{
+        Promise.race([sound.prepare(),new Promise(resolve=>{timeout=setTimeout(resolve,8000);})]).finally(()=>{
           clearTimeout(timeout);
           if(frame!==readyFrame||state.id!==id||provenReady||!active(state))return;
           clearTimeout(loadTimer);pendingReady=false;provenReady=true;
-          if(state.status!=="level_loading")showLoading(null);
+          if(state.status!=="level_loading"&&!safari(state))showLoading(null);
           socket.emit("crowd:ready",{id});
         });
       }
