@@ -55,7 +55,7 @@
     function ensure(){
       if(node)return;
       node=document.createElement("section");node.className="crowd-lab-audience";node.hidden=true;
-      node.innerHTML='<h2 data-crowd-title>IMMERSA RUSH</h2><p data-crowd-message>Mantén presionada la dirección</p><div class="crowd-lab-pads"><button type="button" class="crowd-lab-pad" data-dir="-1" aria-label="Izquierda" aria-pressed="false"><span>‹</span>IZQUIERDA</button><button type="button" class="crowd-lab-pad" data-dir="1" aria-label="Derecha" aria-pressed="false"><span>›</span>DERECHA</button></div>';
+      node.innerHTML='<header class="crowd-game-hero"><h2><span>IMMERSA</span><strong data-crowd-title>RUSH</strong></h2></header><p data-crowd-message>Mantén presionada la dirección</p><div class="crowd-lab-pads"><button type="button" class="crowd-lab-pad" data-dir="-1" aria-label="Izquierda" aria-pressed="false"><span aria-hidden="true">‹</span>IZQUIERDA</button><button type="button" class="crowd-lab-pad" data-dir="1" aria-label="Derecha" aria-pressed="false"><span aria-hidden="true">›</span>DERECHA</button></div>';
       document.body.appendChild(node);pads=[...node.querySelectorAll("[data-dir]")];
       for(const b of pads){
         b.addEventListener("pointerdown",event=>{if(!interactive(state)||!socket.connected)return;event.preventDefault();b.setPointerCapture?.(event.pointerId);held.set(event.pointerId,Number(b.dataset.dir));update();});
@@ -86,8 +86,11 @@
       if(next?.id!==state.id)seq=0;
       state=next||idle();
       if(!active(state)){if(node)node.hidden=true;clearInterval(renewal);renewal=null;return;}
-      ensure();node.hidden=false;
-      const title=node.querySelector("[data-crowd-title]");if(title)title.textContent="IMMERSA "+gameName(state);
+      ensure();
+      const game=safari(state)?"safari":"rush";
+      if(node.dataset.game!==game)node.dataset.game=game;
+      node.hidden=false;
+      const title=node.querySelector("[data-crowd-title]");if(title)title.textContent=gameName(state);
       node.querySelector("[data-crowd-message]").textContent=safari(state)?(state.status==="training"?"Cargando Safari…":state.status==="countdown"?"¡Prepárense!":state.status==="paused"?"Safari en pausa":"Exploración libre · Mantén presionada la dirección"):state.status==="training"?"Entrenamiento · Prueba los controles":state.status==="countdown"?"¡Prepárense!":state.status==="running"?"Nivel "+state.level+" · Mantén presionada la dirección":state.status==="paused"?"Misión pausada":state.status==="level_complete"?"¡Nivel "+state.level+" superado!":state.status==="level_loading"?"Preparando Nivel "+state.level+"…":"¡Misión completada! · "+timeLabel(state.elapsedMs);
       pads.forEach(b=>b.disabled=!interactive(state));
       if(won)feedback("win");else if(missed)feedback("miss");
